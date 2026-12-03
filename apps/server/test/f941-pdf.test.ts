@@ -161,6 +161,8 @@ beforeAll(async () => {
         payload: {},
       });
       expect(res.statusCode, res.body).toBe(200);
+      // PAY-275 S1: approve on or after the pay date already issued the run.
+      if ((res.json() as { run: { status: string } }).run.status === "issued") break;
     }
     issueOn = null;
   }

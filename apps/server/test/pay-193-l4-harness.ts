@@ -23,6 +23,7 @@ import { formatCents, parseCents } from "@payroll/shared";
 import { inviteUser } from "../src/auth/users.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
+import { localDate } from "../src/payroll/run-dates.js";
 import { gen, insertIssuedHistoryRun, monthPeriod, type Category } from "./pay-date-helpers.js";
 import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
 import { oracleEntries, type OracleRun } from "./pay-193-oracle.js";
@@ -32,6 +33,8 @@ export interface L4Env {
   adminId: string;
   admin: Record<string, string>;
   setNow: (iso: string) => void;
+  /** The injected wall clock's current instant. */
+  getNow: () => Date;
   logs: string[];
 }
 
@@ -56,6 +59,7 @@ export async function bootL4(opts: { adminEmail: string; logLevel?: string }): P
     setNow: (iso) => {
       now = new Date(iso);
     },
+    getNow: () => now,
     logs,
   };
 }
@@ -178,14 +182,37 @@ export async function history(
   return run.publicId;
 }
 
+/**
+ * Approve only: the run is left APPROVED, ready for the issue under test.
+ * PAY-275 S1: approve on or after the pay date also issues, so when the
+ * clock is on or past the pay date the approval is made at 10:00Z on the
+ * day before it (the admin approved in time and issues later, the scenario
+ * these tests exercise); the clock is then restored.
+ */
 export async function approve(env: L4Env, publicId: string): Promise<void> {
-  const res = await env.t.app.inject({
-    method: "POST",
-    url: `/api/admin/payroll-runs/${publicId}/approve`,
-    headers: env.admin,
-    payload: {},
-  });
-  if (res.statusCode !== 200) throw new Error(`approve ${res.statusCode}: ${res.body}`);
+  const { payDate } = await runByPublicId(env.t, publicId);
+  const saved = env.getNow();
+  const early = payDate <= localDate(saved, env.t.config.appTz);
+  if (early) env.setNow(`${addDays(payDate, -1)}T10:00:00Z`);
+  try {
+    const res = await env.t.app.inject({
+      method: "POST",
+      url: `/api/admin/payroll-runs/${publicId}/approve`,
+      headers: env.admin,
+      payload: {},
+    });
+    if (res.statusCode !== 200) throw new Error(`approve ${res.statusCode}: ${res.body}`);
+    const status = (res.json() as { run: { status: string } }).run.status;
+    if (status !== "approved") throw new Error(`approve left the run ${status}, not approved`);
+  } finally {
+    if (early) env.setNow(saved.toISOString());
+  }
+}
+
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 export interface Res {

@@ -3,6 +3,8 @@
  * Run review (frontend spec): computed figures from the frozen snapshot,
  * inputs used, approve / issue / void with ConfirmDialog + audit note;
  * issue and void are irreversible → type-to-confirm second step.
+ * PAY-275 S1: approve on or after the pay date also issues, so it uses the
+ * type-to-confirm step too.
  */
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
@@ -34,12 +36,14 @@ import { useMoney } from "../../composables/useMoney";
 import { useDates } from "../../composables/useDates";
 import { useNotify } from "../../composables/useNotify";
 import { useYearEndWarning } from "../../composables/useYearEndWarning";
+import { useRuntimeConfig } from "../../composables/useRuntimeConfig";
 
 const route = useRoute();
 const confirm = useConfirm();
 const { money, percent } = useMoney();
 const { date, dateTime, longDate } = useDates();
 const notify = useNotify();
+const { brandName } = useRuntimeConfig();
 
 const publicId = route.params.publicId as string;
 const loading = ref(true);
@@ -47,11 +51,15 @@ const notFound = ref(false);
 const busy = ref(false);
 const run = ref<PayrollRunRow | null>(null);
 const employeeName = ref("");
+/** Company-local date from the server (PAY-275); "" until loaded. */
+const today = ref("");
 
 const voidDialog = ref(false);
 const voidReason = ref("");
 const issueDialog = ref(false);
 const issueConfirmText = ref("");
+/** What the type-to-confirm dialog does: Issue, or approve that also issues (PAY-275 S1). */
+const issueDialogAction = ref<"approve" | "issue">("issue");
 
 // PAY-193 L4: late dialog, opened only by a 409 late_payment_confirmation_required.
 const lateDialog = ref(false);
@@ -61,6 +69,8 @@ const lateMessage = ref("");
 const lateRefusal = ref<string | null>(null);
 const lateNetPayHint = ref<number | null>(null);
 const lateIssue = ref<RunDetailResponse["lateIssue"]>(null);
+/** The action the late dialog resubmits with latePayment: Issue, or approve that issues. */
+const lateAction = ref<"approve" | "issue">("issue");
 
 /** Refusals shown inside the open late dialog (copy 1.11). */
 const IN_DIALOG_REFUSALS = new Set([
@@ -75,6 +85,14 @@ const canApprove = computed(
   () => run.value && ["draft", "awaiting_approval"].includes(run.value.status),
 );
 const canIssue = computed(() => run.value?.status === "approved");
+/** PAY-275 S1: approving on or after the pay date also issues the run. */
+const issuesOnApprove = computed(
+  () => !!run.value && today.value !== "" && run.value.payDate <= today.value,
+);
+/** PL-2: approved, not issued, and the pay date has passed. */
+const issuePastDue = computed(
+  () => run.value?.status === "approved" && today.value !== "" && run.value.payDate < today.value,
+);
 const canVoid = computed(() => run.value && isOpenRun(run.value.status));
 
 // PAY-193 (D9.8): year-end notice for a run still to issue with a pay date in
@@ -84,12 +102,13 @@ const yearEndNotice = computed(() => runNotice(run.value));
 
 async function load() {
   try {
-    const [{ run: r, lateIssue: li }, { employees }] = await Promise.all([
+    const [{ run: r, lateIssue: li, today: t }, { employees }] = await Promise.all([
       adminPayrollApi.run(publicId),
       adminEmployeesApi.list(),
     ]);
     run.value = r;
     lateIssue.value = li ?? null;
+    today.value = t ?? "";
     employeeName.value =
       employees.find((e) => e.id === r.employeeId)?.legalName ??
       r.runSnapshot?.inputs.employee.legalName ??
@@ -107,28 +126,46 @@ async function act(action: "approve" | "issue" | "void", reason?: string) {
   try {
     const { run: updated } = await adminPayrollApi.act(publicId, action, reason ? { reason } : {});
     run.value = updated;
-    notify.success(
-      action === "approve" ? "Run approved" : action === "issue" ? "Payslip issued" : "Run voided",
-      action === "issue" ? "The employee was notified by email." : undefined,
-    );
+    const toast = successToast(action, updated);
+    notify.success(toast.summary, toast.detail);
   } catch (err) {
-    if (action === "issue" && openLateDialog(err)) return;
+    if (action !== "void" && openLateDialog(err, action)) return;
     notify.error(lateConfirmationWithoutDialog(err) ?? err, `Could not ${action} run`);
   } finally {
     busy.value = false;
   }
 }
 
+/** The success toast follows the status the server returned (PAY-275 copy 5d). */
+function successToast(
+  action: "approve" | "issue" | "void",
+  updated: PayrollRunRow,
+): { summary: string; detail?: string } {
+  if (action === "void") return { summary: "Run voided" };
+  if (updated.status === "issued") {
+    return {
+      summary: action === "approve" ? "Approved and payslip issued" : "Payslip issued",
+      detail: "The employee was notified by email.",
+    };
+  }
+  return {
+    summary: "Run approved",
+    detail: `Issue it on or after ${longDate(updated.payDate)}.`,
+  };
+}
+
 /**
  * W-L1: a 409 late_payment_confirmation_required opens the late dialog (no
  * toast). False when the body carries no attestation: the dialog cannot
- * open, so the caller shows the generic error instead.
+ * open, so the caller shows the generic error instead. `action` is what the
+ * dialog resubmits (PAY-275 S1: approve on a late run issues it too).
  */
-function openLateDialog(err: unknown): boolean {
+function openLateDialog(err: unknown, action: "approve" | "issue"): boolean {
   if (!(err instanceof ApiError) || err.code !== "late_payment_confirmation_required") return false;
   const body = err.body ?? {};
   const attestation = (body["attestation"] as LateAttestationBody | undefined) ?? null;
   if (attestation === null) return false;
+  lateAction.value = action;
   lateAttestation.value = attestation;
   lateStates.value = Array.isArray(body["stateJurisdictions"])
     ? (body["stateJurisdictions"] as string[])
@@ -288,7 +325,7 @@ async function issueLate(latePayment: LatePayment) {
   lateRefusal.value = null;
   lateNetPayHint.value = null;
   try {
-    await onLateIssued(await adminPayrollApi.act(publicId, "issue", { latePayment }));
+    await onLateIssued(await adminPayrollApi.act(publicId, lateAction.value, { latePayment }));
   } catch (err) {
     onLateRefused(err);
   } finally {
@@ -297,8 +334,14 @@ async function issueLate(latePayment: LatePayment) {
 }
 
 function approve() {
+  const current = run.value;
+  if (!current) return;
+  if (issuesOnApprove.value) {
+    openIssueDialog("approve");
+    return;
+  }
   confirm.require({
-    message: `Approve this run for ${employeeName.value}? It can then be issued.`,
+    message: `Approve this run for ${employeeName.value}? It will be ready to issue on ${longDate(current.payDate)}. You can still void it until it's issued.`,
     header: "Approve run",
     icon: "pi pi-check",
     rejectProps: { label: "Cancel", severity: "secondary", text: true },
@@ -307,15 +350,27 @@ function approve() {
   });
 }
 
-function issuePayslip() {
+function openIssueDialog(action: "approve" | "issue") {
+  issueDialogAction.value = action;
   issueConfirmText.value = "";
   issueDialog.value = true;
 }
 
+function issuePayslip() {
+  openIssueDialog("issue");
+}
+
+/** Copy 5a: the approve-and-issue dialog body names today or the passed pay date. */
+const approveIssueLead = computed(() =>
+  run.value && run.value.payDate === today.value
+    ? "The pay date is today, so approving also issues the payslip."
+    : `The pay date (${run.value ? date(run.value.payDate) : ""}) has passed, so approving also issues the payslip.`,
+);
+
 async function confirmIssue() {
   if (issueConfirmText.value.trim().toUpperCase() !== "ISSUE") return;
   issueDialog.value = false;
-  await act("issue");
+  await act(issueDialogAction.value);
 }
 
 function voidRun() {
@@ -340,7 +395,15 @@ onMounted(() => {
     <PageHeader title="Run review" :subtitle="run ? `${employeeName} · ${date(run.periodStart)} – ${date(run.periodEnd)}` : undefined">
       <BackButton to="admin-payroll" label="Back to runs" />
       <template v-if="run">
-        <Button v-if="canApprove" label="Approve" icon="pi pi-check" :loading="busy" @click="approve" />
+        <Button
+          v-if="canApprove && issuesOnApprove"
+          label="Approve and issue"
+          icon="pi pi-send"
+          severity="success"
+          :loading="busy"
+          @click="approve"
+        />
+        <Button v-else-if="canApprove" label="Approve" icon="pi pi-check" :loading="busy" @click="approve" />
         <Button v-if="canIssue" label="Issue payslip" icon="pi pi-send" severity="success" :loading="busy" @click="issuePayslip" />
         <Button v-if="canVoid" label="Void" icon="pi pi-ban" severity="danger" outlined :loading="busy" @click="voidRun" />
       </template>
@@ -365,6 +428,8 @@ onMounted(() => {
           <dd class="mono">{{ run.createdBy }}</dd>
           <dt v-if="run.approvedAt">Approved</dt>
           <dd v-if="run.approvedAt">{{ dateTime(run.approvedAt) }}</dd>
+          <dt v-if="issuePastDue">Issue</dt>
+          <dd v-if="issuePastDue">Not issued yet — the pay date has passed</dd>
           <dt v-if="run.issuedAt">Issued</dt>
           <dd v-if="run.issuedAt">{{ dateTime(run.issuedAt) }}</dd>
           <dt v-if="lateIssue">Late issue</dt>
@@ -443,15 +508,31 @@ onMounted(() => {
       </div>
     </template>
 
-    <Dialog v-model:visible="issueDialog" modal header="Issue payslip" :style="{ width: '28rem' }">
-      <p>
+    <Dialog
+      v-model:visible="issueDialog"
+      modal
+      :header="issueDialogAction === 'approve' ? 'Approve and issue payslip' : 'Issue payslip'"
+      :style="{ width: '28rem' }"
+    >
+      <p v-if="issueDialogAction === 'approve'">
+        {{ approveIssueLead }} This is <strong>final</strong>: the payslip becomes visible to
+        {{ employeeName }} and the run can no longer be voided. {{ brandName }} doesn't send money — pay
+        {{ employeeName }} yourself if you haven't already. Type <code>ISSUE</code> to confirm.
+      </p>
+      <p v-else>
         Issuing is <strong>final</strong>: the payslip becomes visible to the employee and the run can no
         longer be voided. Type <code>ISSUE</code> to confirm.
       </p>
       <InputText v-model="issueConfirmText" placeholder="ISSUE" class="confirm-input" />
       <div class="row" style="justify-content: flex-end; margin-top: 1rem">
         <Button label="Cancel" text severity="secondary" @click="issueDialog = false" />
-        <Button label="Issue payslip" severity="success" :disabled="issueConfirmText.trim().toUpperCase() !== 'ISSUE'" :loading="busy" @click="confirmIssue" />
+        <Button
+          :label="issueDialogAction === 'approve' ? 'Approve and issue' : 'Issue payslip'"
+          severity="success"
+          :disabled="issueConfirmText.trim().toUpperCase() !== 'ISSUE'"
+          :loading="busy"
+          @click="confirmIssue"
+        />
       </div>
     </Dialog>
 

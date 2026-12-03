@@ -129,10 +129,14 @@ const issueBody = z
   .strict();
 const reasonBody = z.object({ reason: z.string().max(500).optional() });
 
-/** Issue has its own strict schema (PAY-193 L4); approve and void keep { reason }. Null = invalid. */
+/**
+ * Approve and issue share the strict issue schema (PAY-193 L4; PAY-275 S1:
+ * approve on or after the pay date issues, so it takes latePayment too);
+ * void keeps { reason }. Null = invalid.
+ */
 function parseTransitionBody(action: RunAction, raw: unknown): z.infer<typeof issueBody> | null {
   const parsed =
-    action === "issue" ? issueBody.safeParse(raw ?? {}) : reasonBody.safeParse(raw ?? {});
+    action === "void" ? reasonBody.safeParse(raw ?? {}) : issueBody.safeParse(raw ?? {});
   return parsed.success ? parsed.data : null;
 }
 
@@ -229,7 +233,12 @@ export function registerAdminPayrollRoutes(app: FastifyInstance, deps: AdminPayr
     const run = await getRunByPublicId(db, publicId);
     if (!run) return reply.code(404).send({ error: "not_found" });
     // PAY-193 L4 (EF-11): who confirmed a late issue, from its audit row.
-    return { run, lateIssue: await lateIssueOf(db, publicId) };
+    // PAY-275: `today` (company-local) tells the page whether approve issues.
+    return {
+      run,
+      lateIssue: await lateIssueOf(db, publicId),
+      today: localDate(now(), config.appTz),
+    };
   });
 
   app.post("/api/admin/payroll-runs/generate", { preHandler: admin }, async (req, reply) => {
@@ -277,7 +286,7 @@ export function registerAdminPayrollRoutes(app: FastifyInstance, deps: AdminPayr
             { db, config, ...(deps.clock ? { clock: deps.clock } : {}) },
             transitionInput(publicId, action, req.authUser!.id, body),
           );
-          // PAY-193 L4: `lateIssue` only on a late issue.
+          // PAY-193 L4: `lateIssue` only on a late issue (issue, or approve that issues).
           return result.lateIssue ? result : { run: result.run };
         } catch (err) {
           return serviceError(err, reply);

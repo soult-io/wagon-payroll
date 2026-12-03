@@ -329,6 +329,8 @@ for (const action of ["approve", "issue"] as const) {
     headers: { ...ORIGIN, cookie: `payroll.session_token=${adminCookie}` },
   });
   if (res.statusCode !== 200) throw new Error(`${action}: ${res.body}`);
+  // PAY-275 S1: approve after the pay date (boot clock 2025-12-31) already issued it.
+  if ((res.json() as { run: { status: string } }).run.status === "issued") break;
 }
 
 // Draft payroll run (2025-11) through the real admin endpoint — the same
@@ -423,8 +425,18 @@ await db.insert(employeeResidences).values({
     period,
     createdBy: adminInvite.userId,
   });
-  for (const action of ["approve", "issue"] as const) {
-    await transitionRun(onPayDate, { publicId: run.publicId, action, actorId: adminInvite.userId });
+  // PAY-275 S1: approve on the pay date already issues the run.
+  const approved = await transitionRun(onPayDate, {
+    publicId: run.publicId,
+    action: "approve",
+    actorId: adminInvite.userId,
+  });
+  if (approved.status === "approved") {
+    await transitionRun(onPayDate, {
+      publicId: run.publicId,
+      action: "issue",
+      actorId: adminInvite.userId,
+    });
   }
 }
 // The 2025 W-2 posted online (as the January notice records it), then the job ended.

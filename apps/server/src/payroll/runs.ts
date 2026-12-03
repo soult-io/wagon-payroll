@@ -1028,9 +1028,15 @@ export interface TransitionInput {
   action: RunAction;
   actorId: string;
   reason?: string;
-  /** PAY-193 L4: the late-issue confirmation; ignored unless the run is late. */
+  /**
+   * PAY-193 L4: the late-issue confirmation; ignored unless the run is late.
+   * PAY-275 S1: also read on approve, which issues when the pay date has come.
+   */
   latePayment?: LatePaymentInput;
 }
+
+/** What issued the run when it was not the Issue action itself (audit run.issue after.trigger). */
+type IssueTrigger = "approve";
 
 export interface TransitionResult {
   run: RunRow;
@@ -1086,6 +1092,7 @@ async function writeTransition(
   run: RunRow,
   input: TransitionInput,
   late: boolean,
+  trigger?: IssueTrigger,
 ): Promise<RunRow> {
   const updated = await tx
     .update(payrollRuns)
@@ -1109,6 +1116,7 @@ async function writeTransition(
       status: next.status,
       ...(input.reason ? { reason: input.reason } : {}),
       ...(late ? { late: true } : {}),
+      ...(trigger ? { trigger } : {}),
     },
   });
   return next;
@@ -1129,15 +1137,42 @@ async function applyTransition(
   const run = (await getRunByPublicId(tx, input.publicId)) ?? found;
   assertTransitionAllowed(rule, run, input);
   if (input.action === "void") return { run: await writeTransition(tx, run, input, false) };
+  if (input.action === "approve") {
+    // PAY-275 S1: approve on or after the pay date also issues, all or
+    // nothing. Every check (the issue ones included) runs before any write.
+    const issueNow = run.payDate <= today;
+    await assertRunCurrent(tx, run, issueNow ? "issue" : "approve", today);
+    const late = issueNow
+      ? await assertLateIssueConfirmed(tx, run, today, input.latePayment)
+      : null;
+    const approved = await writeTransition(tx, run, input, false);
+    if (!issueNow) return { run: approved };
+    return issueApproved(tx, deps, approved, { ...input, action: "issue" }, today, late, "approve");
+  }
   await assertRunCurrent(tx, run, input.action, today);
-  if (input.action === "approve") return { run: await writeTransition(tx, run, input, false) };
-
   const late = await assertLateIssueConfirmed(tx, run, today, input.latePayment);
+  return issueApproved(tx, deps, run, input, today, late);
+}
+
+/**
+ * The issue tail, after every check passed: approved → issued, the late
+ * effects, and the payslip_issued outbox row. Shared by Issue and by
+ * approve-and-issue (PAY-275 S1), which passes trigger "approve".
+ */
+async function issueApproved(
+  tx: Tx,
+  deps: GenerateDeps,
+  run: RunRow,
+  input: TransitionInput,
+  today: string,
+  late: LateIssueContext | null,
+  trigger?: IssueTrigger,
+): Promise<TransitionResult> {
   // PAY-206 review round D4: before the status change, so a year the
   // previous release notified is backfilled with the pre-issue figures when
   // the one-shot backfill has not run yet (the issue is then a correction).
   if (late) await backfillEmployeeYearIfNeeded(tx, run.employeeId, late.taxYear, today);
-  const next = await writeTransition(tx, run, input, late !== null);
+  const next = await writeTransition(tx, run, input, late !== null, trigger);
   const followUps = late
     ? await applyLateIssueEffects(tx, deps.config, next, late, today, input.actorId)
     : null;

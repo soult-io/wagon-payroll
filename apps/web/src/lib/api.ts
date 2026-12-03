@@ -308,6 +308,8 @@ export interface IssueResponse {
 export interface RunDetailResponse {
   run: PayrollRunRow;
   lateIssue: { confirmedBy: string; confirmedAt: string } | null;
+  /** PAY-275: the company-local date (YYYY-MM-DD); approve issues when payDate <= today. */
+  today: string;
 }
 
 export interface PaySchedule {

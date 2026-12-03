@@ -119,6 +119,8 @@ async function issueRun(employeeId: number, year: number, month: number) {
       payload: {},
     });
     expect(res.statusCode, res.body).toBe(200);
+    // PAY-275 S1: approve on or after the pay date already issued the run.
+    if ((res.json() as { run: { status: string } }).run.status === "issued") break;
   }
   issueOn = null;
   const rows = await t.db.select().from(payrollRuns).where(eq(payrollRuns.id, run.id));
