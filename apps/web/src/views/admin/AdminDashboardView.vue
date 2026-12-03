@@ -128,7 +128,7 @@ function employeeName(id: number): string {
           ? "A payroll is approved but not issued."
           : `${notIssued.runs.length} payrolls are approved but not issued.`
       }}</strong>
-      Their pay date has passed. Until a payroll is issued, the employee has no payslip for it and
+      Their pay date has come or passed. Until a payroll is issued, the employee has no payslip for it and
       it isn't counted in your tax deposits or filings. Open each one to issue it.
       <ul class="held-list">
         <li v-for="r in notIssued.runs" :key="r.publicId">

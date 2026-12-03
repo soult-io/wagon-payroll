@@ -28,6 +28,8 @@ interface E2EState {
   admin: { email: string; password: string; totpSecret: string };
   employee: { email: string; inviteUrl: string };
   run: { publicId: string };
+  /** PAY-275 B2: awaiting approval, pay date 2026-01-15 (after the boot clock). */
+  futurePayRun: { publicId: string };
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -204,6 +206,29 @@ test("journey 2: admin approves + issues payroll run; employee sees payslip + PD
     await page.getByRole("button", { name: "Approve and issue", exact: true }).click();
     await page.locator(".p-dialog input[placeholder='ISSUE']").fill("ISSUE");
     await page.locator(".p-dialog").getByRole("button", { name: "Approve and issue" }).click();
+    await expect(page.locator(".p-tag", { hasText: "Issued" })).toBeVisible();
+  });
+
+  // PAY-275 B2: a pay date still ahead — approve only schedules the issue for
+  // the pay date; "Issue now" issues it early behind the ISSUE step.
+  await step(
+    page,
+    "Approve a run paid later: it issues automatically on its pay date",
+    async () => {
+      await page.goto(`/admin/payroll/${STATE.futurePayRun.publicId}`);
+      await expect(page.locator(".p-tag", { hasText: "Awaiting approval" })).toBeVisible();
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await page.locator(".p-confirmdialog").getByRole("button", { name: "Approve" }).click();
+      await expect(page.locator(".p-tag", { hasText: "Approved" })).toBeVisible();
+      await expect(page.getByText("Issues automatically on")).toBeVisible();
+    },
+  );
+
+  await step(page, "Issue it now (type-to-confirm)", async () => {
+    await page.getByRole("button", { name: "Issue now", exact: true }).click();
+    await expect(page.locator(".p-dialog-title", { hasText: "Issue payslip now" })).toBeVisible();
+    await page.locator(".p-dialog input[placeholder='ISSUE']").fill("ISSUE");
+    await page.locator(".p-dialog").getByRole("button", { name: "Issue now" }).click();
     await expect(page.locator(".p-tag", { hasText: "Issued" })).toBeVisible();
   });
 

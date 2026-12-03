@@ -7,7 +7,7 @@
  */
 
 import { eq } from "drizzle-orm";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import {
   company,
   compensation,
@@ -20,6 +20,7 @@ import {
 } from "@payroll/db";
 import { formatCents, parseCents } from "@payroll/shared";
 import { generateDraft, transitionRun, type Period, type RunRow } from "../src/payroll/runs.js";
+import { localDate } from "../src/payroll/run-dates.js";
 import type { TestContext } from "./helpers.js";
 
 export type Category =
@@ -227,6 +228,55 @@ export async function approveAndIssue(
     const approved = await transition(t, publicId, "approve");
     return approved.status === "approved" ? transition(t, publicId, "issue") : approved;
   });
+}
+
+/** The ISO date one day before `iso` (YYYY-MM-DD). */
+export function dayBefore(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Approve only, leaving the run APPROVED for the step under test. PAY-275
+ * S1: approve on or after the pay date also issues, so when `now` (company
+ * local, `appTz`) is on or past the pay date the approval is made at 10:00Z
+ * on the day before it (approved in time, issued later); otherwise at `now`.
+ * `approveAt` approves at the given instant and returns the run's status.
+ */
+export async function approveOnly(opts: {
+  payDate: string;
+  now: Date;
+  appTz: string;
+  approveAt: (instant: Date) => Promise<string>;
+}): Promise<void> {
+  const { payDate, now, appTz } = opts;
+  const instant =
+    payDate <= localDate(now, appTz) ? new Date(`${dayBefore(payDate)}T10:00:00Z`) : now;
+  const status = await opts.approveAt(instant);
+  expect(status, `approve left the run ${status}, not approved`).toBe("approved");
+}
+
+/**
+ * POST approve, then POST issue only when approve left the run approved
+ * (PAY-275 S1: approve on or after the pay date already issues). The clock
+ * is the caller's; every response must be 200.
+ */
+export async function approveThenIssueIfNeeded(
+  t: TestContext,
+  headers: Record<string, string>,
+  publicId: string,
+): Promise<void> {
+  for (const action of ["approve", "issue"] as const) {
+    const res = await t.app.inject({
+      method: "POST",
+      url: `/api/admin/payroll-runs/${publicId}/${action}`,
+      headers,
+      payload: {},
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    if ((res.json() as { run: { status: string } }).run.status === "issued") return;
+  }
 }
 
 /** Settle a promise into { ok, value } | { ok: false, code, message }. */

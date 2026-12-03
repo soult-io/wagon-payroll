@@ -1039,10 +1039,18 @@ export interface TransitionInput {
    * approve_outcome_changed (a page left open across midnight).
    */
   expectIssue?: boolean;
+  /**
+   * PAY-275 S5: issue only, set by the auto-issue job (never by the route).
+   * Refused with issue_not_due while the pay date is in the future.
+   */
+  trigger?: "pay_date";
 }
 
-/** What issued the run when it was not the Issue action itself (audit run.issue after.trigger). */
-type IssueTrigger = "approve";
+/**
+ * What issued the run when it was not the admin's Issue action (audit
+ * run.issue after.trigger): approve-and-issue (S1) or the auto-issue job (S3).
+ */
+type IssueTrigger = "approve" | "pay_date";
 
 export interface TransitionResult {
   run: RunRow;
@@ -1097,9 +1105,9 @@ async function writeTransition(
   tx: Tx,
   run: RunRow,
   input: TransitionInput,
-  late: boolean,
-  trigger?: IssueTrigger,
+  opts: { late?: boolean; trigger?: IssueTrigger } = {},
 ): Promise<RunRow> {
+  const { late = false, trigger } = opts;
   const updated = await tx
     .update(payrollRuns)
     .set(transitionPatch(input, new Date()))
@@ -1149,9 +1157,14 @@ async function approveRun(
       { payDate: run.payDate },
     );
   }
-  await assertRunCurrent(tx, run, issueNow ? "issue" : "approve", today);
-  const late = issueNow ? await assertLateIssueConfirmed(tx, run, today, input.latePayment) : null;
-  const approved = await writeTransition(tx, run, input, false);
+  const late = await assertIssuable(
+    tx,
+    run,
+    issueNow ? "issue" : "approve",
+    today,
+    input.latePayment,
+  );
+  const approved = await writeTransition(tx, run, input);
   if (!issueNow) return { run: approved };
   // The approve reason stays on the run.approve row only.
   const issueInput: TransitionInput = {
@@ -1161,6 +1174,23 @@ async function approveRun(
     ...(input.latePayment ? { latePayment: input.latePayment } : {}),
   };
   return issueApproved(tx, deps, approved, issueInput, today, late, "approve");
+}
+
+/**
+ * Every check before approve or issue, before any write: the Spec 26 checks
+ * (assertRunCurrent), then for an issue the late-issue confirmation (PAY-193
+ * L4). Returns the late context, or null when the run is not late or the
+ * action only approves.
+ */
+async function assertIssuable(
+  tx: Tx,
+  run: RunRow,
+  action: "approve" | "issue",
+  today: string,
+  latePayment: LatePaymentInput | undefined,
+): Promise<LateIssueContext | null> {
+  await assertRunCurrent(tx, run, action, today);
+  return action === "issue" ? assertLateIssueConfirmed(tx, run, today, latePayment) : null;
 }
 
 /** One transition inside its transaction (lock order: employee → FILING_CLOSE_LOCK → SYNC_LOCK). */
@@ -1177,17 +1207,25 @@ async function applyTransition(
   // Re-read under the lock: a parallel issue may have changed it.
   const run = (await getRunByPublicId(tx, input.publicId)) ?? found;
   assertTransitionAllowed(rule, run, input);
-  if (input.action === "void") return { run: await writeTransition(tx, run, input, false) };
+  if (input.action === "void") return { run: await writeTransition(tx, run, input) };
   if (input.action === "approve") return approveRun(tx, deps, run, input, today);
-  await assertRunCurrent(tx, run, input.action, today);
-  const late = await assertLateIssueConfirmed(tx, run, today, input.latePayment);
-  return issueApproved(tx, deps, run, input, today, late);
+  // PAY-275 S5: the auto-issue job never issues a future pay date.
+  if (input.trigger === "pay_date" && run.payDate > today) {
+    throw new PayrollServiceError(
+      "issue_not_due",
+      `Nothing was issued. The pay date (${run.payDate}) has not come yet, so this payroll is not issued automatically.`,
+      { payDate: run.payDate },
+    );
+  }
+  const late = await assertIssuable(tx, run, "issue", today, input.latePayment);
+  return issueApproved(tx, deps, run, input, today, late, input.trigger);
 }
 
 /**
  * The issue tail, after every check passed: approved → issued, the late
- * effects, and the payslip_issued outbox row. Shared by Issue and by
- * approve-and-issue (PAY-275 S1), which passes trigger "approve".
+ * effects, and the payslip_issued outbox row. Shared by Issue, by
+ * approve-and-issue (PAY-275 S1, trigger "approve") and by the auto-issue
+ * job (S3, trigger "pay_date").
  */
 async function issueApproved(
   tx: Tx,
@@ -1202,7 +1240,10 @@ async function issueApproved(
   // previous release notified is backfilled with the pre-issue figures when
   // the one-shot backfill has not run yet (the issue is then a correction).
   if (late) await backfillEmployeeYearIfNeeded(tx, run.employeeId, late.taxYear, today);
-  const next = await writeTransition(tx, run, input, late !== null, trigger);
+  const next = await writeTransition(tx, run, input, {
+    late: late !== null,
+    ...(trigger ? { trigger } : {}),
+  });
   const followUps = late
     ? await applyLateIssueEffects(tx, deps.config, next, late, today, input.actorId)
     : null;

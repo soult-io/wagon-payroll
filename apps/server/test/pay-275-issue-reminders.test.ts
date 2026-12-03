@@ -656,7 +656,7 @@ describe("payroll_issue_pending event and template", () => {
     });
     expect(r.subject).toBe("Test Co — payroll not issued yet");
     expect(r.html).toContain(
-      "<p>These payrolls are approved, but their pay date has passed and they haven't been issued yet:</p>",
+      "<p>These payrolls are approved, but their pay date has come or passed and they haven't been issued yet:</p>",
     );
     expect(r.html).toContain(
       "<li><strong>Ann &lt;Test&gt;</strong> — period 2026-11-01 → 2026-11-30, pay date 2026-11-15</li>",
@@ -667,7 +667,7 @@ describe("payroll_issue_pending event and template", () => {
     expect(r.html).not.toContain("confirm the payment");
     expect(r.html).toContain('<p><a href="http://localhost">Log in to issue them</a>.</p>');
     expect(r.text).toContain(
-      "These payrolls are approved, but their pay date has passed and they haven't been issued yet:\n\n- Ann <Test> — period 2026-11-01 to 2026-11-30, pay date 2026-11-15\n\nUntil a payroll is issued, the employee has no payslip for it, and it isn't counted in your tax deposits or filings in Wagon Payroll.\n\nLog in to issue them: http://localhost",
+      "These payrolls are approved, but their pay date has come or passed and they haven't been issued yet:\n\n- Ann <Test> — period 2026-11-01 to 2026-11-30, pay date 2026-11-15\n\nUntil a payroll is issued, the employee has no payslip for it, and it isn't counted in your tax deposits or filings in Wagon Payroll.\n\nLog in to issue them: http://localhost",
     );
   });
 
@@ -731,7 +731,7 @@ describe("web: notIssued client and dashboard banner", () => {
     expect(flat).toContain("A payroll is approved but not issued.");
     expect(flat).toContain("payrolls are approved but not issued.");
     expect(flat).toContain(
-      "Their pay date has passed. Until a payroll is issued, the employee has no payslip for it and it isn't counted in your tax deposits or filings. Open each one to issue it.",
+      "Their pay date has come or passed. Until a payroll is issued, the employee has no payslip for it and it isn't counted in your tax deposits or filings. Open each one to issue it.",
     );
     expect(flat).toContain(
       "— its tax period has ended, so you'll need to confirm the payment to issue it",

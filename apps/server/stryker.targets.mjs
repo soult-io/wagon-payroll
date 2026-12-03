@@ -50,6 +50,8 @@ export const TARGETS = {
       "test/pay-275-daily-tick.test.ts",
       // PAY-275 B1: the approve-and-issue run's deposit row (syncDeposits).
       "test/pay-275-approve-issues.test.ts",
+      // PAY-275 B2: dailyTick's auto-issue before syncDeposits (mock + D1 row).
+      "test/pay-275-auto-issue*.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,

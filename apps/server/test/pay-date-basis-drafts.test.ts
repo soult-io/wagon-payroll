@@ -23,6 +23,7 @@ import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-he
 import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
 import {
   approveAndIssue,
+  approveOnly,
   cents,
   createEmployee,
   gen,
@@ -390,21 +391,22 @@ describe("LI guard — past or future pay dates that are not late issue without 
     const { run } = await gen(t, emp, monthPeriod("2026-12", payDate));
     return run;
   }
-  /**
-   * Approve on the day before the pay date, then Issue at `instant`. PAY-275
-   * S1: approve on or after the pay date would itself issue, so approving
-   * first keeps the check on the Issue action at `instant`.
-   */
+  /** Approve only (approveOnly), then Issue at `instant`: the check stays on Issue. */
   async function issueAt(publicId: string, payDate: string, instant: string, appTz?: string) {
     const deps = { db: t.db, config: appTz ? { ...t.config, appTz } : t.config };
-    const before = new Date(`${payDate}T10:00:00Z`);
-    before.setUTCDate(before.getUTCDate() - 1);
-    const approveAt = new Date(Math.min(before.getTime(), new Date(instant).getTime()));
     return settle(
       (async () => {
-        await withClock(approveAt.toISOString(), () =>
-          transitionRun(deps, { publicId, action: "approve", actorId: "test-admin" }),
-        );
+        await approveOnly({
+          payDate,
+          now: new Date(instant),
+          appTz: deps.config.appTz,
+          approveAt: async (at) =>
+            (
+              await withClock(at.toISOString(), () =>
+                transitionRun(deps, { publicId, action: "approve", actorId: "test-admin" }),
+              )
+            ).status,
+        });
         return withClock(instant, () =>
           transitionRun(deps, { publicId, action: "issue", actorId: "test-admin" }),
         );

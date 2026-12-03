@@ -48,6 +48,7 @@ import { f941PdfInputFor } from "../src/filings/form-941-pdf.js";
 import { worksheetHash, type Worksheet941 } from "../src/filings/service.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
+import { approveThenIssueIfNeeded } from "./pay-date-helpers.js";
 
 let t: TestContext;
 let ADMIN: Record<string, string>;
@@ -153,17 +154,7 @@ beforeAll(async () => {
     const run = (gen.json() as { generated: (typeof payrollRuns.$inferSelect)[] }).generated[0];
     if (!run) throw new Error(`no run generated: ${gen.body}`);
     issueOn = run.payDate;
-    for (const action of ["approve", "issue"] as const) {
-      const res = await t.app.inject({
-        method: "POST",
-        url: `/api/admin/payroll-runs/${run.publicId}/${action}`,
-        headers: ADMIN,
-        payload: {},
-      });
-      expect(res.statusCode, res.body).toBe(200);
-      // PAY-275 S1: approve on or after the pay date already issued the run.
-      if ((res.json() as { run: { status: string } }).run.status === "issued") break;
-    }
+    await approveThenIssueIfNeeded(t, ADMIN, run.publicId);
     issueOn = null;
   }
 

@@ -472,6 +472,30 @@ await db
   .set({ banned: true, banReason: "w2_access_ended" })
   .where(eq(authUser.id, gil.userId));
 
+// PAY-275 B2 journey fixture: an awaiting-approval run whose pay date
+// (2026-01-15) is after the boot clock (2025-12-31), so approve leaves it
+// approved ("Issues automatically on …") and "Issue now" issues it early.
+// Its own synthetic employee (no login), so no other journey sees it.
+const futurePayRunPublicId = await (async () => {
+  const [row] = await db
+    .insert(employees)
+    .values({ companyId: companyRows[0]!.id, legalName: "Future Payday", hireDate: "2024-01-01" })
+    .returning({ id: employees.id });
+  if (!row) throw new Error("future-pay employee insert returned nothing");
+  await db.insert(compensation).values({
+    employeeId: row.id,
+    periodAmount: "4000",
+    frequency: "monthly",
+    effectiveFrom: "2025-01-01",
+    effectiveTo: null,
+  });
+  const { run } = await generateDraft(
+    { db, config, clock: () => new Date("2025-12-31T12:00:00Z") },
+    { employeeId: row.id, period: monthlyPeriod(2026, 1, 15), createdBy: adminInvite.userId },
+  );
+  return run.publicId;
+})();
+
 mkdirSync(dirname(STATE_FILE), { recursive: true });
 writeFileSync(
   STATE_FILE,
@@ -481,6 +505,7 @@ writeFileSync(
       admin: { email: ADMIN.email, password: ADMIN_PASSWORD, totpSecret: adminTotpSecret },
       employee: { email: EMPLOYEE.email, inviteUrl: empInvite.setupLink },
       run: { publicId: runPublicId },
+      futurePayRun: { publicId: futurePayRunPublicId },
       // PAY-81: from the QA seed's own summary (years and months only), so
       // specs never derive these from a clock.
       qa: {
