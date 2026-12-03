@@ -46,6 +46,8 @@ export const TARGETS = {
       "test/filings.test.ts",
       // PAY-103: mocks syncDeposits around the deposit tick.
       "test/tax-tables-alert-scheduler.test.ts",
+      // PAY-275: mocks syncDeposits around dailyTick.
+      "test/pay-275-daily-tick.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,

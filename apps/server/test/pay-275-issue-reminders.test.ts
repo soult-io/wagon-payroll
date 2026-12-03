@@ -40,6 +40,7 @@ import {
   type SeedDb,
 } from "@payroll/db";
 import * as notifications from "@payroll/notifications";
+import { parseCents } from "@payroll/shared";
 import type { AppConfig } from "../src/config.js";
 import type { Db } from "../src/db.js";
 import { drainOutbox } from "../src/notify/outbox.js";
@@ -161,6 +162,38 @@ async function reminderMail(f: Fixture) {
     .orderBy(asc(emailOutbox.id));
 }
 
+/**
+ * Every non-zero entry amount of a run as it could be written: dollars with
+ * and without thousands separators, whole dollars, and cents (4+ digits, so
+ * small numbers in the page markup do not collide).
+ */
+async function amountForms(f: Fixture, runId: number): Promise<string[]> {
+  const rows = await f.t.db.select().from(payrollEntries).where(eq(payrollEntries.runId, runId));
+  const forms = new Set<string>();
+  for (const r of rows) {
+    const c = parseCents(r.amount);
+    if (c === 0) continue;
+    const abs = Math.abs(c);
+    const dollars = (abs / 100).toFixed(2);
+    forms.add(dollars);
+    forms.add((abs / 100).toLocaleString("en-US", { minimumFractionDigits: 2 }));
+    if (abs % 100 === 0 && abs >= 100_000) {
+      forms.add(String(abs / 100));
+      forms.add((abs / 100).toLocaleString("en-US"));
+    }
+    if (abs >= 1000) forms.add(String(abs));
+  }
+  return [...forms];
+}
+
+function expectNoAmounts(body: string, forms: string[]): void {
+  expect(forms.length).toBeGreaterThan(0);
+  for (const form of forms) {
+    const escaped = form.replace(/[.,$]/g, (ch) => `\\${ch}`);
+    expect(body, form).not.toMatch(new RegExp(`(?<![\\d.,])${escaped}(?![\\d])`));
+  }
+}
+
 async function reset(f: Fixture) {
   await f.t.db.delete(emailOutbox);
   await f.t.db.delete(notificationSettings);
@@ -270,6 +303,57 @@ describe("notIssuedRuns(db, today)", () => {
     await insertRun(f, e, "2026-09", "2026-09-30");
     const rows = await (await autoIssue()).notIssuedRuns(f.t.db, "2026-10-02");
     expect(rows.map((r) => r.late)).toEqual(["quarter_ended"]);
+  });
+
+  it("N6 same pay date: ordered by period start, not by id", async () => {
+    const e1 = await createEmployee(f.t, 400000, "Reminder Worker");
+    const e2 = await createEmployee(f.t, 400000, "Reminder Worker");
+    const nov = await insertRun(f, e1, "2026-11", "2026-11-15");
+    const oct = await insertRun(f, e2, "2026-10", "2026-11-15");
+    const rows = await (await autoIssue()).notIssuedRuns(f.t.db, "2026-12-01");
+    expect(rows.map((r) => [r.publicId, r.periodStart])).toEqual([
+      [oct.publicId, "2026-10-01"],
+      [nov.publicId, "2026-11-01"],
+    ]);
+  });
+
+  it("N7 same pay date and period start: ordered by id", async () => {
+    const e1 = await createEmployee(f.t, 400000, "Reminder Worker");
+    const e2 = await createEmployee(f.t, 400000, "Reminder Worker");
+    const first = await insertRun(f, e1, "2026-11", "2026-11-15");
+    const second = await insertRun(f, e2, "2026-11", "2026-11-15");
+    // An UPDATE moves the first row to the end of the heap, so an unordered
+    // scan would return it last.
+    await f.t.db
+      .update(payrollRuns)
+      .set({ createdBy: "test-moved" })
+      .where(eq(payrollRuns.id, first.id));
+    const rows = await (await autoIssue()).notIssuedRuns(f.t.db, "2026-12-01");
+    expect(first.id).toBeLessThan(second.id);
+    expect(rows.map((r) => r.publicId)).toEqual([first.publicId, second.publicId]);
+  });
+
+  it("N8 pay date 2026-12-31: not late on 2026-12-31, quarter_ended on 2027-01-01", async () => {
+    const e = await createEmployee(f.t, 400000, "Reminder Worker");
+    await insertRun(f, e, "2026-12", "2026-12-31");
+    const mod = await autoIssue();
+    expect((await mod.notIssuedRuns(f.t.db, "2026-12-31")).map((r) => r.late)).toEqual([null]);
+    expect((await mod.notIssuedRuns(f.t.db, "2027-01-01")).map((r) => r.late)).toEqual([
+      "quarter_ended",
+    ]);
+  });
+
+  it("N9 today is the quarter end (or NY month end): not late yet", async () => {
+    const q = await createEmployee(f.t, 400000, "Reminder Worker");
+    const ny = await createEmployee(f.t, 400000, "Reminder Worker");
+    await insertRun(f, q, "2026-09", "2026-09-15");
+    await insertRun(f, ny, "2026-11", "2026-11-15", { workState: "NY" });
+    const mod = await autoIssue();
+    expect((await mod.notIssuedRuns(f.t.db, "2026-09-30")).map((r) => r.late)).toEqual([null]);
+    const nov = (await mod.notIssuedRuns(f.t.db, "2026-11-30")).filter(
+      (r) => r.payDate === "2026-11-15",
+    );
+    expect(nov.map((r) => r.late)).toEqual([null]);
   });
 });
 
@@ -391,7 +475,50 @@ describe("sendIssueReminders — daily digest", () => {
     });
     const m = (await reminderMail(f))[0]!;
     expect(m.bodyHtml).toContain("Reminder Money");
-    expect(m.bodyHtml).not.toMatch(/\$|4,?123/);
+    expect(m.bodyHtml).not.toContain("$");
+    expectNoAmounts(m.bodyHtml, await amountForms(f, draft.id));
+  });
+
+  it("R9 the marker text in another event's email does not block the digest", async () => {
+    const e = await createEmployee(f.t, 400000, "Reminder Worker");
+    await insertRun(f, e, "2026-11", "2026-11-15");
+    await f.t.db.insert(emailOutbox).values({
+      userId: f.admins.a,
+      eventType: "payroll_draft_ready",
+      subject: "Test Co — payroll draft ready",
+      bodyHtml: "<p>issue-reminder:2026-12-03</p><!-- issue-reminder:2026-12-03 -->",
+    });
+    const r = await (await autoIssue()).sendIssueReminders(f.deps, {
+      now: new Date("2026-12-03T06:41:00Z"),
+    });
+    expect(r.sent).toBe(2);
+    expect(await reminderMail(f)).toHaveLength(2);
+  });
+
+  it("R10 an employee name holding the marker text does not block the next day's digest", async () => {
+    const e = await createEmployee(f.t, 400000, "Name <!-- issue-reminder:2026-12-04 -->");
+    await insertRun(f, e, "2026-11", "2026-11-15");
+    const mod = await autoIssue();
+    expect(
+      (await mod.sendIssueReminders(f.deps, { now: new Date("2026-12-03T06:41:00Z") })).sent,
+    ).toBe(2);
+    expect(
+      (await mod.sendIssueReminders(f.deps, { now: new Date("2026-12-04T06:41:00Z") })).sent,
+    ).toBe(2);
+  });
+
+  it("R11 two concurrent calls send exactly one digest per admin", async () => {
+    const e = await createEmployee(f.t, 400000, "Reminder Worker");
+    await insertRun(f, e, "2026-11", "2026-11-15");
+    const mod = await autoIssue();
+    const now = new Date("2026-12-03T06:41:00Z");
+    const [a, b] = await Promise.all([
+      mod.sendIssueReminders(f.deps, { now }),
+      mod.sendIssueReminders(f.deps, { now }),
+    ]);
+    expect(a.sent + b.sent).toBe(2);
+    const mail = await reminderMail(f);
+    expect(sortIds(mail.map((m) => m.userId))).toEqual(sortIds([f.admins.a, f.admins.b]));
   });
 });
 
@@ -480,7 +607,10 @@ describe("GET /api/admin/payroll-runs/not-issued", () => {
       ],
     });
     expect(res.body).not.toContain("Endpoint Person");
-    expect(res.body).not.toMatch(/4123|runSnapshot|amount/);
+    expect(res.body).not.toMatch(/runSnapshot|amount/);
+    // Public ids are random hex; drop them so a digit run inside one cannot match.
+    const body = res.body.replaceAll(draft.publicId, "").replaceAll(late.publicId, "");
+    expectNoAmounts(body, await amountForms(f, draft.id));
   });
 });
 

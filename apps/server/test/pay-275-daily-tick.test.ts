@@ -6,8 +6,10 @@
  * try/catch: its failure is logged by error class only and the deposit and
  * filing steps still run. Fail-first; synthetic data only (public repo).
  *
- * sendIssueReminders is wrapped (vi.mock, original by default) so a test can
- * make it throw and can see whether it ran.
+ * sendIssueReminders and syncDeposits are wrapped (vi.mock, original by
+ * default) so a test can make either throw and can see the call order. A
+ * syncDeposits failure still fails the tick (unchanged semantics), after the
+ * reminder has been sent.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -22,7 +24,22 @@ import { createEmployee, insertIssuedHistoryRun, monthPeriod } from "./pay-date-
 const reminder = vi.hoisted(() => ({
   calls: [] as { now: Date; exclude: readonly string[] | undefined }[],
   failWith: null as Error | null,
+  /** Step names in call order. */
+  order: [] as string[],
+  syncFailWith: null as Error | null,
 }));
+
+vi.mock("../src/deposits/service.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/deposits/service.js")>();
+  return {
+    ...orig,
+    syncDeposits: async (...args: Parameters<typeof orig.syncDeposits>) => {
+      reminder.order.push("syncDeposits");
+      if (reminder.syncFailWith) throw reminder.syncFailWith;
+      return orig.syncDeposits(...args);
+    },
+  };
+});
 
 vi.mock("../src/payroll/auto-issue.js", async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
@@ -34,6 +51,7 @@ vi.mock("../src/payroll/auto-issue.js", async (importOriginal) => {
     ...orig,
     sendIssueReminders: async (deps: unknown, opts: { now: Date; exclude?: readonly string[] }) => {
       reminder.calls.push({ now: opts.now, exclude: opts.exclude });
+      reminder.order.push("sendIssueReminders");
       if (reminder.failWith) throw reminder.failWith;
       return real(deps, opts);
     },
@@ -88,7 +106,9 @@ beforeAll(async () => {
 afterAll(async () => t.close());
 afterEach(() => {
   reminder.failWith = null;
+  reminder.syncFailWith = null;
   reminder.calls.length = 0;
+  reminder.order.length = 0;
   vi.restoreAllMocks();
 });
 
@@ -120,5 +140,23 @@ describe("dailyTick", () => {
     expect(errors.join("\n")).not.toContain("secret detail");
     expect(await t.db.select().from(taxDeposits)).not.toHaveLength(0);
     expect(await t.db.select().from(taxFilings)).not.toHaveLength(0);
+  });
+
+  it("D3 the reminder runs before the deposit sync", async () => {
+    await dailyTick(deps, "2026-12-05T06:41:00Z");
+    expect(reminder.order).toEqual(["sendIssueReminders", "syncDeposits"]);
+  });
+
+  it("D4 a deposit sync failure still fails the tick, after the reminder was sent", async () => {
+    reminder.syncFailWith = new Error("synthetic sync failure");
+    await expect(dailyTick(deps, "2026-12-06T06:41:00Z")).rejects.toThrow("synthetic sync failure");
+    expect(reminder.order).toEqual(["sendIssueReminders", "syncDeposits"]);
+    const mail = await t.db
+      .select()
+      .from(emailOutbox)
+      .where(eq(emailOutbox.eventType, "payroll_issue_pending"));
+    expect(
+      mail.filter((m) => m.bodyHtml.endsWith("<!-- issue-reminder:2026-12-06 -->")),
+    ).toHaveLength(1);
   });
 });

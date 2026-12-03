@@ -20,6 +20,9 @@ import { lateTrigger, type LateTrigger } from "./late-issue.js";
 import { YTD_KEY_ORDER } from "./resolve.js";
 import { localDate } from "./run-dates.js";
 
+/** Serialises the daily digest's check-then-insert (SYNC_LOCK pattern). */
+const ISSUE_REMINDER_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('payroll_issue_reminder'))`;
+
 export interface NotIssuedRun {
   publicId: string;
   employeeId: number;
@@ -59,8 +62,9 @@ export async function notIssuedRuns(
 /**
  * The daily approved-not-issued digest: one payroll_issue_pending row per
  * admin listing every run from notIssuedRuns minus `exclude` (public ids).
- * Idempotent per day: nothing is sent when an outbox row already carries
- * the `issue-reminder:<today>` marker. Returns the number of rows written.
+ * Idempotent per day: nothing is sent when a payroll_issue_pending outbox row
+ * already ends with the `<!-- issue-reminder:<today> -->` marker. Returns the
+ * number of rows written.
  */
 export async function sendIssueReminders(
   deps: { db: Db; config: AppConfig },
@@ -72,14 +76,7 @@ export async function sendIssueReminders(
   const runs = (await notIssuedRuns(db, today)).filter((r) => !exclude.has(r.publicId));
   if (runs.length === 0) return { sent: 0 };
 
-  const marker = `issue-reminder:${today}`;
-  const existing = await db
-    .select({ id: emailOutbox.id })
-    .from(emailOutbox)
-    .where(like(emailOutbox.bodyHtml, `%${marker}%`))
-    .limit(1);
-  if (existing[0]) return { sent: 0 };
-
+  const marker = `<!-- issue-reminder:${today} -->`;
   const names = new Map(
     (
       await db
@@ -102,15 +99,33 @@ export async function sendIssueReminders(
       needsLateConfirmation: r.late !== null,
     })),
   });
-  const admins = await adminUserIds(db);
-  if (admins.length === 0) return { sent: 0 };
-  await db.insert(emailOutbox).values(
-    admins.map((userId) => ({
-      userId,
-      eventType: EVENT_TYPE.payrollIssuePending,
-      subject: rendered.subject,
-      bodyHtml: `${rendered.html}<!-- ${marker} -->`,
-    })),
-  );
-  return { sent: admins.length };
+
+  // Check-then-insert under one advisory lock, so two concurrent ticks never
+  // both send. The marker is matched only on this event type and as the exact
+  // trailing comment, so no other email's text (e.g. a name) can block it.
+  return db.transaction(async (tx) => {
+    await tx.execute(ISSUE_REMINDER_LOCK);
+    const existing = await tx
+      .select({ id: emailOutbox.id })
+      .from(emailOutbox)
+      .where(
+        and(
+          eq(emailOutbox.eventType, EVENT_TYPE.payrollIssuePending),
+          like(emailOutbox.bodyHtml, `%${marker}`),
+        ),
+      )
+      .limit(1);
+    if (existing[0]) return { sent: 0 };
+    const admins = await adminUserIds(tx);
+    if (admins.length === 0) return { sent: 0 };
+    await tx.insert(emailOutbox).values(
+      admins.map((userId) => ({
+        userId,
+        eventType: EVENT_TYPE.payrollIssuePending,
+        subject: rendered.subject,
+        bodyHtml: `${rendered.html}${marker}`,
+      })),
+    );
+    return { sent: admins.length };
+  });
 }
