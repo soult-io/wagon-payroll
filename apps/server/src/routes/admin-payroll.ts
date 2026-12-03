@@ -74,6 +74,8 @@ function payrollErrorStatus(err: PayrollServiceError): number {
     case "state_return_filed":
     case "late_payment_amount_mismatch":
     case "late_issue_not_supported":
+    // PAY-275: the page's expectIssue no longer matches; nothing written.
+    case "approve_outcome_changed":
       return 409;
     case "no_compensation":
     case "no_tax_config":
@@ -125,7 +127,12 @@ const latePaymentSchema = z
   })
   .strict();
 const issueBody = z
-  .object({ reason: z.string().max(500).optional(), latePayment: latePaymentSchema.optional() })
+  .object({
+    reason: z.string().max(500).optional(),
+    latePayment: latePaymentSchema.optional(),
+    // PAY-275: approve only; whether the page showed "Approve and issue".
+    expectIssue: z.boolean().optional(),
+  })
   .strict();
 const reasonBody = z.object({ reason: z.string().max(500).optional() });
 
@@ -152,6 +159,9 @@ function transitionInput(
     actorId,
     ...(body.reason !== undefined ? { reason: body.reason } : {}),
     ...(body.latePayment ? { latePayment: body.latePayment } : {}),
+    ...(action === "approve" && body.expectIssue !== undefined
+      ? { expectIssue: body.expectIssue }
+      : {}),
   };
 }
 

@@ -124,12 +124,20 @@ async function load() {
 async function act(action: "approve" | "issue" | "void", reason?: string) {
   busy.value = true;
   try {
-    const { run: updated } = await adminPayrollApi.act(publicId, action, reason ? { reason } : {});
+    const { run: updated } = await adminPayrollApi.act(publicId, action, {
+      ...(reason ? { reason } : {}),
+      // PAY-275: the outcome the page showed; the server refuses a different one.
+      ...(action === "approve" ? { expectIssue: issuesOnApprove.value } : {}),
+    });
     run.value = updated;
     const toast = successToast(action, updated);
     notify.success(toast.summary, toast.detail);
   } catch (err) {
     if (action !== "void" && openLateDialog(err, action)) return;
+    if (err instanceof ApiError && err.code === "approve_outcome_changed") {
+      await onApproveOutcomeChanged();
+      return;
+    }
     notify.error(lateConfirmationWithoutDialog(err) ?? err, `Could not ${action} run`);
   } finally {
     busy.value = false;
@@ -148,10 +156,33 @@ function successToast(
       detail: "The employee was notified by email.",
     };
   }
+  // PR 2 interim 5d (federal SME review): no auto-issue yet.
   return {
     summary: "Run approved",
-    detail: `Issue it on or after ${longDate(updated.payDate)}.`,
+    detail: `Not issued yet. Come back on ${longDate(updated.payDate)} to issue the payslip, and make sure ${employeeName.value} is paid on that date.`,
   };
+}
+
+/**
+ * PAY-275: the page's `today` was stale (e.g. open across midnight), so the
+ * server refused an approve whose outcome differs from what the page showed.
+ * Reload the run and its `today`, then ask the admin to review again.
+ */
+async function onApproveOutcomeChanged(): Promise<void> {
+  notify.error(
+    new Error(
+      "The pay date has changed to today or passed since you opened this page. Please review and approve again.",
+    ),
+    "Run not approved",
+  );
+  try {
+    const detail = await adminPayrollApi.run(publicId);
+    run.value = detail.run;
+    lateIssue.value = detail.lateIssue ?? null;
+    today.value = detail.today ?? "";
+  } catch {
+    // The toast already asks for a review; the next load shows the run.
+  }
 }
 
 /**
@@ -325,7 +356,13 @@ async function issueLate(latePayment: LatePayment) {
   lateRefusal.value = null;
   lateNetPayHint.value = null;
   try {
-    await onLateIssued(await adminPayrollApi.act(publicId, lateAction.value, { latePayment }));
+    await onLateIssued(
+      await adminPayrollApi.act(publicId, lateAction.value, {
+        latePayment,
+        // A late run's pay date has passed: approve issues it.
+        ...(lateAction.value === "approve" ? { expectIssue: true } : {}),
+      }),
+    );
   } catch (err) {
     onLateRefused(err);
   } finally {
@@ -341,7 +378,8 @@ function approve() {
     return;
   }
   confirm.require({
-    message: `Approve this run for ${employeeName.value}? It will be ready to issue on ${longDate(current.payDate)}. You can still void it until it's issued.`,
+    // PR 2 interim 5b (federal SME review): no auto-issue yet.
+    message: `Approve this run for ${employeeName.value}? It won't be issued automatically: come back on ${longDate(current.payDate)} to issue the payslip. ${brandName.value} doesn't send money: make sure the money reaches ${employeeName.value}'s account on ${longDate(current.payDate)}. If you pay on a different date, void this run and generate it again with that date. You can still void it until it's issued.`,
     header: "Approve run",
     icon: "pi pi-check",
     rejectProps: { label: "Cancel", severity: "secondary", text: true },
@@ -360,12 +398,8 @@ function issuePayslip() {
   openIssueDialog("issue");
 }
 
-/** Copy 5a: the approve-and-issue dialog body names today or the passed pay date. */
-const approveIssueLead = computed(() =>
-  run.value && run.value.payDate === today.value
-    ? "The pay date is today, so approving also issues the payslip."
-    : `The pay date (${run.value ? date(run.value.payDate) : ""}) has passed, so approving also issues the payslip.`,
-);
+/** Copy 5a: the approve-and-issue dialog has one body for today, one for a passed pay date. */
+const payDateIsToday = computed(() => !!run.value && run.value.payDate === today.value);
 
 async function confirmIssue() {
   if (issueConfirmText.value.trim().toUpperCase() !== "ISSUE") return;
@@ -514,10 +548,19 @@ onMounted(() => {
       :header="issueDialogAction === 'approve' ? 'Approve and issue payslip' : 'Issue payslip'"
       :style="{ width: '28rem' }"
     >
-      <p v-if="issueDialogAction === 'approve'">
-        {{ approveIssueLead }} This is <strong>final</strong>: the payslip becomes visible to
-        {{ employeeName }} and the run can no longer be voided. {{ brandName }} doesn't send money — pay
-        {{ employeeName }} yourself if you haven't already. Type <code>ISSUE</code> to confirm.
+      <p v-if="issueDialogAction === 'approve' && payDateIsToday">
+        The pay date is today, so approving also issues the payslip. This is <strong>final</strong>: the
+        payslip becomes visible to {{ employeeName }} and the run can no longer be voided.
+        {{ brandName }} doesn't send money — make sure the money reaches {{ employeeName }}'s account
+        today. Type <code>ISSUE</code> to confirm.
+      </p>
+      <p v-else-if="issueDialogAction === 'approve' && run">
+        The pay date ({{ date(run.payDate) }}) has passed, so approving also issues the payslip. This is
+        <strong>final</strong>: the payslip becomes visible to {{ employeeName }} and the run can no
+        longer be voided. Approving records that {{ employeeName }} was paid on {{ date(run.payDate) }}.
+        If the money reached {{ employeeName }} on a different date, or you haven't paid yet, cancel,
+        void this run and generate it again with the date {{ employeeName }} actually gets the money.
+        Type <code>ISSUE</code> to confirm.
       </p>
       <p v-else>
         Issuing is <strong>final</strong>: the payslip becomes visible to the employee and the run can no

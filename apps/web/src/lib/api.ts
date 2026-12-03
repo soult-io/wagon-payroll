@@ -768,7 +768,7 @@ export const adminPayrollApi = {
   act: (
     publicId: string,
     action: "approve" | "issue" | "void",
-    body: { reason?: string; latePayment?: LatePayment } = {},
+    body: { reason?: string; latePayment?: LatePayment; expectIssue?: boolean } = {},
   ) => post<IssueResponse>(`/api/admin/payroll-runs/${publicId}/${action}`, body),
   schedules: () => get<{ schedules: PaySchedule[] }>("/api/admin/pay-schedules"),
   putSchedule: (input: {

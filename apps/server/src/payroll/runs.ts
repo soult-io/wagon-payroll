@@ -1033,6 +1033,12 @@ export interface TransitionInput {
    * PAY-275 S1: also read on approve, which issues when the pay date has come.
    */
   latePayment?: LatePaymentInput;
+  /**
+   * PAY-275: approve only. Whether the page showed approve as issuing; when
+   * set and different from the server's decision, approve is refused with
+   * approve_outcome_changed (a page left open across midnight).
+   */
+  expectIssue?: boolean;
 }
 
 /** What issued the run when it was not the Issue action itself (audit run.issue after.trigger). */
@@ -1122,6 +1128,41 @@ async function writeTransition(
   return next;
 }
 
+/**
+ * PAY-275 S1: approve on or after the pay date also issues, all or nothing.
+ * Every check (the issue ones included) runs before any write.
+ */
+async function approveRun(
+  tx: Tx,
+  deps: GenerateDeps,
+  run: RunRow,
+  input: TransitionInput,
+  today: string,
+): Promise<TransitionResult> {
+  const issueNow = run.payDate <= today;
+  if (input.expectIssue !== undefined && input.expectIssue !== issueNow) {
+    throw new PayrollServiceError(
+      "approve_outcome_changed",
+      issueNow
+        ? "Nothing was approved. The pay date is today or has passed, so approving now also issues the payslip. Review the run and approve again."
+        : "Nothing was approved. The pay date is still ahead, so approving now doesn't issue the payslip. Review the run and approve again.",
+      { payDate: run.payDate },
+    );
+  }
+  await assertRunCurrent(tx, run, issueNow ? "issue" : "approve", today);
+  const late = issueNow ? await assertLateIssueConfirmed(tx, run, today, input.latePayment) : null;
+  const approved = await writeTransition(tx, run, input, false);
+  if (!issueNow) return { run: approved };
+  // The approve reason stays on the run.approve row only.
+  const issueInput: TransitionInput = {
+    publicId: input.publicId,
+    action: "issue",
+    actorId: input.actorId,
+    ...(input.latePayment ? { latePayment: input.latePayment } : {}),
+  };
+  return issueApproved(tx, deps, approved, issueInput, today, late, "approve");
+}
+
 /** One transition inside its transaction (lock order: employee → FILING_CLOSE_LOCK → SYNC_LOCK). */
 async function applyTransition(
   tx: Tx,
@@ -1137,18 +1178,7 @@ async function applyTransition(
   const run = (await getRunByPublicId(tx, input.publicId)) ?? found;
   assertTransitionAllowed(rule, run, input);
   if (input.action === "void") return { run: await writeTransition(tx, run, input, false) };
-  if (input.action === "approve") {
-    // PAY-275 S1: approve on or after the pay date also issues, all or
-    // nothing. Every check (the issue ones included) runs before any write.
-    const issueNow = run.payDate <= today;
-    await assertRunCurrent(tx, run, issueNow ? "issue" : "approve", today);
-    const late = issueNow
-      ? await assertLateIssueConfirmed(tx, run, today, input.latePayment)
-      : null;
-    const approved = await writeTransition(tx, run, input, false);
-    if (!issueNow) return { run: approved };
-    return issueApproved(tx, deps, approved, { ...input, action: "issue" }, today, late, "approve");
-  }
+  if (input.action === "approve") return approveRun(tx, deps, run, input, today);
   await assertRunCurrent(tx, run, input.action, today);
   const late = await assertLateIssueConfirmed(tx, run, today, input.latePayment);
   return issueApproved(tx, deps, run, input, today, late);
