@@ -50,8 +50,7 @@ import { and, eq } from "drizzle-orm";
 import { auditEvents, payrollRuns, seedDatabase, taxFilings, type SeedDb } from "@payroll/db";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
-import { localDate } from "../src/payroll/run-dates.js";
-import { createEmployee, gen, monthPeriod, runRow } from "./pay-date-helpers.js";
+import { approveOnly, createEmployee, gen, monthPeriod, runRow } from "./pay-date-helpers.js";
 import { oracleRun2026 } from "./pay-193-oracle.js";
 
 // ---------------------------------------------------------------- harness
@@ -230,13 +229,7 @@ function act(publicId: string, action: "approve" | "issue") {
   });
 }
 
-/**
- * Approve only, leaving the run APPROVED for the issue under test.
- * PAY-275 S1: approve on or after the pay date also issues (and so runs the
- * filed-return guard), so when `now` is on or past the pay date the approval
- * is made at 10:00Z on the day before it (approved in time, issued later),
- * and `now` is restored. These tests check the guard on Issue.
- */
+/** Approve only (approveOnly), leaving the run APPROVED for the Issue under test. */
 async function approve(publicId: string): Promise<void> {
   const [row] = await t.db
     .select({ payDate: payrollRuns.payDate })
@@ -244,23 +237,22 @@ async function approve(publicId: string): Promise<void> {
     .where(eq(payrollRuns.publicId, publicId))
     .limit(1);
   if (!row) throw new Error(`run ${publicId} not found`);
-  const { payDate } = row;
   const saved = now;
-  if (payDate <= localDate(saved, t.config.appTz))
-    now = new Date(`${dayBefore(payDate)}T10:00:00Z`);
-  try {
-    const res = await act(publicId, "approve");
-    expect(res.statusCode, res.body).toBe(200);
-    expect((res.json() as { run: { status: string } }).run.status).toBe("approved");
-  } finally {
-    now = saved;
-  }
-}
-
-function dayBefore(iso: string): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
+  await approveOnly({
+    payDate: row.payDate,
+    now: saved,
+    appTz: t.config.appTz,
+    approveAt: async (instant) => {
+      now = instant;
+      try {
+        const res = await act(publicId, "approve");
+        expect(res.statusCode, res.body).toBe(200);
+        return (res.json() as { run: { status: string } }).run.status;
+      } finally {
+        now = saved;
+      }
+    },
+  });
 }
 
 function markFiledReq(filingId: number, extra: Record<string, unknown> = {}) {

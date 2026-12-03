@@ -23,6 +23,7 @@ import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
 import { snapshotHash, type RunSnapshot } from "../src/payroll/snapshot.js";
 import { round2 } from "@payroll/engine/money";
+import { dayBefore } from "./pay-date-helpers.js";
 
 let t: TestContext;
 let adminCookie: string;
@@ -117,12 +118,6 @@ async function act(publicId: string, action: "approve" | "issue" | "void", reaso
   } finally {
     issueOn = null;
   }
-}
-
-function dayBefore(iso: string): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
 }
 
 async function runEntries(runId: number) {
