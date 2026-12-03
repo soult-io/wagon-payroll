@@ -74,6 +74,8 @@ function payrollErrorStatus(err: PayrollServiceError): number {
     case "state_return_filed":
     case "late_payment_amount_mismatch":
     case "late_issue_not_supported":
+    // PAY-275: the page's expectIssue no longer matches; nothing written.
+    case "approve_outcome_changed":
       return 409;
     case "no_compensation":
     case "no_tax_config":
@@ -125,14 +127,23 @@ const latePaymentSchema = z
   })
   .strict();
 const issueBody = z
-  .object({ reason: z.string().max(500).optional(), latePayment: latePaymentSchema.optional() })
+  .object({
+    reason: z.string().max(500).optional(),
+    latePayment: latePaymentSchema.optional(),
+    // PAY-275: approve only; whether the page showed "Approve and issue".
+    expectIssue: z.boolean().optional(),
+  })
   .strict();
 const reasonBody = z.object({ reason: z.string().max(500).optional() });
 
-/** Issue has its own strict schema (PAY-193 L4); approve and void keep { reason }. Null = invalid. */
+/**
+ * Approve and issue share the strict issue schema (PAY-193 L4; PAY-275 S1:
+ * approve on or after the pay date issues, so it takes latePayment too);
+ * void keeps { reason }. Null = invalid.
+ */
 function parseTransitionBody(action: RunAction, raw: unknown): z.infer<typeof issueBody> | null {
   const parsed =
-    action === "issue" ? issueBody.safeParse(raw ?? {}) : reasonBody.safeParse(raw ?? {});
+    action === "void" ? reasonBody.safeParse(raw ?? {}) : issueBody.safeParse(raw ?? {});
   return parsed.success ? parsed.data : null;
 }
 
@@ -148,6 +159,9 @@ function transitionInput(
     actorId,
     ...(body.reason !== undefined ? { reason: body.reason } : {}),
     ...(body.latePayment ? { latePayment: body.latePayment } : {}),
+    ...(action === "approve" && body.expectIssue !== undefined
+      ? { expectIssue: body.expectIssue }
+      : {}),
   };
 }
 
@@ -229,7 +243,12 @@ export function registerAdminPayrollRoutes(app: FastifyInstance, deps: AdminPayr
     const run = await getRunByPublicId(db, publicId);
     if (!run) return reply.code(404).send({ error: "not_found" });
     // PAY-193 L4 (EF-11): who confirmed a late issue, from its audit row.
-    return { run, lateIssue: await lateIssueOf(db, publicId) };
+    // PAY-275: `today` (company-local) tells the page whether approve issues.
+    return {
+      run,
+      lateIssue: await lateIssueOf(db, publicId),
+      today: localDate(now(), config.appTz),
+    };
   });
 
   app.post("/api/admin/payroll-runs/generate", { preHandler: admin }, async (req, reply) => {
@@ -277,7 +296,7 @@ export function registerAdminPayrollRoutes(app: FastifyInstance, deps: AdminPayr
             { db, config, ...(deps.clock ? { clock: deps.clock } : {}) },
             transitionInput(publicId, action, req.authUser!.id, body),
           );
-          // PAY-193 L4: `lateIssue` only on a late issue.
+          // PAY-193 L4: `lateIssue` only on a late issue (issue, or approve that issues).
           return result.lateIssue ? result : { run: result.run };
         } catch (err) {
           return serviceError(err, reply);

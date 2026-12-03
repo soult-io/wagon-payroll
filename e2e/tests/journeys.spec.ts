@@ -198,16 +198,12 @@ test("journey 2: admin approves + issues payroll run; employee sees payslip + PD
     await expect(page.getByText("$3,383.87")).toBeVisible(); // golden net pay, $4,000/mo
   });
 
-  await step(page, "Approve the run", async () => {
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await page.locator(".p-confirmdialog").getByRole("button", { name: "Approve" }).click();
-    await expect(page.locator(".p-tag", { hasText: "Approved" })).toBeVisible();
-  });
-
-  await step(page, "Issue the payslip (type-to-confirm)", async () => {
-    await page.getByRole("button", { name: "Issue payslip" }).click();
+  // PAY-275 S1: the boot clock (2025-12-31) is past the run's pay date, so
+  // approving also issues it, behind the type-to-confirm ISSUE step.
+  await step(page, "Approve and issue the run (type-to-confirm)", async () => {
+    await page.getByRole("button", { name: "Approve and issue", exact: true }).click();
     await page.locator(".p-dialog input[placeholder='ISSUE']").fill("ISSUE");
-    await page.locator(".p-dialog").getByRole("button", { name: "Issue payslip" }).click();
+    await page.locator(".p-dialog").getByRole("button", { name: "Approve and issue" }).click();
     await expect(page.locator(".p-tag", { hasText: "Issued" })).toBeVisible();
   });
 

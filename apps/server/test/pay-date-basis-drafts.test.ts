@@ -390,13 +390,25 @@ describe("LI guard — past or future pay dates that are not late issue without 
     const { run } = await gen(t, emp, monthPeriod("2026-12", payDate));
     return run;
   }
-  async function issueAt(publicId: string, instant: string, appTz?: string) {
+  /**
+   * Approve on the day before the pay date, then Issue at `instant`. PAY-275
+   * S1: approve on or after the pay date would itself issue, so approving
+   * first keeps the check on the Issue action at `instant`.
+   */
+  async function issueAt(publicId: string, payDate: string, instant: string, appTz?: string) {
+    const deps = { db: t.db, config: appTz ? { ...t.config, appTz } : t.config };
+    const before = new Date(`${payDate}T10:00:00Z`);
+    before.setUTCDate(before.getUTCDate() - 1);
+    const approveAt = new Date(Math.min(before.getTime(), new Date(instant).getTime()));
     return settle(
-      withClock(instant, async () => {
-        const deps = { db: t.db, config: appTz ? { ...t.config, appTz } : t.config };
-        await transitionRun(deps, { publicId, action: "approve", actorId: "test-admin" });
-        return transitionRun(deps, { publicId, action: "issue", actorId: "test-admin" });
-      }),
+      (async () => {
+        await withClock(approveAt.toISOString(), () =>
+          transitionRun(deps, { publicId, action: "approve", actorId: "test-admin" }),
+        );
+        return withClock(instant, () =>
+          transitionRun(deps, { publicId, action: "issue", actorId: "test-admin" }),
+        );
+      })(),
     );
   }
   const view = (r: Awaited<ReturnType<typeof issueAt>>) =>
@@ -406,7 +418,7 @@ describe("LI guard — past or future pay dates that are not late issue without 
 
   it("LI guard (P-2): paid 2027-01-05, today 2027-01-10 (past, Q1 2027 open) -> issued", async () => {
     const run = await approvedDraft("2027-01-05");
-    expect(view(await issueAt(run.publicId, "2027-01-10T12:00:00Z"))).toEqual({
+    expect(view(await issueAt(run.publicId, run.payDate, "2027-01-10T12:00:00Z"))).toEqual({
       ok: true,
       code: null,
       status: "issued",
@@ -415,7 +427,7 @@ describe("LI guard — past or future pay dates that are not late issue without 
 
   it("LI guard (P-3): paid 2027-01-05, today 2026-12-20 (future pay date) -> issued", async () => {
     const run = await approvedDraft("2027-01-05");
-    expect(view(await issueAt(run.publicId, "2026-12-20T12:00:00Z"))).toEqual({
+    expect(view(await issueAt(run.publicId, run.payDate, "2026-12-20T12:00:00Z"))).toEqual({
       ok: true,
       code: null,
       status: "issued",
@@ -424,7 +436,7 @@ describe("LI guard — past or future pay dates that are not late issue without 
 
   it("LI guard (P-4 (ii)): clock 2026-12-31T22:30Z (Madrid 2026-12-31 23:30), paid 2026-12-31 -> issued", async () => {
     const run = await approvedDraft("2026-12-31");
-    expect(view(await issueAt(run.publicId, "2026-12-31T22:30:00Z"))).toEqual({
+    expect(view(await issueAt(run.publicId, run.payDate, "2026-12-31T22:30:00Z"))).toEqual({
       ok: true,
       code: null,
       status: "issued",
@@ -434,7 +446,7 @@ describe("LI guard — past or future pay dates that are not late issue without 
   it("LI guard (P-4b): APP_TZ America/Los_Angeles, clock 2027-01-01T05:00Z (LA 2026-12-31 21:00) -> issued; a UTC/host date would make it late", async () => {
     const run = await approvedDraft("2026-12-31");
     expect(
-      view(await issueAt(run.publicId, "2027-01-01T05:00:00Z", "America/Los_Angeles")),
+      view(await issueAt(run.publicId, run.payDate, "2027-01-01T05:00:00Z", "America/Los_Angeles")),
     ).toEqual({
       ok: true,
       code: null,

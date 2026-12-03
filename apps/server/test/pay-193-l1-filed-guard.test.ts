@@ -50,6 +50,7 @@ import { and, eq } from "drizzle-orm";
 import { auditEvents, payrollRuns, seedDatabase, taxFilings, type SeedDb } from "@payroll/db";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
+import { localDate } from "../src/payroll/run-dates.js";
 import { createEmployee, gen, monthPeriod, runRow } from "./pay-date-helpers.js";
 import { oracleRun2026 } from "./pay-193-oracle.js";
 
@@ -229,9 +230,37 @@ function act(publicId: string, action: "approve" | "issue") {
   });
 }
 
+/**
+ * Approve only, leaving the run APPROVED for the issue under test.
+ * PAY-275 S1: approve on or after the pay date also issues (and so runs the
+ * filed-return guard), so when `now` is on or past the pay date the approval
+ * is made at 10:00Z on the day before it (approved in time, issued later),
+ * and `now` is restored. These tests check the guard on Issue.
+ */
 async function approve(publicId: string): Promise<void> {
-  const res = await act(publicId, "approve");
-  expect(res.statusCode, res.body).toBe(200);
+  const [row] = await t.db
+    .select({ payDate: payrollRuns.payDate })
+    .from(payrollRuns)
+    .where(eq(payrollRuns.publicId, publicId))
+    .limit(1);
+  if (!row) throw new Error(`run ${publicId} not found`);
+  const { payDate } = row;
+  const saved = now;
+  if (payDate <= localDate(saved, t.config.appTz))
+    now = new Date(`${dayBefore(payDate)}T10:00:00Z`);
+  try {
+    const res = await act(publicId, "approve");
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { run: { status: string } }).run.status).toBe("approved");
+  } finally {
+    now = saved;
+  }
+}
+
+function dayBefore(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }
 
 function markFiledReq(filingId: number, extra: Record<string, unknown> = {}) {
@@ -365,12 +394,20 @@ describe("closingFilings(payDate) — D9.4 pure set", () => {
 // ---------------------------------------------------------------- G-1 … G-4
 
 describe("G-1 past pay date, 941 of its quarter filed", () => {
-  it("issue -> 409 pay_period_filed {error,message,payDate,forms:[941:2026-Q1]}; approve allowed; run unchanged", async () => {
+  it("issue -> 409 pay_period_filed {error,message,payDate,forms:[941:2026-Q1]}; approve past the pay date refused too (PAY-275); run unchanged", async () => {
     await resetFilings();
     now = new Date(MAY_2);
     const id = await draft("2026-03", "2026-03-20");
     await putFiling("941", 2026, 1, "filed");
-    await approve(id); // the guard runs on issue only
+    // PAY-275 S1 changed this expectation: approve after the pay date now
+    // issues in the same transaction, so it runs the guard too and is
+    // refused (it was allowed when the guard ran on Issue only).
+    const approveNow = await act(id, "approve");
+    expect(filedRefusal(approveNow, "2026-03-20")).toEqual(
+      expectedRefusal("2026-03-20", ["941:2026-Q1"]),
+    );
+    expect((await runState(id)).status).toBe("awaiting_approval");
+    await approve(id); // approved before the pay date: the guard then runs on Issue
     const res = await act(id, "issue");
     expect(filedRefusal(res, "2026-03-20")).toEqual(expectedRefusal("2026-03-20", ["941:2026-Q1"]));
     expect(await runState(id)).toEqual({ status: "approved", issuedAt: null, issueAudits: 0 });
@@ -455,6 +492,9 @@ describe("G-2 past pay date, closing filings not filed", () => {
   });
 });
 
+// G-3 and G-11 approve through approve(), which (PAY-275 S1) approves before
+// the pay date: approving past a filed period is now refused (see G-1), and
+// these tests check the refusal on Issue.
 describe("G-3 pay_period_filed comes before the attestation (late_payment_confirmation_required)", () => {
   it("paid 2026-12-31, today 2027-01-10, 940 2026 filed -> 409 pay_period_filed [940:2026]", async () => {
     await resetFilings();

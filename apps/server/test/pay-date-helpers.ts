@@ -213,15 +213,19 @@ export function transition(
   );
 }
 
-/** Approve + issue under a fixed "now" (every issuing test injects today, D9). */
+/**
+ * Approve + issue under a fixed "now" (every issuing test injects today, D9).
+ * PAY-275 S1: approve on or after the pay date already issues; Issue is then
+ * called only when the run is still approved (pay date in the future).
+ */
 export async function approveAndIssue(
   t: TestContext,
   publicId: string,
   instant: string,
 ): Promise<RunRow> {
   return withClock(instant, async () => {
-    await transition(t, publicId, "approve");
-    return transition(t, publicId, "issue");
+    const approved = await transition(t, publicId, "approve");
+    return approved.status === "approved" ? transition(t, publicId, "issue") : approved;
   });
 }
 

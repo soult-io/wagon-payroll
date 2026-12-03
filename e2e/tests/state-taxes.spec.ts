@@ -254,6 +254,12 @@ test("ephemeral only: employee state election flows request → approval → pay
         headers: origin,
       });
       expect(res.status()).toBe(200);
+      // PAY-275 S1: approve on or after the pay date already issued the run.
+      const { run } = (await res.json()) as { run: { status: string } };
+      if (action === "approve" && run.status !== "approved") {
+        expect(run.status).toBe("issued");
+        break;
+      }
     }
   } finally {
     await adminPage.close();

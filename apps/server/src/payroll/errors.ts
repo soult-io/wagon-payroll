@@ -41,7 +41,9 @@ export class PayrollServiceError extends Error {
       | "late_payment_incomplete"
       | "state_return_filed"
       | "late_payment_amount_mismatch"
-      | "late_issue_not_supported",
+      | "late_issue_not_supported"
+      // PAY-275: approve's outcome differs from the one the page showed
+      | "approve_outcome_changed",
     message: string,
     /**
      * Extra body fields (PAY-193 D9.3), spread into the error body before

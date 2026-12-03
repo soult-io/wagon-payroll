@@ -27,9 +27,9 @@ import { round2 } from "@payroll/engine/money";
 let t: TestContext;
 let adminCookie: string;
 
-// Runs are issued on their pay date (issueOn): a run whose pay-date quarter
-// has ended is late and needs the PAY-193 L4 confirmation. Outside an issue
-// the clock stays at late 2025.
+// Runs are issued on their pay date (issueOn) and approved the day before
+// it: a run whose pay-date quarter has ended is late and needs the PAY-193 L4
+// confirmation. Outside an approve or issue the clock stays at late 2025.
 let issueOn: string | null = null;
 const ISSUE_CLOCK = () => new Date(`${issueOn ?? "2025-12-31"}T12:00:00Z`);
 
@@ -96,7 +96,17 @@ async function act(publicId: string, action: "approve" | "issue" | "void", reaso
     .select({ payDate: payrollRuns.payDate })
     .from(payrollRuns)
     .where(eq(payrollRuns.publicId, publicId));
-  issueOn = action === "issue" ? (rows[0]?.payDate ?? null) : null;
+  const payDate = rows[0]?.payDate ?? null;
+  // PAY-275 S1: approve on or after the pay date also issues, so approve
+  // runs on the day before the pay date (approve-only, as these tests expect).
+  issueOn =
+    payDate === null
+      ? null
+      : action === "issue"
+        ? payDate
+        : action === "approve"
+          ? dayBefore(payDate)
+          : null;
   try {
     return await t.app.inject({
       method: "POST",
@@ -107,6 +117,12 @@ async function act(publicId: string, action: "approve" | "issue" | "void", reaso
   } finally {
     issueOn = null;
   }
+}
+
+function dayBefore(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }
 
 async function runEntries(runId: number) {
