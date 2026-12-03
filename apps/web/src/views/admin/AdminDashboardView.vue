@@ -20,6 +20,7 @@ import {
   type PayrollRunRow,
   type ChangeRequest,
   type LocalTaxCheck,
+  type NotIssuedRuns,
   type OutboxHealth,
 } from "../../lib/api";
 import { localityName, stateName } from "@payroll/shared";
@@ -36,6 +37,9 @@ const draftRuns = ref<PayrollRunRow[]>([]);
 const pendingRequests = ref<ChangeRequest[]>([]);
 const outbox = ref<OutboxHealth | null>(null);
 const employeeNames = ref<Map<number, string>>(new Map());
+// PAY-275: approved runs whose pay date has passed. null = not loaded or the
+// fetch failed (the banner is then hidden).
+const notIssued = ref<NotIssuedRuns | null>(null);
 // PAY-163 (Spec 25 (PAY-120), step G1): who still needs "where they live /
 // work" filled in, and who the coming check would hold for a place the app
 // cannot handle yet.
@@ -86,13 +90,17 @@ onMounted(async () => {
   void loadLocalTax();
   void loadYearEnd();
   try {
-    const [runs, requests, health, employees] = await Promise.all([
+    const [runs, requests, health, employees, pendingIssue] = await Promise.all([
       adminPayrollApi.runs({ status: "awaiting_approval" }),
       changeRequestsApi.list({ status: "pending" }),
       adminNotificationsApi.outbox(),
       adminEmployeesApi.list(),
+      // A nudge, like the local-tax banner: a failed fetch hides it and never
+      // fails the dashboard.
+      adminPayrollApi.notIssued().catch(() => null),
     ]);
     draftRuns.value = runs.runs;
+    notIssued.value = pendingIssue;
     pendingRequests.value = requests.requests;
     outbox.value = health;
     employeeNames.value = new Map(employees.employees.map((e) => [e.id, e.legalName]));
@@ -113,6 +121,25 @@ function employeeName(id: number): string {
     <PageHeader title="Admin dashboard" subtitle="Everything waiting on your decision." />
 
     <MissingTaxTablesBanner />
+
+    <Message v-if="notIssued && notIssued.runs.length > 0" severity="warn" :closable="false">
+      <strong>{{
+        notIssued.runs.length === 1
+          ? "A payroll is approved but not issued."
+          : `${notIssued.runs.length} payrolls are approved but not issued.`
+      }}</strong>
+      Their pay date has passed. Until a payroll is issued, the employee has no payslip for it and
+      it isn't counted in your tax deposits or filings. Open each one to issue it.
+      <ul class="held-list">
+        <li v-for="r in notIssued.runs" :key="r.publicId">
+          <RouterLink :to="{ name: 'admin-payroll-run', params: { publicId: r.publicId } }">{{
+            employeeName(r.employeeId)
+          }}</RouterLink>
+          — pay date {{ date(r.payDate) }}<template v-if="r.needsLateConfirmation">
+            — its tax period has ended, so you'll need to confirm the payment to issue it</template>
+        </li>
+      </ul>
+    </Message>
 
     <Message
       v-if="yearEnd && yearEndText"

@@ -24,11 +24,10 @@
  * (which needs a real Postgres) — payroll/scheduler.ts only wires the queue.
  */
 
-import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, ne, sql, type SQLWrapper } from "drizzle-orm";
 import {
   appSettings,
   auditEvents,
-  authUser,
   emailOutbox,
   employees,
   payrollEntries,
@@ -48,6 +47,7 @@ import {
 import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
+import { adminUserIds } from "../notify/admins.js";
 import { filingDueDate } from "../filings/shared.js";
 import {
   dueDateFor,
@@ -1555,16 +1555,6 @@ export async function markDeposited(
 // ---------------------------------------------------------------------------
 // Due-date reminders (D1) — each configured offset fires at most once
 // ---------------------------------------------------------------------------
-
-async function adminUserIds(db: Pick<Db, "select">): Promise<string[]> {
-  const rows = await db
-    .select({ id: authUser.id })
-    .from(authUser)
-    .where(
-      and(eq(authUser.role, "admin"), or(isNull(authUser.banned), eq(authUser.banned, false))),
-    );
-  return rows.map((r) => r.id);
-}
 
 async function processDepositReminders(
   db: Db,

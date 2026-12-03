@@ -27,6 +27,7 @@ import { generateDraftsForPeriod, monthlyPeriod } from "./runs.js";
 import { localDate } from "./run-dates.js";
 import { isCovered, taxTableCoverage } from "./tax-coverage.js";
 import { checkTaxTableCoverage, reportCoverageGap } from "./tax-alert.js";
+import { sendIssueReminders } from "./auto-issue.js";
 import { drainOutbox, type MailTransport } from "../notify/outbox.js";
 import { checkContractorFormExpiry } from "../contractors/service.js";
 import { sendDepositReminders, syncDeposits } from "../deposits/service.js";
@@ -180,6 +181,58 @@ export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<v
   }
 }
 
+/**
+ * The daily 07:41 local tick (DEPOSIT_TICK_QUEUE) without pg-boss (PAY-275),
+ * so it is tested like draftTick/annualTick.
+ *
+ * PAY-9 deposit tick: sync the computed schedule (upsert pending rows,
+ * recompute pending amounts, flip overdue), then mail due-date reminders.
+ * PAY-10 folds the quarterly-filing sync + filing reminders into the same
+ * daily tick. All halves are idempotent — re-ticks never duplicate rows or
+ * emails.
+ */
+export async function dailyTick(
+  deps: { db: Db; config: AppConfig },
+  opts: { now: Date },
+): Promise<void> {
+  const { db, config } = deps;
+  // PAY-103 R18 (D2-a): first and isolated, so a deposit failure cannot
+  // stop it and its failure cannot stop the deposit steps. It logs only
+  // when something is newly reported.
+  try {
+    await checkTaxTableCoverage({ db, config }, { now: opts.now });
+  } catch (err) {
+    console.error(`[tax-tables] coverage check failed (${errorClass(err)})`);
+  }
+  // PAY-275: the approved-not-issued digest, isolated the same way, before
+  // the deposit sync. Counts only in the log.
+  try {
+    const issueReminders = await sendIssueReminders({ db, config }, { now: opts.now });
+    if (issueReminders.sent > 0) {
+      console.log(`[payroll] issue reminders: ${JSON.stringify(issueReminders)}`);
+    }
+  } catch (err) {
+    console.error(`[payroll] issue reminders failed (${errorClass(err)})`);
+  }
+  const sync = await syncDeposits({ db, config });
+  if (sync.created + sync.recomputed + sync.flippedOverdue + sync.superseded > 0) {
+    console.log(`[deposits] sync: ${JSON.stringify(sync)}`);
+  }
+  const reminders = await sendDepositReminders({ db, config });
+  if (reminders.sent > 0) {
+    console.log(`[deposits] reminders: ${JSON.stringify(reminders)}`);
+  }
+  const filingSync = await syncFilings({ db, config });
+  if (filingSync.created + filingSync.refreshed > 0) {
+    console.log(`[filings] sync: ${JSON.stringify(filingSync)}`);
+  }
+  const filingReminders = await sendFilingReminders({ db, config });
+  if (filingReminders.sent > 0) {
+    console.log(`[filings] reminders: ${JSON.stringify(filingReminders)}`);
+  }
+  await annualTick({ db, config });
+}
+
 export async function startScheduler(deps: {
   db: Db;
   config: AppConfig;
@@ -280,37 +333,9 @@ export async function startScheduler(deps: {
     }
   });
 
-  // PAY-9 daily deposit tick: sync the computed schedule (upsert pending rows,
-  // recompute pending amounts, flip overdue), then mail due-date reminders.
-  // PAY-10 folds the quarterly-filing sync + filing reminders into the same
-  // daily tick. All four halves are idempotent — re-ticks never duplicate
-  // rows or emails.
+  // The daily tick: the body is dailyTick (PAY-275).
   await boss.work(DEPOSIT_TICK_QUEUE, async () => {
-    // PAY-103 R18 (D2-a): first and isolated, so a deposit failure cannot
-    // stop it and its failure cannot stop the deposit steps. It logs only
-    // when something is newly reported.
-    try {
-      await checkTaxTableCoverage({ db, config }, { now: new Date() });
-    } catch (err) {
-      console.error(`[tax-tables] coverage check failed (${errorClass(err)})`);
-    }
-    const sync = await syncDeposits({ db, config });
-    if (sync.created + sync.recomputed + sync.flippedOverdue + sync.superseded > 0) {
-      console.log(`[deposits] sync: ${JSON.stringify(sync)}`);
-    }
-    const reminders = await sendDepositReminders({ db, config });
-    if (reminders.sent > 0) {
-      console.log(`[deposits] reminders: ${JSON.stringify(reminders)}`);
-    }
-    const filingSync = await syncFilings({ db, config });
-    if (filingSync.created + filingSync.refreshed > 0) {
-      console.log(`[filings] sync: ${JSON.stringify(filingSync)}`);
-    }
-    const filingReminders = await sendFilingReminders({ db, config });
-    if (filingReminders.sent > 0) {
-      console.log(`[filings] reminders: ${JSON.stringify(filingReminders)}`);
-    }
-    await annualTick({ db, config });
+    await dailyTick({ db, config }, { now: new Date() });
   });
 
   async function syncSchedules(): Promise<void> {

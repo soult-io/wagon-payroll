@@ -218,6 +218,23 @@ export interface YearEndStatus {
   openRuns: { publicId: string; payDate: string; status: RunStatus }[];
 }
 
+/**
+ * PAY-275: approved runs whose pay date has passed and that are not issued
+ * yet (dashboard banner). Ids and dates only.
+ */
+export interface NotIssuedRuns {
+  today: string;
+  runs: {
+    publicId: string;
+    employeeId: number;
+    periodStart: string;
+    periodEnd: string;
+    payDate: string;
+    /** The tax period has ended: the admin must confirm the payment to issue it. */
+    needsLateConfirmation: boolean;
+  }[];
+}
+
 /** PAY-225 / PAY-103 R18: installed tax-table coverage; years and USPS codes only. */
 export interface TaxTableCoverage {
   year: number;
@@ -739,6 +756,7 @@ export const adminPayrollApi = {
     get<{ runs: PayrollRunRow[] }>(`/api/admin/payroll-runs${qs(filter)}`),
   run: (publicId: string) => get<RunDetailResponse>(`/api/admin/payroll-runs/${publicId}`),
   yearEnd: () => get<YearEndStatus>("/api/admin/payroll-runs/year-end"),
+  notIssued: () => get<NotIssuedRuns>("/api/admin/payroll-runs/not-issued"),
   taxTableCoverage: () => get<TaxTableCoverageResponse>("/api/admin/tax-tables/coverage"),
   generate: (input: { year: number; month: number; employeeId?: number }) =>
     post<{ generated: PayrollRunRow[]; skipped: { employeeId: number; reason: string }[] }>(

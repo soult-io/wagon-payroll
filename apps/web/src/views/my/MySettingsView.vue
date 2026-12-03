@@ -32,6 +32,11 @@ const EVENT_LABELS: Record<string, { label: string; blurb: string }> = {
     label: "Payroll draft ready",
     blurb: "When a draft payroll run awaits review (admins)",
   },
+  payroll_issue_pending: {
+    label: "Payroll not issued",
+    blurb:
+      "Daily reminder when an approved payroll's pay date has passed and it isn't issued yet (admins)",
+  },
   payslip_issued: { label: "Payslip issued", blurb: "When a new payslip is available to you" },
   change_request_submitted: {
     label: "Request submitted",

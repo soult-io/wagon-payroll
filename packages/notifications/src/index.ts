@@ -22,6 +22,11 @@ import {
 
 export const EVENT_TYPE = {
   payrollDraftReady: "payroll_draft_ready",
+  /**
+   * PAY-275 — daily digest to admins of approved payrolls whose pay date has
+   * passed and that are not issued yet (toggleable, default on).
+   */
+  payrollIssuePending: "payroll_issue_pending",
   payslipIssued: "payslip_issued",
   changeRequestSubmitted: "change_request_submitted",
   changeRequestApproved: "change_request_approved",
@@ -94,6 +99,7 @@ export type EventType = (typeof EVENT_TYPE)[keyof typeof EVENT_TYPE];
  */
 export const WORKFLOW_EVENTS: readonly EventType[] = [
   EVENT_TYPE.payrollDraftReady,
+  EVENT_TYPE.payrollIssuePending,
   EVENT_TYPE.payslipIssued,
   EVENT_TYPE.changeRequestSubmitted,
   EVENT_TYPE.changeRequestApproved,
@@ -116,6 +122,7 @@ export type EventAudience = "admin" | "w2" | "contractor" | "all";
 
 export const EVENT_AUDIENCE: Partial<Record<EventType, EventAudience>> = {
   [EVENT_TYPE.payrollDraftReady]: "admin",
+  [EVENT_TYPE.payrollIssuePending]: "admin",
   [EVENT_TYPE.changeRequestSubmitted]: "admin",
   [EVENT_TYPE.taxDepositDue]: "admin",
   [EVENT_TYPE.taxFilingDue]: "admin",
@@ -253,6 +260,63 @@ export function payrollDraftReady(
     body,
     `A payroll draft for ${data.employeeName} (period ${data.periodStart} to ${data.periodEnd}, pay date ${data.payDate}) awaits your review. Log in to approve: ${ctx.appUrl}`,
   );
+}
+
+/** One approved-but-not-issued payroll in the PAY-275 daily digest. */
+export interface IssuePendingRun {
+  employeeName: string;
+  periodStart: string;
+  periodEnd: string;
+  payDate: string;
+  /** The tax period has ended: only an admin can confirm the payment (PAY-193 L4). */
+  needsLateConfirmation: boolean;
+}
+
+/**
+ * PAY-275: daily digest of approved payrolls whose pay date has passed and
+ * that are not issued yet. Names and dates only — never amounts.
+ */
+export function payrollIssuePending(
+  ctx: TemplateContext,
+  data: { runs: readonly IssuePendingRun[] },
+): RenderedEmail {
+  const n = data.runs.length;
+  const subject = n === 1 ? "payroll not issued yet" : `${n} payrolls not issued yet`;
+  const intro =
+    "These payrolls are approved, but their pay date has passed and they haven't been issued yet:";
+  const counted = (brand: string) =>
+    `Until a payroll is issued, the employee has no payslip for it, and it isn't counted in your tax deposits or filings in ${brand}.`;
+  // Fixed text (no user data), shared by both bodies.
+  const lateNote = data.runs.some((r) => r.needsLateConfirmation)
+    ? `Payrolls marked "confirm the payment" can't be issued automatically, because their tax period has ended and only you can confirm the payment was made.`
+    : null;
+  const htmlRows = data.runs
+    .map(
+      (r) =>
+        `<li><strong>${escapeHtml(r.employeeName)}</strong> — period ${r.periodStart} → ${r.periodEnd}, pay date ${r.payDate}${r.needsLateConfirmation ? " — <em>confirm the payment to issue it</em>" : ""}</li>`,
+    )
+    .join("");
+  const textRows = data.runs
+    .map(
+      (r) =>
+        `- ${r.employeeName} — period ${r.periodStart} to ${r.periodEnd}, pay date ${r.payDate}${r.needsLateConfirmation ? " (confirm the payment to issue it)" : ""}`,
+    )
+    .join("\n");
+  const body = [
+    `<p>${intro}</p>`,
+    `<ul>${htmlRows}</ul>`,
+    `<p>${counted(escapeHtml(ctx.brandName))}</p>`,
+    lateNote ? `<p>${lateNote}</p>` : "",
+    `<p><a href="${ctx.appUrl}">Log in to issue them</a>.</p>`,
+  ].join("");
+  const text = [
+    intro,
+    textRows,
+    counted(ctx.brandName),
+    ...(lateNote ? [lateNote] : []),
+    `Log in to issue them: ${ctx.appUrl}`,
+  ].join("\n\n");
+  return email(ctx, subject, body, text);
 }
 
 export function payslipIssued(
