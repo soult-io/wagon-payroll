@@ -226,6 +226,7 @@ test("journey 2: admin approves + issues payroll run; employee sees payslip + PD
 
   await step(page, "Issue it now (type-to-confirm)", async () => {
     await page.getByRole("button", { name: "Issue now", exact: true }).click();
+    await expect(page.locator(".p-dialog-title", { hasText: "Issue payslip now" })).toBeVisible();
     await page.locator(".p-dialog input[placeholder='ISSUE']").fill("ISSUE");
     await page.locator(".p-dialog").getByRole("button", { name: "Issue now" }).click();
     await expect(page.locator(".p-tag", { hasText: "Issued" })).toBeVisible();

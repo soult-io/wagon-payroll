@@ -9,9 +9,11 @@
  * never the UTC date. Dates compare as ISO strings.
  */
 
-import { and, eq, gte, inArray, like, lt, lte, ne, type SQL, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, gte, inArray, lt, lte, ne, type SQL, sql } from "drizzle-orm";
 import { auditEvents, emailOutbox, employees, payrollRuns } from "@payroll/db";
 import {
+  AUTO_ISSUE_REFUSAL_CODES,
   type AutoIssueRefusalCode,
   EVENT_TYPE,
   type FiledReturnsText,
@@ -164,7 +166,11 @@ async function sendAdminEmailOnce(
       .select({ id: emailOutbox.id })
       .from(emailOutbox)
       .where(
-        and(eq(emailOutbox.eventType, opts.eventType), like(emailOutbox.bodyHtml, `%${marker}`)),
+        and(
+          eq(emailOutbox.eventType, opts.eventType),
+          // Exact trailing match: LIKE would read a "_" or "%" in the marker as a wildcard.
+          sql`right(${emailOutbox.bodyHtml}, ${marker.length}) = ${marker}`,
+        ),
       )
       .limit(1);
     if (existing[0]) return 0;
@@ -201,15 +207,10 @@ export interface AutoIssueTickResult {
   refusedRunIds: string[];
 }
 
-const REFUSAL_CODES: ReadonlySet<string> = new Set<AutoIssueRefusalCode>([
-  "stale_draft",
-  "ytd_order_conflict",
-  "pay_period_filed",
-  "futa_cap_exceeded",
-  "earlier_run_open",
-  "no_tax_config",
-  "no_state_tax_config",
-]);
+/** Codes with their own refusal text (internal_error is the fallback, never an error code). */
+const REFUSAL_CODES: ReadonlySet<string> = new Set(
+  AUTO_ISSUE_REFUSAL_CODES.filter((c) => c !== "internal_error"),
+);
 
 /** The refusal code of an issue error; anything unexplained is internal_error. */
 function refusalCode(err: unknown): AutoIssueRefusalCode {
@@ -254,6 +255,7 @@ function filedReturnsText(err: unknown): FiledReturnsText | undefined {
   return {
     forms: joinWithAnd(filed.map(closingFilingLabel)),
     corrections: joinWithAnd(filed.map(closingFilingCorrection)),
+    plural: filed.length > 1,
   };
 }
 
@@ -269,6 +271,8 @@ async function recordRefusal(
   err: unknown,
 ): Promise<boolean> {
   const { db, config } = deps;
+  // Deliberate: one audit row per refused attempt (every tick), while the
+  // email below goes out once per run and code.
   await db.insert(auditEvents).values({
     actorId: SCHEDULER,
     action: "run.auto_issue_refused",
@@ -350,19 +354,12 @@ export async function autoIssueTick(
       result.skipped += 1;
       continue;
     }
-    const { code, err } = outcome;
-    if (code === "internal_error") {
-      console.error(`[payroll] auto-issue: unexpected error (${errorClass(err)})`);
-    }
-    result.refused[code] = (result.refused[code] ?? 0) + 1;
-    try {
-      if (await recordRefusal(deps, run, code, err)) result.refusedRunIds.push(run.publicId);
-    } catch (recordErr) {
-      console.error(`[payroll] auto-issue: refusal record failed (${errorClass(recordErr)})`);
-    }
+    await refuse(deps, run, outcome, result);
   }
   result.issued = issued.length;
-  if (issued.length > 0) await sendAutoIssuedDigest(deps, today, issued);
+  // Isolated: a digest failure must not lose refusedRunIds for the reminder.
+  if (issued.length > 0)
+    await isolatedStep("digest", () => sendAutoIssuedDigest(deps, today, issued));
   if (result.issued + result.skipped > 0 || Object.keys(result.refused).length > 0) {
     // Counts by code only: no ids, no names (PAY-103 R18).
     const { issued: n, skipped, refused } = result;
@@ -371,7 +368,37 @@ export async function autoIssueTick(
   return result;
 }
 
-/** PL-1: one digest per admin of the runs issued in this tick; once per day. */
+/** A refused run: count it, then record it (audit + once-per-code email). */
+async function refuse(
+  deps: { db: Db; config: AppConfig },
+  run: NotIssuedRun,
+  outcome: { code: AutoIssueRefusalCode; err: unknown },
+  result: AutoIssueTickResult,
+): Promise<void> {
+  const { code, err } = outcome;
+  if (code === "internal_error") {
+    console.error(`[payroll] auto-issue: unexpected error (${errorClass(err)})`);
+  }
+  result.refused[code] = (result.refused[code] ?? 0) + 1;
+  const sent = await isolatedStep("refusal record", () => recordRefusal(deps, run, code, err));
+  if (sent) result.refusedRunIds.push(run.publicId);
+}
+
+/** One step of the job whose failure is logged by class and never stops the tick. */
+async function isolatedStep<T>(label: string, step: () => Promise<T>): Promise<T | null> {
+  try {
+    return await step();
+  } catch (err) {
+    console.error(`[payroll] auto-issue: ${label} failed (${errorClass(err)})`);
+    return null;
+  }
+}
+
+/**
+ * PL-1: one digest per admin of the runs issued in this tick. The marker is
+ * keyed on the day and the issued runs, so every issued run lands in
+ * exactly one digest while a replay of the same set is deduplicated.
+ */
 async function sendAutoIssuedDigest(
   deps: { db: Db; config: AppConfig },
   today: string,
@@ -390,7 +417,13 @@ async function sendAutoIssuedDigest(
   await sendAdminEmailOnce(db, {
     lock: AUTO_ISSUED_LOCK,
     eventType: EVENT_TYPE.payrollAutoIssued,
-    marker: `auto-issued:${today}`,
+    marker: `auto-issued:${today}:${runSetKey(runs)}`,
     rendered,
   });
+}
+
+/** First 16 hex chars of sha256 over the sorted public ids, joined by ",". */
+function runSetKey(runs: readonly NotIssuedRun[]): string {
+  const ids = runs.map((r) => r.publicId).sort();
+  return createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 16);
 }

@@ -296,7 +296,7 @@ export function payrollIssuePending(
   const n = data.runs.length;
   const subject = n === 1 ? "payroll not issued yet" : `${n} payrolls not issued yet`;
   const intro =
-    "These payrolls are approved, but their pay date has passed and they haven't been issued yet:";
+    "These payrolls are approved, but their pay date has come or passed and they haven't been issued yet:";
   const counted = (brand: string) =>
     `Until a payroll is issued, the employee has no payslip for it, and it isn't counted in your tax deposits or filings in ${brand}.`;
   // Fixed text (no user data), shared by both bodies.
@@ -386,16 +386,22 @@ export function payrollAutoIssued(
   return email(ctx, subject, body, text);
 }
 
-/** The refusal codes payrollAutoIssueRefused explains (anything else is internal_error). */
-export type AutoIssueRefusalCode =
-  | "stale_draft"
-  | "ytd_order_conflict"
-  | "pay_period_filed"
-  | "futa_cap_exceeded"
-  | "earlier_run_open"
-  | "no_tax_config"
-  | "no_state_tax_config"
-  | "internal_error";
+/**
+ * The refusal codes payrollAutoIssueRefused explains: the one list the
+ * server's auto-issue job also reads. Any other error is internal_error.
+ */
+export const AUTO_ISSUE_REFUSAL_CODES = [
+  "stale_draft",
+  "ytd_order_conflict",
+  "pay_period_filed",
+  "futa_cap_exceeded",
+  "earlier_run_open",
+  "no_tax_config",
+  "no_state_tax_config",
+  "internal_error",
+] as const;
+
+export type AutoIssueRefusalCode = (typeof AUTO_ISSUE_REFUSAL_CODES)[number];
 
 /**
  * The filed returns behind a pay_period_filed refusal, already worded
@@ -405,6 +411,8 @@ export type AutoIssueRefusalCode =
 export interface FiledReturnsText {
   forms: string;
   corrections: string;
+  /** More than one return is filed ("they cover", "the filed returns"). */
+  plural: boolean;
 }
 
 /**
@@ -421,8 +429,15 @@ export const AUTO_ISSUE_REFUSAL_TEXT: Record<
     "Something this payroll depends on changed after it was approved, such as a W-4, a tax table or another payroll for this employee, so void it and generate it again to recalculate.",
   ytd_order_conflict: () =>
     "This employee already has a payroll issued with a later pay date, and payrolls must be issued in the order they're paid, so void this one and generate it again with the date you actually pay it. If you already paid on this date, don't change the date; contact support.",
-  pay_period_filed: ({ name, brand, filed }) =>
-    `You've marked ${filed?.forms ?? "the tax return that covers this pay date"} as filed in ${brand}, and it covers this pay date, so this payroll can't be issued here. If you paid ${name} on this date, keep the date (don't change it to get around this): the wages still have to be reported and their taxes deposited, but ${brand} won't show them in Tax deposits. Correct the filed return with ${filed?.corrections ?? "a corrected return"}, and keep your own record of the payment. If you marked the return filed by mistake, contact support.`,
+  pay_period_filed: ({ name, brand, filed }) => {
+    const marked = filed
+      ? `You've marked ${filed.forms} as filed in ${brand}, and ${filed.plural ? "they cover" : "it covers"} this pay date`
+      : `You've marked a tax return as filed in ${brand}, and it covers this pay date`;
+    const correct = filed
+      ? `Correct the filed ${filed.plural ? "returns" : "return"} with ${filed.corrections}, and keep your own record of the payment.`
+      : "Correct the filed return, and keep your own record of the payment.";
+    return `${marked}, so this payroll can't be issued here. If you paid ${name} on this date, keep the date (don't change it to get around this): the wages still have to be reported and their taxes deposited, but ${brand} won't show them in Tax deposits. ${correct} If you marked the return filed by mistake, contact support.`;
+  },
   futa_cap_exceeded: ({ name }) =>
     `The federal unemployment tax (FUTA) on this payroll would be more than the most that can be owed for one employee in a year, which means something in the tax setup needs checking. Don't change the payroll yourself; contact support. If you've already paid ${name}, the taxes on that payment are still due.`,
   earlier_run_open: () =>
@@ -454,7 +469,11 @@ export function payrollAutoIssueRefused(
   const name = escapeHtml(data.employeeName);
   const brand = escapeHtml(ctx.brandName);
   const htmlFiled = filed
-    ? { forms: escapeHtml(filed.forms), corrections: escapeHtml(filed.corrections) }
+    ? {
+        forms: escapeHtml(filed.forms),
+        corrections: escapeHtml(filed.corrections),
+        plural: filed.plural,
+      }
     : null;
   const lead = (b: string, who: string, n: string) =>
     `${b} tried to issue the payroll for ${who} (pay date ${data.payDate}) automatically, but couldn't. Nothing was issued, and ${n} has no payslip for it yet.`;

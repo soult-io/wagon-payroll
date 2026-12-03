@@ -94,6 +94,10 @@ const issuesOnApprove = computed(
 const issuesLater = computed(
   () => run.value?.status === "approved" && today.value !== "" && run.value.payDate > today.value,
 );
+/** Approved, not issued, and the pay date is today (the morning job issues it). */
+const issueDueToday = computed(
+  () => run.value?.status === "approved" && today.value !== "" && run.value.payDate === today.value,
+);
 /** PL-2: approved, not issued, and the pay date has passed. */
 const issuePastDue = computed(
   () => run.value?.status === "approved" && today.value !== "" && run.value.payDate < today.value,
@@ -477,6 +481,11 @@ onMounted(() => {
           <dd v-if="run.approvedAt">{{ dateTime(run.approvedAt) }}</dd>
           <dt v-if="issuesLater">Issue</dt>
           <dd v-if="issuesLater">Issues automatically on {{ longDate(run.payDate) }}</dd>
+          <dt v-if="issueDueToday">Issue</dt>
+          <dd v-if="issueDueToday">
+            Not issued yet — the pay date is today. It's issued automatically in the morning, and if
+            that can't happen we email you the reason. You can also issue it now.
+          </dd>
           <dt v-if="issuePastDue">Issue</dt>
           <dd v-if="issuePastDue">Not issued yet — the pay date has passed</dd>
           <dt v-if="run.issuedAt">Issued</dt>
