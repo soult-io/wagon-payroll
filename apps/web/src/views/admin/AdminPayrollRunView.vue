@@ -483,8 +483,8 @@ onMounted(() => {
           <dd v-if="issuesLater">Issues automatically on {{ longDate(run.payDate) }}</dd>
           <dt v-if="issueDueToday">Issue</dt>
           <dd v-if="issueDueToday">
-            Not issued yet — the pay date is today. It's issued automatically in the morning, and if
-            that can't happen we email you the reason. You can also issue it now.
+            Not issued yet — the pay date is today. It's issued automatically each morning; if that
+            didn't happen, we've emailed you the reason. You can also issue it now.
           </dd>
           <dt v-if="issuePastDue">Issue</dt>
           <dd v-if="issuePastDue">Not issued yet — the pay date has passed</dd>
