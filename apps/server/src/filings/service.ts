@@ -21,11 +21,10 @@
  * (which needs a real Postgres) — payroll/scheduler.ts only wires the queue.
  */
 
-import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import {
   appSettings,
   auditEvents,
-  authUser,
   emailOutbox,
   employees,
   payrollEntries,
@@ -39,6 +38,7 @@ import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
+import { adminUserIds } from "../notify/admins.js";
 import { computeDepositAmount, periodStartFor } from "../deposits/service.js";
 import {
   assertFederalTaxConfig,
@@ -1306,16 +1306,6 @@ export async function deleteAdjustment(
 // ---------------------------------------------------------------------------
 // Due-date reminders (D1) — each configured offset fires at most once
 // ---------------------------------------------------------------------------
-
-async function adminUserIds(db: Db): Promise<string[]> {
-  const rows = await db
-    .select({ id: authUser.id })
-    .from(authUser)
-    .where(
-      and(eq(authUser.role, "admin"), or(isNull(authUser.banned), eq(authUser.banned, false))),
-    );
-  return rows.map((r) => r.id);
-}
 
 /**
  * Send due-date reminders: for every unfiled filing and every configured

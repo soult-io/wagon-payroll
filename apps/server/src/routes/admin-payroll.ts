@@ -33,6 +33,7 @@ import {
 import { localDate } from "../payroll/run-dates.js";
 import { FrozenFiguresRaceError } from "../filings/w2-furnish-core.js";
 import { getYearEndStatus } from "../payroll/year-end.js";
+import { notIssuedRuns } from "../payroll/auto-issue.js";
 import { latestCoveredYear, taxTableCoverage } from "../payroll/tax-coverage.js";
 import { coverageYears } from "../payroll/tax-alert.js";
 
@@ -210,6 +211,17 @@ export function registerAdminPayrollRoutes(app: FastifyInstance, deps: AdminPayr
   app.get("/api/admin/payroll-runs/year-end", { preHandler: admin }, async () => {
     const today = localDate(now(), config.appTz);
     return getYearEndStatus(db, today);
+  });
+
+  // PAY-275: approved runs whose pay date has passed (dashboard banner).
+  // Ids and dates only: no amounts, no names. Registered before /:publicId.
+  app.get("/api/admin/payroll-runs/not-issued", { preHandler: admin }, async () => {
+    const today = localDate(now(), config.appTz);
+    const runs = await notIssuedRuns(db, today);
+    return {
+      today,
+      runs: runs.map(({ late, ...run }) => ({ ...run, needsLateConfirmation: late !== null })),
+    };
   });
 
   app.get("/api/admin/payroll-runs/:publicId", { preHandler: admin }, async (req, reply) => {

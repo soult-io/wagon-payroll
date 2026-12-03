@@ -191,7 +191,11 @@ function issuedSameYearRuns(employeeId: number, key: YtdKey, side: "before" | "a
 }
 
 /** D2 order: (pay_date, period_start, id) ascending. */
-const YTD_KEY_ORDER = [asc(payrollRuns.payDate), asc(payrollRuns.periodStart), asc(payrollRuns.id)];
+export const YTD_KEY_ORDER = [
+  asc(payrollRuns.payDate),
+  asc(payrollRuns.periodStart),
+  asc(payrollRuns.id),
+];
 
 /**
  * Prior YTD of a run (Spec 26 (PAY-173) D2): sums of payroll_entries of the
