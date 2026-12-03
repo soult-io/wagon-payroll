@@ -27,6 +27,16 @@ export const EVENT_TYPE = {
    * passed and that are not issued yet (toggleable, default on).
    */
   payrollIssuePending: "payroll_issue_pending",
+  /**
+   * PAY-275 — digest to admins of the payrolls the daily job issued on
+   * their pay date (toggleable, default on).
+   */
+  payrollAutoIssued: "payroll_auto_issued",
+  /**
+   * PAY-275 — the daily job could not issue a payroll on its pay date; once
+   * per run and refusal code (admin, always on: it needs action).
+   */
+  payrollAutoIssueRefused: "payroll_auto_issue_refused",
   payslipIssued: "payslip_issued",
   changeRequestSubmitted: "change_request_submitted",
   changeRequestApproved: "change_request_approved",
@@ -100,6 +110,7 @@ export type EventType = (typeof EVENT_TYPE)[keyof typeof EVENT_TYPE];
 export const WORKFLOW_EVENTS: readonly EventType[] = [
   EVENT_TYPE.payrollDraftReady,
   EVENT_TYPE.payrollIssuePending,
+  EVENT_TYPE.payrollAutoIssued,
   EVENT_TYPE.payslipIssued,
   EVENT_TYPE.changeRequestSubmitted,
   EVENT_TYPE.changeRequestApproved,
@@ -123,6 +134,8 @@ export type EventAudience = "admin" | "w2" | "contractor" | "all";
 export const EVENT_AUDIENCE: Partial<Record<EventType, EventAudience>> = {
   [EVENT_TYPE.payrollDraftReady]: "admin",
   [EVENT_TYPE.payrollIssuePending]: "admin",
+  [EVENT_TYPE.payrollAutoIssued]: "admin",
+  [EVENT_TYPE.payrollAutoIssueRefused]: "admin",
   [EVENT_TYPE.changeRequestSubmitted]: "admin",
   [EVENT_TYPE.taxDepositDue]: "admin",
   [EVENT_TYPE.taxFilingDue]: "admin",
@@ -317,6 +330,145 @@ export function payrollIssuePending(
     `Log in to issue them: ${ctx.appUrl}`,
   ].join("\n\n");
   return email(ctx, subject, body, text);
+}
+
+/** One payroll the PAY-275 job issued on its pay date. */
+export interface AutoIssuedRun {
+  employeeName: string;
+  periodStart: string;
+  periodEnd: string;
+  payDate: string;
+}
+
+/**
+ * PAY-275 (PL-1): one digest per admin per tick listing every payroll the
+ * job issued. Names and dates only — never amounts. The app sends no money
+ * (D12), so the admin is told to check each payment went out.
+ */
+export function payrollAutoIssued(
+  ctx: TemplateContext,
+  data: { runs: readonly AutoIssuedRun[] },
+): RenderedEmail {
+  const n = data.runs.length;
+  const subject =
+    n === 1
+      ? "payroll issued — make sure the payment went out"
+      : `${n} payrolls issued — make sure the payments went out`;
+  const intro =
+    "These payrolls have been issued automatically. Each payslip is now final and the employee can see it:";
+  const money = (brand: string) => `${brand} doesn't send money.`;
+  const moneyRest =
+    "These wages now count in your tax deposits and Form 941 as paid on the pay date shown. Make sure each employee had the money on that date. If a payment didn't go out, or went out on a different date, contact support so the payroll can be corrected.";
+  const htmlRows = data.runs
+    .map(
+      (r) =>
+        `<li><strong>${escapeHtml(r.employeeName)}</strong> — period ${r.periodStart} → ${r.periodEnd}, pay date ${r.payDate}</li>`,
+    )
+    .join("");
+  const textRows = data.runs
+    .map(
+      (r) =>
+        `- ${r.employeeName} — period ${r.periodStart} to ${r.periodEnd}, pay date ${r.payDate}`,
+    )
+    .join("\n");
+  const body = [
+    `<p>${intro}</p>`,
+    `<ul>${htmlRows}</ul>`,
+    `<p><strong>${money(escapeHtml(ctx.brandName))}</strong> ${moneyRest}</p>`,
+    `<p><a href="${ctx.appUrl}">Log in to view your payrolls</a>.</p>`,
+  ].join("");
+  const text = [
+    intro,
+    textRows,
+    `${money(ctx.brandName)} ${moneyRest}`,
+    `Log in to view your payrolls: ${ctx.appUrl}`,
+  ].join("\n\n");
+  return email(ctx, subject, body, text);
+}
+
+/** The refusal codes payrollAutoIssueRefused explains (anything else is internal_error). */
+export type AutoIssueRefusalCode =
+  | "stale_draft"
+  | "ytd_order_conflict"
+  | "pay_period_filed"
+  | "futa_cap_exceeded"
+  | "earlier_run_open"
+  | "no_tax_config"
+  | "no_state_tax_config"
+  | "internal_error";
+
+/**
+ * The filed returns behind a pay_period_filed refusal, already worded
+ * ("Form 941 for Q4 2026"; "Form 941-X"), joined by the caller. Fixed
+ * server text, never user input.
+ */
+export interface FiledReturnsText {
+  forms: string;
+  corrections: string;
+}
+
+/**
+ * PAY-275: the fixed reason text per refusal code (product-ux-designer copy
+ * with the federal SME's amendments, 2026-12-03). Never the error's own
+ * message (futa_cap_exceeded's carries amounts). `name` and `brand` arrive
+ * escaped for HTML or raw for text.
+ */
+export const AUTO_ISSUE_REFUSAL_TEXT: Record<
+  AutoIssueRefusalCode,
+  (v: { name: string; brand: string; filed: FiledReturnsText | null }) => string
+> = {
+  stale_draft: () =>
+    "Something this payroll depends on changed after it was approved, such as a W-4, a tax table or another payroll for this employee, so void it and generate it again to recalculate.",
+  ytd_order_conflict: () =>
+    "This employee already has a payroll issued with a later pay date, and payrolls must be issued in the order they're paid, so void this one and generate it again with the date you actually pay it. If you already paid on this date, don't change the date; contact support.",
+  pay_period_filed: ({ name, brand, filed }) =>
+    `You've marked ${filed?.forms ?? "the tax return that covers this pay date"} as filed in ${brand}, and it covers this pay date, so this payroll can't be issued here. If you paid ${name} on this date, keep the date (don't change it to get around this): the wages still have to be reported and their taxes deposited, but ${brand} won't show them in Tax deposits. Correct the filed return with ${filed?.corrections ?? "a corrected return"}, and keep your own record of the payment. If you marked the return filed by mistake, contact support.`,
+  futa_cap_exceeded: ({ name }) =>
+    `The federal unemployment tax (FUTA) on this payroll would be more than the most that can be owed for one employee in a year, which means something in the tax setup needs checking. Don't change the payroll yourself; contact support. If you've already paid ${name}, the taxes on that payment are still due.`,
+  earlier_run_open: () =>
+    "This employee has an earlier payroll that isn't issued yet, and payrolls are issued in pay-date order, so issue or void the earlier one first, then open this one, and if it says it's out of date, void it and generate it again.",
+  no_tax_config: () =>
+    "The federal tax tables for this pay date's year aren't installed, so this payroll can't be issued yet, and you'll see a notice about this on your dashboard.",
+  no_state_tax_config: () =>
+    "The state tax tables this employee needs for this pay date's year aren't installed, so this payroll can't be issued yet, and you'll see a notice about this on your dashboard.",
+  internal_error: () =>
+    "Something went wrong on our side, so open the payroll and try issuing it yourself, and if that fails too, contact support.",
+};
+
+/**
+ * PAY-275: the daily job could not issue a payroll on its pay date. One per
+ * run and refusal code; always on. Name, pay date and fixed text only —
+ * never amounts, never the error's message.
+ */
+export function payrollAutoIssueRefused(
+  ctx: TemplateContext,
+  data: {
+    employeeName: string;
+    payDate: string;
+    reasonCode: AutoIssueRefusalCode;
+    filed?: FiledReturnsText;
+  },
+): RenderedEmail {
+  const reason = AUTO_ISSUE_REFUSAL_TEXT[data.reasonCode];
+  const filed = data.filed ?? null;
+  const name = escapeHtml(data.employeeName);
+  const brand = escapeHtml(ctx.brandName);
+  const htmlFiled = filed
+    ? { forms: escapeHtml(filed.forms), corrections: escapeHtml(filed.corrections) }
+    : null;
+  const lead = (b: string, who: string, n: string) =>
+    `${b} tried to issue the payroll for ${who} (pay date ${data.payDate}) automatically, but couldn't. Nothing was issued, and ${n} has no payslip for it yet.`;
+  const body = [
+    `<p>${lead(brand, `<strong>${name}</strong>`, name)}</p>`,
+    `<p>${reason({ name, brand, filed: htmlFiled })}</p>`,
+    `<p>It will stay on your dashboard until it's issued or voided. <a href="${ctx.appUrl}">Log in to open the payroll</a>.</p>`,
+  ].join("");
+  const text = [
+    lead(ctx.brandName, data.employeeName, data.employeeName),
+    reason({ name: data.employeeName, brand: ctx.brandName, filed }),
+    `It will stay on your dashboard until it's issued or voided. Log in to open the payroll: ${ctx.appUrl}`,
+  ].join("\n\n");
+  return email(ctx, "payroll not issued — action needed", body, text);
 }
 
 export function payslipIssued(

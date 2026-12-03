@@ -37,6 +37,11 @@ const EVENT_LABELS: Record<string, { label: string; blurb: string }> = {
     blurb:
       "Daily reminder when an approved payroll's pay date has passed and it isn't issued yet (admins)",
   },
+  payroll_auto_issued: {
+    label: "Payroll issued automatically",
+    blurb:
+      "When a payroll is issued on its pay date, so you can check the payment went out (admins)",
+  },
   payslip_issued: { label: "Payslip issued", blurb: "When a new payslip is available to you" },
   change_request_submitted: {
     label: "Request submitted",

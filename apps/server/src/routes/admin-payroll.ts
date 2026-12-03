@@ -76,6 +76,9 @@ function payrollErrorStatus(err: PayrollServiceError): number {
     case "late_issue_not_supported":
     // PAY-275: the page's expectIssue no longer matches; nothing written.
     case "approve_outcome_changed":
+    // PAY-275 S5/S6: the auto-issue job's refusals (no route returns them today).
+    case "issue_not_due":
+    case "earlier_run_open":
       return 409;
     case "no_compensation":
     case "no_tax_config":

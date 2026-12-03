@@ -64,6 +64,19 @@ export function closingFilingCode(f: ClosingFiling): string {
   return f.formType === "941" ? `941:${f.year}-Q${f.quarter}` : `${f.formType}:${f.year}`;
 }
 
+/**
+ * The inverse of closingFilingCode ("941:2026-Q1", "940:2026",
+ * "w2_w3:2026"), for a pay_period_filed error's details.forms; null for any
+ * other string.
+ */
+export function parseClosingFilingCode(code: string): ClosingFiling | null {
+  const q = /^941:(\d{4})-Q([1-4])$/.exec(code);
+  if (q) return { formType: "941", year: Number(q[1]), quarter: Number(q[2]) };
+  const y = /^(940|w2_w3):(\d{4})$/.exec(code);
+  if (y) return { formType: y[1] as "940" | "w2_w3", year: Number(y[2]), quarter: 0 };
+  return null;
+}
+
 /** "Form 941 for Q1 2026", "Form 940 for 2026", "Forms W-2/W-3 for 2026". */
 export function closingFilingLabel(f: ClosingFiling): string {
   if (f.formType === "941") return `Form 941 for Q${f.quarter} ${f.year}`;

@@ -27,7 +27,7 @@ import { generateDraftsForPeriod, monthlyPeriod } from "./runs.js";
 import { localDate } from "./run-dates.js";
 import { isCovered, taxTableCoverage } from "./tax-coverage.js";
 import { checkTaxTableCoverage, reportCoverageGap } from "./tax-alert.js";
-import { sendIssueReminders } from "./auto-issue.js";
+import { autoIssueTick, sendIssueReminders } from "./auto-issue.js";
 import { drainOutbox, type MailTransport } from "../notify/outbox.js";
 import { checkContractorFormExpiry } from "../contractors/service.js";
 import { sendDepositReminders, syncDeposits } from "../deposits/service.js";
@@ -115,14 +115,19 @@ export async function draftTick(
   return { period: { year, month, periodStart: period.periodStart }, jobs, missing };
 }
 
-/** Run one annual step; a failure is logged by class only and never stops the next step. */
-async function annualStep<T>(name: string, step: () => Promise<T>): Promise<T | null> {
+/** Run one daily-tick step; a failure is logged by class only and never stops the next step. */
+async function isolated<T>(label: string, step: () => Promise<T>): Promise<T | null> {
   try {
     return await step();
   } catch (err) {
-    console.error(`[filings] ${name} failed (${errorClass(err)})`);
+    console.error(`${label} failed (${errorClass(err)})`);
     return null;
   }
+}
+
+/** Run one annual step (isolated, logged under [filings]). */
+function annualStep<T>(name: string, step: () => Promise<T>): Promise<T | null> {
+  return isolated(`[filings] ${name}`, step);
 }
 
 /**
@@ -183,7 +188,8 @@ export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<v
 
 /**
  * The daily 07:41 local tick (DEPOSIT_TICK_QUEUE) without pg-boss (PAY-275),
- * so it is tested like draftTick/annualTick.
+ * so it is tested like draftTick/annualTick. Order: tax-table coverage →
+ * auto-issue → issue reminders → deposits → filings → annual.
  *
  * PAY-9 deposit tick: sync the computed schedule (upsert pending rows,
  * recompute pending amounts, flip overdue), then mail due-date reminders.
@@ -199,20 +205,22 @@ export async function dailyTick(
   // PAY-103 R18 (D2-a): first and isolated, so a deposit failure cannot
   // stop it and its failure cannot stop the deposit steps. It logs only
   // when something is newly reported.
-  try {
-    await checkTaxTableCoverage({ db, config }, { now: opts.now });
-  } catch (err) {
-    console.error(`[tax-tables] coverage check failed (${errorClass(err)})`);
-  }
-  // PAY-275: the approved-not-issued digest, isolated the same way, before
-  // the deposit sync. Counts only in the log.
-  try {
-    const issueReminders = await sendIssueReminders({ db, config }, { now: opts.now });
-    if (issueReminders.sent > 0) {
-      console.log(`[payroll] issue reminders: ${JSON.stringify(issueReminders)}`);
-    }
-  } catch (err) {
-    console.error(`[payroll] issue reminders failed (${errorClass(err)})`);
+  await isolated("[tax-tables] coverage check", () =>
+    checkTaxTableCoverage({ db, config }, { now: opts.now }),
+  );
+  // PAY-275 B2: issue the approved runs whose pay date has come, before the
+  // deposit sync, so a run issued this morning gets its deposit rows in this
+  // tick. Isolated: its failure never stops the reminder or the deposits.
+  const autoIssue = await isolated("[payroll] auto-issue", () =>
+    autoIssueTick({ db, config }, { now: opts.now }),
+  );
+  // PAY-275 A: the approved-not-issued digest, without the runs that just
+  // got a refusal email (none when the job failed). Counts only in the log.
+  const issueReminders = await isolated("[payroll] issue reminders", () =>
+    sendIssueReminders({ db, config }, { now: opts.now, exclude: autoIssue?.refusedRunIds ?? [] }),
+  );
+  if (issueReminders && issueReminders.sent > 0) {
+    console.log(`[payroll] issue reminders: ${JSON.stringify(issueReminders)}`);
   }
   const sync = await syncDeposits({ db, config });
   if (sync.created + sync.recomputed + sync.flippedOverdue + sync.superseded > 0) {
