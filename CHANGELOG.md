@@ -6,6 +6,36 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-03
+
+### Added
+
+- **Reminder when a payroll is approved but not issued (PAY-275)** — if a
+  payroll's pay date has come or passed and it's still not issued, admins get
+  a daily email listing those payrolls, and the dashboard shows a warning
+  with a link to each one. Until a payroll is issued, the employee has no
+  payslip for it and it isn't counted in your tax deposits or filings. You
+  can turn the email off under My settings.
+- **Payrolls issue themselves on the pay date (PAY-275)** — approve a payroll
+  before its pay date and it's issued automatically on the morning of the
+  pay date, at about 7:40 a.m. Admins get one email listing what was issued,
+  as a reminder that each employee must have the money on that date. If a
+  payroll can't be issued, it stays approved and you get an email saying why
+  and what to do. A payroll from an earlier month, or one whose tax period
+  has ended, is never issued automatically: it stays in the daily reminder
+  for you to issue. An "Issue now" button is there if you pay early.
+
+### Changed
+
+- **Approving on or after the pay date also issues the payroll (PAY-275)** —
+  the button reads "Approve and issue" and asks you to type ISSUE to confirm,
+  because the payslip becomes final and the employee can see it. The dialog
+  reminds you that approving records the employee as paid on the pay date;
+  if they were paid on a different day, void the payroll and generate it
+  again with the real date.
+- **Issuing after the pay date** now says the same thing: issuing records the
+  employee as paid on the pay date shown.
+
 ## [1.31.0] - 2026-11-11
 
 ### Added
