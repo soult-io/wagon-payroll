@@ -6,6 +6,35 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-04
+
+After upgrading, run the seed step once (`node dist/cli/seed.js`, see
+docs/deployment.md) to install the 2027 tables. It is safe to re-run.
+
+### Added
+
+- **2027 federal tax tables (PAY-183)** — payrolls paid in 2027 use the 2027
+  federal income tax brackets and standard deduction, and Social Security
+  stops at the new 2027 wage base of $192,300. Medicare, the extra Medicare
+  tax over $200,000, and FUTA are unchanged. Payrolls paid in 2026 keep the
+  2026 tables.
+- **2027 tax tables for 18 states (PAY-187)** — California, Colorado, Iowa,
+  Missouri, Nebraska, New York, Pennsylvania, South Carolina and Virginia,
+  plus the states with no income tax on wages (Alaska, Florida, Nevada, New
+  Hampshire, South Dakota, Tennessee, Texas, Washington and Wyoming). Other
+  states will be added as each one publishes its 2027 tables. Until then, a
+  2027 payroll for an employee who works in one of those states waits, and
+  the app tells you which state is missing.
+- **2027 1099-NEC threshold** — contractors paid $2,100 or more in 2027 get a
+  1099-NEC (it was $2,000 for 2026). If you already set a 2027 amount
+  yourself, yours is kept.
+
+### Fixed
+
+- **Deposit and filing due dates in the morning check** now always use the
+  day the check runs for. Nothing changes for you: the check already runs
+  each morning on the right day.
+
 ## [1.32.0] - 2026-12-03
 
 ### Added
