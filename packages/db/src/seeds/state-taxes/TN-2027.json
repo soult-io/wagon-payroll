@@ -1,0 +1,8 @@
+{
+  "state": "TN",
+  "taxYear": 2027,
+  "source": "Tennessee has no tax on wages (Tenn. Const. art. II § 28 bars a payroll or earned-income tax; Hall tax repealed from 2021-01-01); no change for 2027 (checked 2026-12-04). Explicit zero-tax row so TN work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "TN": { "kind": "none" }
+  }
+}

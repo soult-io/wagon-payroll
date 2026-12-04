@@ -1,0 +1,8 @@
+{
+  "state": "SD",
+  "taxYear": 2027,
+  "source": "South Dakota has no individual income tax; no change for 2027 (checked 2026-12-04). Explicit zero-tax row so SD work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "SD": { "kind": "none" }
+  }
+}

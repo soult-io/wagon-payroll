@@ -1,0 +1,20 @@
+{
+  "state": "IA",
+  "taxYear": 2027,
+  "source": "Iowa DOR Individual Income Tax Withholding Formula, effective 2027-01-01, released Nov 2026 (revenue.iowa.gov/media/61/download, read 2026-12-04): flat 3.80%; annual deduction $13,400 Other / MFJ spouse with earned income / no status, $20,125 head of household, $26,800 MFJ spouse with no earned income or QSS (encoded as married_joint); $40/yr credit per allowance (2023-or-earlier IA W-4; 2024+ forms carry a dollar total). CLOSEST-FIT EXCEPTION: a married_joint employee whose spouse HAS earned income must use $13,400 — the engine has no spouse-earns flag. School-district/EMS surtaxes not modeled.",
+  "jurisdictions": {
+    "IA": { "kind": "flat", "flatRate": 0.038, "standardDeduction": 13400, "allowanceCredit": 40 },
+    "IA:married_joint": {
+      "kind": "flat",
+      "flatRate": 0.038,
+      "standardDeduction": 26800,
+      "allowanceCredit": 40
+    },
+    "IA:head_of_household": {
+      "kind": "flat",
+      "flatRate": 0.038,
+      "standardDeduction": 20125,
+      "allowanceCredit": 40
+    }
+  }
+}

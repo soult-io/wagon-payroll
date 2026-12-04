@@ -1,0 +1,19 @@
+{
+  "state": "VA",
+  "taxYear": 2027,
+  "source": "Virginia Tax Withholding Table for Wages Paid January 1, 2027, to December 31, 2027 (employer-withholding-tables-january-2027-and-later-any.pdf, read 2026-12-04): annual formula T = annual pay − [$9,200 + E1 × $930 + E2 × $800]; one deduction for all filing statuses (the $18,400 MFJ figure is a return amount, not in the withholding formula); 2% to $3,000, 3% to $5,000, 5% to $17,000, 5.75% above. 2027-only: VA says new tables for 2028–2029 come in fall 2027.",
+  "jurisdictions": {
+    "VA": {
+      "kind": "progressive",
+      "standardDeduction": 9200,
+      "allowanceDeduction": 930,
+      "additionalAllowanceDeduction": 800,
+      "brackets": [
+        { "min": 0, "max": 3000, "rate": 0.02 },
+        { "min": 3000, "max": 5000, "rate": 0.03 },
+        { "min": 5000, "max": 17000, "rate": 0.05 },
+        { "min": 17000, "max": null, "rate": 0.0575 }
+      ]
+    }
+  }
+}

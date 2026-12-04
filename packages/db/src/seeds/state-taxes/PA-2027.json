@@ -1,0 +1,8 @@
+{
+  "state": "PA",
+  "taxYear": 2027,
+  "source": "72 P.S. § 7302 flat 3.07% (unchanged; no 2027 change found 2026-12-04) and PA DOR employer withholding page (pa.gov/agencies/revenue/resources/tax-types-and-information/employer-withholding): flat 3.07% of compensation; no standard deduction, exemption, or allowance. Local EIT/LST not modeled.",
+  "jurisdictions": {
+    "PA": { "kind": "flat", "flatRate": 0.0307 }
+  }
+}

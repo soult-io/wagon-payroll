@@ -1,0 +1,8 @@
+{
+  "state": "WA",
+  "taxYear": 2027,
+  "source": "Washington has no income tax on wages in 2027: the RCW 82.87 capital-gains excise tax is not a wage tax, and the 9.9% income tax over $1M (SB 6346, 2026) takes effect 2028-01-01 per WA DOR (dor.wa.gov/taxes-rates/income-tax, read 2026-12-04). Re-check before seeding 2028. Explicit zero-tax row so WA work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "WA": { "kind": "none" }
+  }
+}

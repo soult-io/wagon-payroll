@@ -1,0 +1,8 @@
+{
+  "state": "AK",
+  "taxYear": 2027,
+  "source": "Alaska imposes no individual income tax (the individual income tax under AS 43.20 was repealed in 1980); no enactment for 2027 found (checked 2026-12-04). Explicit zero-tax row so AK work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "AK": { "kind": "none" }
+  }
+}
