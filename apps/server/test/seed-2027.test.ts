@@ -149,10 +149,33 @@ async function snapshot(t: TestContext, years: number[]) {
     })
     .from(contractorReportingConfig)
     .orderBy(asc(contractorReportingConfig.id));
+  // State tables: every column except updatedAt (the state seed upsert rewrites it).
+  const stCfg = (await t.db.select().from(stateTaxConfigs).orderBy(asc(stateTaxConfigs.id))).map(
+    ({ updatedAt: _u, ...rest }) => rest,
+  );
+  // state_tax_brackets ids are not compared: the existing state seed deletes and
+  // re-inserts a jurisdiction's brackets on every run (replaceBrackets), so ids
+  // change by design; the values must not.
+  const stBr = (
+    await t.db
+      .select()
+      .from(stateTaxBrackets)
+      .orderBy(
+        asc(stateTaxBrackets.jurisdiction),
+        asc(stateTaxBrackets.taxYear),
+        asc(stateTaxBrackets.ordinal),
+      )
+  ).map(({ id: _id, ...rest }) => rest);
+  const stDep = (
+    await t.db.select().from(stateDepositSchedules).orderBy(asc(stateDepositSchedules.id))
+  ).map(({ updatedAt: _u, ...rest }) => rest);
   return {
     cfg: cfg.filter((r) => years.includes(r.taxYear)),
     br: br.filter((r) => years.includes(r.taxYear)),
     nec: nec.filter((r) => years.includes(r.taxYear)),
+    stateCfg: stCfg.filter((r) => years.includes(r.taxYear)),
+    stateBr: stBr.filter((r) => years.includes(r.taxYear)),
+    stateDep: stDep.filter((r) => years.includes(r.taxYear)),
   };
 }
 
@@ -269,8 +292,13 @@ describe("S2 (b) database written by the previous release (2025 + 2026), then th
     });
   });
 
-  it("the 2025 and 2026 rows keep their ids and values", async () => {
-    expect(await snapshot(t, [2025, 2026])).toEqual(before);
+  it("the 2025 and 2026 rows keep their ids and values (federal, 1099-NEC and state tables)", async () => {
+    const after = await snapshot(t, [2025, 2026]);
+    // Non-empty precondition so the comparison cannot pass on empty sets.
+    expect(before.stateCfg.length).toBeGreaterThan(0);
+    expect(before.stateBr.length).toBeGreaterThan(0);
+    expect(before.stateDep.length).toBeGreaterThan(0);
+    expect(after).toEqual(before);
   });
 });
 

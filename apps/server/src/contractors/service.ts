@@ -665,8 +665,9 @@ export async function voidInvoice(
 
 /**
  * Resolve the dated 1099-NEC threshold for a tax year: exact row, else the
- * latest earlier row (one 2025 row covers every year ≤ 2025; 2026 covers
- * 2027+ until an admin enters the indexed figure). Never a hardcoded constant.
+ * latest earlier row (one 2025 row covers every year ≤ 2025; the latest
+ * seeded year covers later years until an admin enters the indexed figure).
+ * Never a hardcoded constant.
  */
 export async function resolveNecThreshold(
   db: Deps["db"],
