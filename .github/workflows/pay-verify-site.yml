@@ -557,7 +557,7 @@ jobs:
           no-cache-filters: runtime
 
       # Image vulnerability gate: fail on fixed CRITICAL findings (same posture
-      # as the app image). alpine base + Alpine nginx package, static content only.
+      # as the app image). nginx-unprivileged:alpine base, static content only.
       - name: Trivy image scan
         if: steps.wt.outputs.publish == 'true'
         uses: aquasecurity/trivy-action@v0.36.0
