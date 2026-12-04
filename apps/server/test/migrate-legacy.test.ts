@@ -444,8 +444,8 @@ describe("legacy migration", () => {
 
   it("coexists with `pnpm seed`: seeded tax tables are adopted, not duplicated", async () => {
     await seedDatabase(db as never);
-    expect(await countOf("taxConfig")).toBe(2); // 2025 + 2026 from the seed
-    expect(await countOf("taxBrackets")).toBe(28); // federal + federal:single
+    expect(await countOf("taxConfig")).toBe(3); // 2025 + 2026 + 2027 from the seed
+    expect(await countOf("taxBrackets")).toBe(42); // 3 years × 7 × (federal + federal:single)
     // Company adoption is by legal name: align the seeded row with the
     // fixture's synthetic entity (the seed's own name is irrelevant here).
     await db.update(company).set({ legalName: LEGACY_EMPLOYEE.entity });
@@ -457,8 +457,8 @@ describe("legacy migration", () => {
     expect(byEntity.get("tax_brackets")).toMatchObject({ inserted: 0, existing: 14 });
 
     expect(await countOf("company")).toBe(1); // not duplicated
-    expect(await countOf("taxConfig")).toBe(2);
-    expect(await countOf("taxBrackets")).toBe(28); // federal:single untouched
+    expect(await countOf("taxConfig")).toBe(3);
+    expect(await countOf("taxBrackets")).toBe(42); // federal:single untouched
     expect(await countOf("runs")).toBe(RUN_COUNT);
     // The adopted rows are in the ledger, so a re-run is still a clean no-op.
     expect(await countOf("map")).toBe(40);

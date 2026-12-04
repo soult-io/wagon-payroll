@@ -17,9 +17,11 @@
  *     the highest federal tax_config year <= onOrBefore whose coverage is complete
  *     (federal true AND missingStates empty); null when there is none.
  *
- * Bundled tables at 2b9793f: federal 2025 + 2026; IL 2025 + 2026; TX 2025 + 2026;
- * every other state 2026 only. 2027 rows used here are the SYNTHETIC test-only
- * fixtures (fixtures/synthetic-2027.ts), never product seed data.
+ * Bundled tables (PAY-183): federal 2025 + 2026 + 2027; IL 2025 + 2026; TX
+ * 2025 + 2026; every other state 2026 only; plus the PAY-187 2027 state list
+ * (BUNDLED_STATES_2027, fixtures/bundled-tables.ts). 2028 rows used here are
+ * the SYNTHETIC test-only fixtures (fixtures/synthetic-future-year.ts), never
+ * product seed data.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -37,7 +39,12 @@ import {
 } from "@payroll/db";
 import { mapStateFilingStatus, resolveStateTaxConfig } from "../src/payroll/resolve.js";
 import { latestCoveredYear, taxTableCoverage } from "../src/payroll/tax-coverage.js";
-import { seedSyntheticFederal2027, seedSyntheticIl2027 } from "./fixtures/synthetic-2027.js";
+import {
+  BUNDLED_STATES_2027,
+  IL_2027_BUNDLED,
+  IL_WORKER_LATEST_BUNDLED,
+} from "./fixtures/bundled-tables.js";
+import { seedSyntheticFederal2028, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 
 async function companyId(t: TestContext): Promise<number> {
@@ -116,9 +123,17 @@ describe("V1 taxTableCoverage: bundled seeds + an IL W-2 employee paid since 202
     });
   });
 
-  it("2027 is not: no federal row, IL listed as missing", async () => {
+  it("2027: the bundled federal row is present; IL missing unless PAY-187 bundles IL 2027", async () => {
     expect(await taxTableCoverage(t.db, 2027)).toEqual({
       year: 2027,
+      federal: true,
+      missingStates: IL_2027_BUNDLED ? [] : ["IL"],
+    });
+  });
+
+  it("2028 is not: no federal row, IL listed as missing", async () => {
+    expect(await taxTableCoverage(t.db, 2028)).toEqual({
+      year: 2028,
       federal: false,
       missingStates: ["IL"],
     });
@@ -181,16 +196,27 @@ describe("V2 who counts: unpaid, terminated, and out-of-year work states add not
     });
   });
 
-  it("2027: TX (current work state, no 2027 table) is the only missing state", async () => {
-    expect(await taxTableCoverage(t.db, 2027)).toEqual({
-      year: 2027,
+  it("2028: TX (current work state, no 2028 table) is the only missing state", async () => {
+    expect(await taxTableCoverage(t.db, 2028)).toEqual({
+      year: 2028,
       federal: false,
       missingStates: ["TX"],
     });
   });
 
-  it("latestCoveredYear skips an incomplete earlier year: 2026 even though 2025 is incomplete", async () => {
-    expect(await latestCoveredYear(t.db, 2027)).toBe(2026);
+  it("2027: federal bundled; TX missing unless PAY-187 bundles TX 2027", async () => {
+    expect(await taxTableCoverage(t.db, 2027)).toEqual({
+      year: 2027,
+      federal: true,
+      missingStates: BUNDLED_STATES_2027.includes("TX") ? [] : ["TX"],
+    });
+  });
+
+  it("latestCoveredYear skips an incomplete earlier year (2025 is incomplete)", async () => {
+    const latest = BUNDLED_STATES_2027.includes("TX") ? 2027 : 2026;
+    expect(await latestCoveredYear(t.db, 2028)).toBe(latest);
+    expect(await latestCoveredYear(t.db, 2027)).toBe(latest);
+    expect(await latestCoveredYear(t.db, 2026)).toBe(2026);
     expect(await latestCoveredYear(t.db, 2025)).toBeNull();
   });
 });
@@ -211,34 +237,42 @@ describe("V3 latestCoveredYear follows federal AND state coverage", {
   }, 120_000);
   afterAll(async () => t.close());
 
-  it("bundled tables only: 2026 on or before 2027, 2026 on or before 2026, 2025 on or before 2025, null before 2025", async () => {
+  it(`bundled tables only: ${IL_WORKER_LATEST_BUNDLED} on or before 2028 and 2027, 2026 on or before 2026, 2025 on or before 2025, null before 2025`, async () => {
     expect({
+      y2028: await latestCoveredYear(t.db, 2028),
       y2027: await latestCoveredYear(t.db, 2027),
       y2026: await latestCoveredYear(t.db, 2026),
       y2025: await latestCoveredYear(t.db, 2025),
       y2024: await latestCoveredYear(t.db, 2024),
-    }).toEqual({ y2027: 2026, y2026: 2026, y2025: 2025, y2024: null });
+    }).toEqual({
+      y2028: IL_WORKER_LATEST_BUNDLED,
+      y2027: IL_WORKER_LATEST_BUNDLED,
+      y2026: 2026,
+      y2025: 2025,
+      y2024: null,
+    });
   });
 
-  it("SYNTHETIC federal 2027 only: still 2026 (IL-2027 missing)", async () => {
-    await seedSyntheticFederal2027(t.db);
-    expect(await taxTableCoverage(t.db, 2027)).toEqual({
-      year: 2027,
+  it(`SYNTHETIC federal 2028 only: still ${IL_WORKER_LATEST_BUNDLED} (IL-2028 missing)`, async () => {
+    await seedSyntheticFederal2028(t.db);
+    expect(await taxTableCoverage(t.db, 2028)).toEqual({
+      year: 2028,
       federal: true,
       missingStates: ["IL"],
     });
-    expect(await latestCoveredYear(t.db, 2027)).toBe(2026);
+    expect(await latestCoveredYear(t.db, 2028)).toBe(IL_WORKER_LATEST_BUNDLED);
   });
 
-  it("SYNTHETIC federal 2027 + IL-2027: 2027", async () => {
-    await seedSyntheticIl2027(t.db);
-    expect(await taxTableCoverage(t.db, 2027)).toEqual({
-      year: 2027,
+  it("SYNTHETIC federal 2028 + IL-2028: 2028", async () => {
+    await seedSyntheticIl2028(t.db);
+    expect(await taxTableCoverage(t.db, 2028)).toEqual({
+      year: 2028,
       federal: true,
       missingStates: [],
     });
-    expect(await latestCoveredYear(t.db, 2027)).toBe(2027);
+    expect(await latestCoveredYear(t.db, 2028)).toBe(2028);
     // Never looks past `onOrBefore`.
+    expect(await latestCoveredYear(t.db, 2027)).toBe(IL_WORKER_LATEST_BUNDLED);
     expect(await latestCoveredYear(t.db, 2026)).toBe(2026);
   });
 });

@@ -30,7 +30,6 @@ import {
   monthPeriod,
   type Category,
 } from "./pay-date-helpers.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
 import { oracleEntries, type OracleRun } from "./pay-193-oracle.js";
 
 export interface L4Env {
@@ -54,7 +53,7 @@ export async function bootL4(opts: { adminEmail: string; logLevel?: string }): P
     },
   );
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2027(t.db);
+  // 2027 drafts use the bundled 2027 federal table (PAY-183); no synthetic rows.
   const a = await inviteAndOnboard(t, { email: opts.adminEmail, role: "admin" });
   const admin = sessionHeader((await login(t, a.email, TEST_PASSWORD)).sessionCookie);
   return {

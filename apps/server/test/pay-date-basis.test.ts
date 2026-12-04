@@ -10,12 +10,18 @@
  * Additional Medicare 0.9 % over $200,000 paid in the calendar year, employee
  * only; FUTA first $7,000 paid in the year, 0.6 % net), IRC 3121(a)(1),
  * 3102(f), 3306(b)(1), IL-700-T (2026) formula (4.95 %, $2,925 line-1
- * allowance). 2027 values use the SYNTHETIC fixtures (fixtures/synthetic-2027.ts):
- * SS cap 190,000, standard deduction 17,100, IL 5.00 %.
+ * allowance). 2027 federal values are the PUBLISHED, bundled 2027 tables
+ * (PAY-183): Rev. Proc. 2026-35 §3.01 Table 3 (single) + §3.15 standard
+ * deduction 16,600; SSA 2027 wage base 192,300. The Pub 15-T (2027) annual
+ * table is the same schedule shifted by the standard deduction less the
+ * $8,600 line 1g (0 % to 8,000; 10 % to 20,800; …), so annual wage − 16,600
+ * through Table 3 gives the same tax. State cases at the Dec 2027 / Jan 2028
+ * boundary use the SYNTHETIC 2028 fixtures (fixtures/synthetic-future-year.ts):
+ * IL 5.00 %; no CA or TX 2028 row.
  *
  * Worksheet (gross 5,000.00/mo, single, no adjustments):
  *   2026: 60,000 − 16,100 = 43,900 → 1,240 + 31,500 × 12 % = 5,020 → /12 = 418.33
- *   SYN-2027: 60,000 − 17,100 = 42,900 → 1,240 + 30,500 × 12 % = 4,900 → /12 = 408.33
+ *   2027: 60,000 − 16,600 = 43,400 → 1,280 + 30,600 × 12 % = 4,952 → /12 = 412.666… → 412.67
  * All amounts below are integer cents.
  */
 
@@ -26,7 +32,7 @@ import { formatCents } from "@payroll/shared";
 import * as resolveModule from "../src/payroll/resolve.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard } from "./flow-helpers.js";
-import { seedSyntheticFederal2027, seedSyntheticIl2027 } from "./fixtures/synthetic-2027.js";
+import { seedSyntheticFederal2028, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
 import {
   approveAndIssue,
   cents,
@@ -47,8 +53,8 @@ let t: TestContext;
 beforeAll(async () => {
   t = await createTestApp();
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2027(t.db);
-  await seedSyntheticIl2027(t.db);
+  await seedSyntheticFederal2028(t.db);
+  await seedSyntheticIl2028(t.db);
   // An admin exists so a successful draft would write a draft-ready outbox row (S-1).
   await inviteAndOnboard(t, { email: "pay-date-admin@test.dev", role: "admin" });
 }, 120_000);
@@ -125,7 +131,7 @@ describe("federal worked examples (R1–R4)", () => {
       taxYear: 2027,
       resolutionTaxYear: 2027,
       priorYtdGross: 0,
-      federal_withholding: 40_833,
+      federal_withholding: 41_267, // 2027 tables: 4,952 / 12 = 412.67
       social_security: 31_000,
       employer_social_security: 31_000,
       medicare: 7_250,
@@ -140,7 +146,7 @@ describe("federal worked examples (R1–R4)", () => {
       taxYear: 2027,
       resolutionTaxYear: 2027,
       priorYtdGross: 0,
-      federal_withholding: 40_833,
+      federal_withholding: 41_267, // 2027 tables: 4,952 / 12 = 412.67
       social_security: 31_000,
       employer_social_security: 31_000,
       medicare: 7_250,
@@ -227,14 +233,15 @@ describe("federal worked examples (R1–R4)", () => {
         employer_futa: 0,
       });
     });
-    it("(ii) period 2026-12 paid 2027-01-05 (SYN-2027) → fresh year: SS 127,100, FUTA 4,200, trigger accepts", async () => {
+    it("(ii) period 2026-12 paid 2027-01-05 (2027 tables) → fresh year: SS 127,100, FUTA 4,200, trigger accepts", async () => {
       const { emp } = await atWageBase();
       const { run } = await gen(t, emp, monthPeriod("2026-12", "2027-01-05"));
       expect(await federalView(run.id)).toEqual({
         taxYear: 2027,
         resolutionTaxYear: 2027,
         priorYtdGross: 0,
-        federal_withholding: 414_200, // (246,000 − 17,100) → 49,704 / 12
+        // (246,000 − 16,600 = 229,400) → 42,357 + 32 % × 21,075 = 49,101 / 12 = 4,091.75
+        federal_withholding: 409_175,
         social_security: 127_100,
         employer_social_security: 127_100,
         medicare: 29_725,
@@ -258,6 +265,66 @@ describe("federal worked examples (R1–R4)", () => {
       medicare: 40_500, // 26,100 + 0.9 % × 1,600,000
       employer_medicare: 26_100,
       employer_futa: 0,
+    });
+  });
+
+  describe("2027 SS wage base 192,300 and the Additional Medicare threshold (PAY-183)", () => {
+    // 20,000.00/mo: 240,000 − 16,600 = 223,400 → 42,357 + 32 % × 15,075 = 47,181 / 12 = 3,931.75.
+    async function at2027Prior(priorCents: number) {
+      const emp = await createEmployee(t, 2_000_000);
+      await insertIssuedHistoryRun(t, emp, monthPeriod("2027-10", "2027-10-15"), {
+        gross_pay: priorCents,
+        employer_futa: 4_200,
+      });
+      const { run } = await gen(t, emp, monthPeriod("2027-11", "2027-11-15"));
+      return federalView(run.id);
+    }
+    it("SS-a prior 2027 YTD 180,000 → SS on 12,300 (762.60); YTD lands on 200,000: no Additional Medicare", async () => {
+      expect(await at2027Prior(18_000_000)).toEqual({
+        taxYear: 2027,
+        resolutionTaxYear: 2027,
+        priorYtdGross: 18_000_000,
+        federal_withholding: 393_175,
+        social_security: 76_260, // (192,300 − 180,000) × 6.2 %
+        employer_social_security: 76_260,
+        medicare: 29_000, // 20,000 × 1.45 %; 200,000 is not over the threshold
+        employer_medicare: 29_000,
+        employer_futa: 0,
+      });
+    });
+    it("SS-b prior 2027 YTD 190,000 → SS on 2,300 (142.60); Additional Medicare on 10,000 (90.00)", async () => {
+      expect(await at2027Prior(19_000_000)).toEqual({
+        taxYear: 2027,
+        resolutionTaxYear: 2027,
+        priorYtdGross: 19_000_000,
+        federal_withholding: 393_175,
+        social_security: 14_260,
+        employer_social_security: 14_260,
+        medicare: 38_000, // 290.00 + 0.9 % × 10,000
+        employer_medicare: 29_000,
+        employer_futa: 0,
+      });
+    });
+    it("SS-c prior 2027 YTD 184,500 (the 2026 base) still owes 2027 SS on 7,800 (483.60)", async () => {
+      expect(await at2027Prior(18_450_000)).toEqual({
+        taxYear: 2027,
+        resolutionTaxYear: 2027,
+        priorYtdGross: 18_450_000,
+        federal_withholding: 393_175,
+        social_security: 48_360,
+        employer_social_security: 48_360,
+        medicare: 33_050, // 290.00 + 0.9 % × 4,500
+        employer_medicare: 29_000,
+        employer_futa: 0,
+      });
+    });
+    it("SS-d prior 2027 YTD 192,300 → no SS", async () => {
+      const v = await at2027Prior(19_230_000);
+      expect({ ss: v.social_security, er: v.employer_social_security, med: v.medicare }).toEqual({
+        ss: 0,
+        er: 0,
+        med: 40_070, // 290.00 + 0.9 % × 12,300
+      });
     });
   });
 
@@ -427,17 +494,17 @@ describe("state examples (S1–S6)", () => {
     ["S-1", "CA"],
     ["S-1b", "TX"],
   ])(
-    "%s: work state %s with no 2027 row → no_state_tax_config naming the state and 2027; nothing written",
+    "%s: work state %s with no 2028 row → no_state_tax_config naming the state and 2028; nothing written",
     async (_id, state) => {
       const emp = await createEmployee(t, 500_000);
       await insertWorkState(t, emp, state, "2024-01-01");
       const before = await outboxCount();
-      const res = await settle(gen(t, emp, monthPeriod("2026-12", "2027-01-05")));
+      const res = await settle(gen(t, emp, monthPeriod("2027-12", "2028-01-05")));
       expect({
         ok: res.ok,
         code: res.ok ? null : res.code,
         namesState: res.ok ? false : res.message.includes(state),
-        namesYear: res.ok ? false : res.message.includes("2027"),
+        namesYear: res.ok ? false : res.message.includes("2028"),
         runs: await runsOf(emp),
         outboxAdded: (await outboxCount()) - before,
       }).toEqual({
@@ -455,10 +522,10 @@ describe("state examples (S1–S6)", () => {
     const emp = await createEmployee(t, 500_000);
     await insertWorkState(t, emp, "IL", "2024-01-01");
     if (opts.history) {
-      // 11 IL runs paid in 2026 (periods and pay dates 2026-01..11), 24,750 each = 272,250.
+      // 11 IL runs paid in 2027 (periods and pay dates 2027-01..11), 24,750 each = 272,250.
       let futaBaseLeft = 700_000;
       for (let m = 1; m <= 11; m++) {
-        const ym = `2026-${String(m).padStart(2, "0")}`;
+        const ym = `2027-${String(m).padStart(2, "0")}`;
         const futaBase = Math.min(500_000, futaBaseLeft);
         futaBaseLeft -= futaBase;
         await insertIssuedHistoryRun(t, emp, monthPeriod(ym, `${ym}-15`), {
@@ -468,19 +535,19 @@ describe("state examples (S1–S6)", () => {
         });
       }
     }
-    const { run } = await gen(t, emp, monthPeriod("2026-12", "2027-01-05"));
+    const { run } = await gen(t, emp, monthPeriod("2027-12", "2028-01-05"));
     const s = snap(await runRow(t, run.id));
     const e = await entriesOf(t, run.id);
     return { s, e };
   }
 
-  it("S-2: IL, Dec period paid 2027-01-05 → SYN-IL-2027 5.00 %: 60,000 × 5 % / 12 = 25,000", async () => {
+  it("S-2: IL, Dec 2027 period paid 2028-01-05 → SYN-IL-2028 5.00 %: 60,000 × 5 % / 12 = 25,000", async () => {
     const { s, e } = await ilRun();
     expect({
       state_withholding: e.state_withholding,
       stateTaxYear: s.inputs.state?.taxYear,
       resolutionTaxYear: s.inputs.resolution?.taxYear,
-    }).toEqual({ state_withholding: 25_000, stateTaxYear: 2027, resolutionTaxYear: 2027 });
+    }).toEqual({ state_withholding: 25_000, stateTaxYear: 2028, resolutionTaxYear: 2028 });
   });
 
   it("S-3: IL state YTD resets in the pay-date year (25,000, not 272,250 + …)", async () => {
@@ -529,11 +596,11 @@ describe("state examples (S1–S6)", () => {
     });
   });
 
-  it("S-6: work state stays on the period start (IL), table year follows the pay date (2027)", async () => {
+  it("S-6: work state stays on the period start (IL), table year follows the pay date (2028)", async () => {
     const emp = await createEmployee(t, 500_000);
-    await insertWorkState(t, emp, "IL", "2024-01-01", "2027-01-01");
-    await insertWorkState(t, emp, "CA", "2027-01-01");
-    const res = await settle(gen(t, emp, monthPeriod("2026-12", "2027-01-05")));
+    await insertWorkState(t, emp, "IL", "2024-01-01", "2028-01-01");
+    await insertWorkState(t, emp, "CA", "2028-01-01");
+    const res = await settle(gen(t, emp, monthPeriod("2027-12", "2028-01-05")));
     expect(res.ok ? null : res.code).toBeNull();
     const run = res.ok ? res.value.run : null;
     const s = snap(await runRow(t, run!.id));
@@ -542,6 +609,6 @@ describe("state examples (S1–S6)", () => {
       workState: s.inputs.state?.workState,
       taxYear: s.inputs.state?.taxYear,
       state_withholding: e.state_withholding,
-    }).toEqual({ workState: "IL", taxYear: 2027, state_withholding: 25_000 });
+    }).toEqual({ workState: "IL", taxYear: 2028, state_withholding: 25_000 });
   });
 });

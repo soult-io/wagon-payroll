@@ -12,7 +12,8 @@
  *   the ephemeral e2e boot answers for the (shifted) process year while its
  *   D9 issue clock stays pinned to 2025-12-31.
  *
- * Synthetic data only: one IL worker, bundled federal + IL tables through 2026.
+ * Synthetic data only: one IL worker, bundled tables only (federal through
+ * 2027 per PAY-183; IL per fixtures/bundled-tables.ts).
  */
 
 import { readFileSync } from "node:fs";
@@ -26,6 +27,7 @@ import {
   type SeedDb,
 } from "@payroll/db";
 import { localDate } from "../src/payroll/run-dates.js";
+import { IL_WORKER_LATEST_BUNDLED } from "./fixtures/bundled-tables.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
 
@@ -83,16 +85,16 @@ describe("CC1 coverageClock overrides the D9 clock for the coverage endpoint", (
   beforeAll(async () => {
     ctx = await boot({
       clock: () => new Date("2025-12-31T12:00:00Z"),
-      coverageClock: () => new Date("2027-01-02T12:00:00Z"),
+      coverageClock: () => new Date("2028-01-02T12:00:00Z"),
     });
   }, 120_000);
   afterAll(async () => ctx.t.close());
 
-  it("CC1a today and years follow coverageClock (2027-01-02), not clock (2025-12-31)", async () => {
+  it("CC1a today and years follow coverageClock (2028-01-02), not clock (2025-12-31)", async () => {
     expect(await ctx.get()).toEqual({
-      today: "2027-01-02",
-      latestCoveredYear: 2026,
-      years: [{ year: 2027, federal: false, missingStates: ["IL"] }],
+      today: "2028-01-02",
+      latestCoveredYear: IL_WORKER_LATEST_BUNDLED,
+      years: [{ year: 2028, federal: false, missingStates: ["IL"] }],
     });
   });
 });

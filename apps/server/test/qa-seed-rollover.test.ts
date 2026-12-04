@@ -9,9 +9,13 @@
  *
  * Contract assumed (brief §4.2, owner decision D-C = C1, D-A = A1, D-B = B1):
  * - L = latestCoveredYear(db, year(today)), computed after the personas and
- *   their work states exist. Bundled tables: federal 2025 + 2026, IL 2025 +
- *   2026; Ada works in IL, Bob (TX) and Carol (WA) have no work-state row, the
- *   NY/MD personas are unpaid. So L = 2026 for every date from 2026 to 2028.
+ *   their work states exist. Bundled tables (PAY-183): federal 2025 + 2026 +
+ *   2027, IL 2025 + 2026 (+ 2027 when PAY-187 ships it: IL_2027_BUNDLED in
+ *   fixtures/bundled-tables.ts); Ada works in IL, Bob (TX) and Carol (WA) have
+ *   no work-state row, the NY/MD personas are unpaid. So for Y ≥ 2026,
+ *   L = min(Y, IL_WORKER_LATEST_BUNDLED). The window, W-4 years and Bob's
+ *   ladder follow from L by the rules below (expectedWindow / bobRowsAt in
+ *   the harness, written from the rules, not from the seed code).
  * - historyMonths(today, L): L = Y → (Y−1)-01..(Y−1)-12 + Y-01..Y-(M−1);
  *   L < Y → (L−1)-01..(L−1)-12 + L-01..L-12. `L` defaults to year(today), so
  *   the existing one-argument call stays valid.
@@ -19,7 +23,8 @@
  * - QaSeedSummary.payroll gains latestCoveredYear, historyThrough
  *   ("YYYY-MM" | null) and draftPeriod ("YYYY-MM" | null).
  * - W-4 rows for every year L−1..Y.
- * - Bob's ladder (D-B1): at L = 2026 exactly today's live-QA rows.
+ * - Bob's ladder (D-B1): at L = 2026 exactly today's live-QA rows; one more
+ *   rung per covered year after 2026.
  * - No synthetic tax tables are ever written by the seed.
  * - L null → reject "qa seed: no installed tax year on or before <year>", no PII.
  * - The APP_ENV=qa / NODE_ENV=test guard still runs first.
@@ -30,12 +35,19 @@ import { authUser, company, employees, payrollRuns, seedDatabase, type SeedDb } 
 import { sql } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { historyMonths } from "../src/qa/seed-qa.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
+import {
+  BUNDLED_FEDERAL_YEARS,
+  IL_WORKER_LATEST_BUNDLED,
+  MAX_BUNDLED_STATE_YEAR,
+} from "./fixtures/bundled-tables.js";
+import { seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
 import {
   BOB_ROWS_2026,
   bobRows,
+  bobRowsAt,
   bobShape,
   bootWithOverlapConstraint,
+  expectedWindow,
   monthRange,
   mustSeed,
   overlapConstraintLive,
@@ -70,57 +82,30 @@ interface Case {
   rerun: boolean;
 }
 
+/** latestCoveredYear for the bundle + QA personas (Ada in IL), Y ≥ 2026. */
+const bundledL = (today: string): number =>
+  Math.min(Number(today.slice(0, 4)), IL_WORKER_LATEST_BUNDLED);
+
+function kase(today: string, rerun: boolean): Case {
+  const L = bundledL(today);
+  return { today, L, ...expectedWindow(today, L), rerun };
+}
+
 const CASES: Case[] = [
   // Today's behaviour, unchanged (covered year): 21 months + Ada's draft.
-  {
-    today: "2026-10-05",
-    L: 2026,
-    from: "2025-01",
-    through: "2026-09",
-    draft: "2026-10",
-    w4: [2025, 2026],
-    rerun: true,
-  },
-  // R1: first working day after the rollover, no 2027 tables.
-  {
-    today: "2027-01-02",
-    L: 2026,
-    from: "2025-01",
-    through: "2026-12",
-    draft: null,
-    w4: [2025, 2026, 2027],
-    rerun: false,
-  },
-  // R2: January 2027 is NOT issued while 2027 is uncovered; second call is a no-op.
-  {
-    today: "2027-02-02",
-    L: 2026,
-    from: "2025-01",
-    through: "2026-12",
-    draft: null,
-    w4: [2025, 2026, 2027],
-    rerun: true,
-  },
+  kase("2026-10-05", true),
+  // Federal 2027 bundled; covered for Ada only when IL 2027 ships (PAY-187).
+  kase("2027-01-02", false),
+  kase("2027-02-02", true),
+  kase("2027-12-20", false),
+  // R1: first days after the next rollover, no 2028 tables at all.
+  kase("2028-01-02", false),
+  // R2: January 2028 is NOT issued while 2028 is uncovered; second call is a no-op.
+  kase("2028-02-02", true),
   // Late in the uncovered year.
-  {
-    today: "2027-12-20",
-    L: 2026,
-    from: "2025-01",
-    through: "2026-12",
-    draft: null,
-    w4: [2025, 2026, 2027],
-    rerun: false,
-  },
-  // R3: tables stale by a year — still 2 years of history (guards against A2).
-  {
-    today: "2028-01-03",
-    L: 2026,
-    from: "2025-01",
-    through: "2026-12",
-    draft: null,
-    w4: [2025, 2026, 2027, 2028],
-    rerun: false,
-  },
+  kase("2028-12-20", false),
+  // R3: tables stale by more than a year — still 2 years of history (guards against A2).
+  kase("2029-01-03", false),
 ];
 
 describe.each(CASES)("QA seed on a fresh database at $today", (c) => {
@@ -177,14 +162,18 @@ describe.each(CASES)("QA seed on a fresh database at $today", (c) => {
     expect(facts.maxPayDate).toBe(`${c.draft ?? c.through}-15`);
   });
 
-  it("writes no tax tables of its own: federal years stay 2025 + 2026, no state table after 2026 (no fake tax numbers)", async () => {
+  it("writes no tax tables of its own: federal years stay the bundled ones, no state table after the bundle (no fake tax numbers)", async () => {
     mustSeed(first);
-    expect(await tableYears(t)).toEqual({ federal: [2025, 2026], maxStateYear: 2026 });
+    expect(await tableYears(t)).toEqual({
+      federal: [...BUNDLED_FEDERAL_YEARS],
+      maxStateYear: MAX_BUNDLED_STATE_YEAR,
+    });
   });
 
-  it("Bob's ladder at L = 2026 is exactly today's live-QA rows", async () => {
+  it(`Bob's ladder at L = ${c.L} (D-B1 rule; at L = 2026 exactly today's live-QA rows)`, async () => {
     const { summary } = mustSeed(first);
-    expect(bobShape(await bobRows(t, summary.w2.bob))).toEqual(BOB_ROWS_2026);
+    expect(bobShape(await bobRows(t, summary.w2.bob))).toEqual(bobRowsAt(c.L));
+    if (c.L === 2026) expect(bobRowsAt(c.L)).toEqual(BOB_ROWS_2026);
   });
 
   it(`W-4 rows for every year L−1..Y: ${c.w4.join(", ")}`, async () => {
@@ -221,19 +210,21 @@ describe.each(CASES)("QA seed on a fresh database at $today", (c) => {
   }
 });
 
-describe("R6 federal 2027 present, IL-2027 missing (Ada works in IL), today 2027-03-02", () => {
+describe("R6 federal 2028 present (SYNTHETIC), IL-2028 missing (Ada works in IL), today 2028-03-02", () => {
+  const L = IL_WORKER_LATEST_BUNDLED;
+  const w = expectedWindow("2028-03-02", L);
   let t: TestContext;
   let outcome: SeedOutcome;
   beforeAll(async () => {
     t = await bootWithOverlapConstraint();
     await seedDatabase(t.db as unknown as SeedDb);
-    // SYNTHETIC — NOT PUBLISHED 2027 VALUES — TEST ONLY (federal only).
-    await seedSyntheticFederal2027(t.db);
-    outcome = await seedAt(t, "2027-03-02");
+    // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY (federal only).
+    await seedSyntheticFederal2028(t.db);
+    outcome = await seedAt(t, "2028-03-02");
   }, 300_000);
   afterAll(async () => t.close());
 
-  it("resolves with latestCoveredYear 2026, history through 2026-12, no draft", () => {
+  it(`resolves with latestCoveredYear ${L}, history through ${w.through}, no draft`, () => {
     const { payroll } = mustSeed(outcome);
     expect({
       latestCoveredYear: payroll.latestCoveredYear,
@@ -241,19 +232,19 @@ describe("R6 federal 2027 present, IL-2027 missing (Ada works in IL), today 2027
       draftPeriod: payroll.draftPeriod,
       issued: payroll.issued,
     }).toEqual({
-      latestCoveredYear: 2026,
-      historyThrough: "2026-12",
+      latestCoveredYear: L,
+      historyThrough: w.through,
       draftPeriod: null,
-      issued: 72,
+      issued: 3 * monthRange(w.from, w.through).length, // 72
     });
   });
 
-  it("no 2027 run for anyone (Bob and Carol have no work state, but the year is still uncovered)", async () => {
+  it("no 2028 run for anyone (Bob and Carol have no work state, but the year is still uncovered)", async () => {
     const { summary } = mustSeed(outcome);
     const facts = await runFacts(t, summary.w2);
     expect({ open: facts.open, maxPayDate: facts.maxPayDate }).toEqual({
       open: [],
-      maxPayDate: "2026-12-15",
+      maxPayDate: `${w.through}-15`,
     });
   });
 });
@@ -307,7 +298,7 @@ describe("R8 historyMonths(today, L) — pure", () => {
   });
 });
 
-describe("seed env guard at an uncovered date (2027-01-02)", () => {
+describe("seed env guard at an uncovered date (2028-01-02)", () => {
   let t: TestContext;
   beforeAll(async () => {
     t = await bootWithOverlapConstraint();
@@ -328,7 +319,7 @@ describe("seed env guard at an uncovered date (2027-01-02)", () => {
       };
     };
     const before = await count();
-    const outcome = await seedAt(t, "2027-01-02", {
+    const outcome = await seedAt(t, "2028-01-02", {
       ...t.config,
       appEnv: "production",
       nodeEnv: "production",
@@ -344,15 +335,15 @@ describe("seed env guard at an uncovered date (2027-01-02)", () => {
     });
   });
 
-  it('appEnv "qa" / nodeEnv "production" (the QA stack app-seed one-shot): resolves with latestCoveredYear 2026', async () => {
-    const outcome = await seedAt(t, "2027-01-02", {
+  it(`appEnv "qa" / nodeEnv "production" (the QA stack app-seed one-shot): resolves with latestCoveredYear ${IL_WORKER_LATEST_BUNDLED}`, async () => {
+    const outcome = await seedAt(t, "2028-01-02", {
       ...t.config,
       appEnv: "qa",
       nodeEnv: "production",
     });
     const { payroll } = mustSeed(outcome);
     expect({ L: payroll.latestCoveredYear, draft: payroll.draftPeriod }).toEqual({
-      L: 2026,
+      L: IL_WORKER_LATEST_BUNDLED,
       draft: null,
     });
   });

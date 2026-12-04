@@ -33,12 +33,15 @@
  *   exactly; body asserted by keywords. Display list: "federal" first,
  *   lowercase, then state names sorted by NAME (dedupe keys stay by code).
  *
- * Fixture: seedDatabase (federal + IL 2025/2026, monthly schedule, autoDraft
- * on), admins A + B, banned admin C, a pending-enrollment admin D (banned
- * until onboarding), one employee user; synthetic active W-2 workers paid
- * since 2024: an IL worker and a no-work-state worker. 2027 tables are the
- * SYNTHETIC test-only fixtures (fixtures/synthetic-2027.ts). Synthetic data
- * only; no prod rows.
+ * Fixture: seedDatabase (federal 2025–2027 per PAY-183, IL 2025/2026, monthly
+ * schedule, autoDraft on) plus IL 2027 (bundled by PAY-187 or a SYNTHETIC
+ * copy: ensureIlTables), so 2027 is the covered year and 2028 the uncovered
+ * one (the dates moved one year when 2027 became bundled); admins A + B,
+ * banned admin C, a pending-enrollment admin D (banned until onboarding), one
+ * employee user; synthetic active W-2 workers paid since 2024: an IL worker
+ * and a no-work-state worker. 2028 tables are the SYNTHETIC test-only
+ * fixtures (fixtures/synthetic-future-year.ts). Synthetic data only; no prod
+ * rows.
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -62,7 +65,7 @@ import type { Db } from "../src/db.js";
 import { companyName, drainOutbox } from "../src/notify/outbox.js";
 import { generateDraftsForPeriod } from "../src/payroll/runs.js";
 import { inviteUser } from "../src/auth/users.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
+import { ensureIlTables, seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, ORIGIN, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
 
@@ -196,9 +199,12 @@ let seq = 0;
 
 async function boot(opts: { admins?: boolean } = {}): Promise<Fixture> {
   seq += 1;
-  let now = new Date("2027-01-02T12:00:00Z");
+  let now = new Date("2028-01-02T12:00:00Z");
   const t = await createTestApp({ appTz: "Europe/Madrid", emailMode: "log" }, { clock: () => now });
   await seedDatabase(t.db as unknown as SeedDb);
+  // Federal 2027 is bundled (PAY-183); IL 2027 is bundled or SYNTHETIC (ensureIlTables),
+  // so 2027 is the covered year and 2028 the uncovered one.
+  await ensureIlTables(t.db, 2027);
   const ilId = await addWorker(t, IL_WORKER, "IL");
   const noStateId = await addWorker(t, NO_STATE_WORKER, null);
   const admins = { a: "", b: "", c: "", d: "" };
@@ -310,19 +316,19 @@ const sortIds = (ids: string[]) => [...ids].sort();
 describe("coverageYears(today) — one rule for the endpoint and the daily check", () => {
   it("CY1 before Dec 1 → [Y]; Dec 1..31 → [Y, Y+1]; Jan 1 → [Y]", async () => {
     const { coverageYears } = await taxAlert();
-    expect(coverageYears("2026-11-30")).toEqual([2026]);
-    expect(coverageYears("2026-12-01")).toEqual([2026, 2027]);
-    expect(coverageYears("2026-12-31")).toEqual([2026, 2027]);
-    expect(coverageYears("2027-01-01")).toEqual([2027]);
-    expect(coverageYears("2027-06-15")).toEqual([2027]);
+    expect(coverageYears("2027-11-30")).toEqual([2027]);
+    expect(coverageYears("2027-12-01")).toEqual([2027, 2028]);
+    expect(coverageYears("2027-12-31")).toEqual([2027, 2028]);
+    expect(coverageYears("2028-01-01")).toEqual([2028]);
+    expect(coverageYears("2028-06-15")).toEqual([2028]);
   });
 });
 
 // ---------------------------------------------------------------------------
-// S1 / S1b / S6: draft tick with no 2027 tables
+// S1 / S1b / S6: draft tick with no 2028 tables
 // ---------------------------------------------------------------------------
 
-describe("S1 draft tick, 2027-01-15 09:12 Madrid, bundled tables only", () => {
+describe("S1 draft tick, 2028-01-15 09:12 Madrid, bundled tables only", () => {
   let f: Fixture;
   beforeAll(async () => {
     f = await boot();
@@ -330,21 +336,21 @@ describe("S1 draft tick, 2027-01-15 09:12 Madrid, bundled tables only", () => {
   afterAll(async () => f.t.close());
 
   it("S1 no jobs; alert federal + IL once; one email per admin; no runs; no throw", async () => {
-    const { value: r, lines } = await withLogs(() => draftTick(f.deps, "2027-01-15T08:12:00Z"));
-    expect(r.period).toEqual({ year: 2027, month: 1, periodStart: "2027-01-01" });
+    const { value: r, lines } = await withLogs(() => draftTick(f.deps, "2028-01-15T08:12:00Z"));
+    expect(r.period).toEqual({ year: 2028, month: 1, periodStart: "2028-01-01" });
     expect(r.jobs).toEqual([]);
-    expect(r.missing).toEqual({ year: 2027, federal: false, missingStates: ["IL"] });
+    expect(r.missing).toEqual({ year: 2028, federal: false, missingStates: ["IL"] });
 
     const audit = await alertAudit(f.t);
-    expect(audit.map((a) => a.entityId).sort()).toEqual(["2027:IL", "2027:federal"]);
+    expect(audit.map((a) => a.entityId).sort()).toEqual(["2028:IL", "2028:federal"]);
     for (const a of audit) {
       expect(a.actorId).toBe("scheduler");
       expect(a.entity).toBe("tax_tables");
       expect(a.before).toBeNull();
       expect(a.after).toEqual({
-        year: 2027,
+        year: 2028,
         jurisdiction: a.entityId.slice(5),
-        day: "2027-01-15",
+        day: "2028-01-15",
       });
     }
 
@@ -352,34 +358,34 @@ describe("S1 draft tick, 2027-01-15 09:12 Madrid, bundled tables only", () => {
     expect(sortIds(mail.map((m) => m.userId))).toEqual(sortIds([f.admins.a, f.admins.b]));
     for (const m of mail) {
       expect(m.status).toBe("pending");
-      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2027));
+      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2028));
       const body = plain(m.bodyHtml);
-      expect(body).toContain("2027 federal and Illinois tax tables");
+      expect(body).toContain("2028 federal and Illinois tax tables");
       expect(body).toContain("no new payroll drafts will appear");
     }
 
     expect(await f.t.db.select().from(payrollRuns)).toEqual([]);
     expect(
       lines.some((l) =>
-        /^\[payroll\] draft tick: 2027 federal tax tables not installed; no drafts generated \(\d+ employees?\)/.test(
+        /^\[payroll\] draft tick: 2028 federal tax tables not installed; no drafts generated \(\d+ employees?\)/.test(
           l,
         ),
       ),
       lines.join("\n"),
     ).toBe(true);
-    expect(lines.some((l) => l.startsWith("[tax-tables] 2027 missing:"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("[tax-tables] 2028 missing:"))).toBe(true);
   });
 
   it("S1b re-tick same instant and next day → no new audit or outbox rows", async () => {
     const auditBefore = (await alertAudit(f.t)).length;
     const mailBefore = (await alertMail(f.t)).length;
-    const again = await draftTick(f.deps, "2027-01-15T08:12:00Z");
+    const again = await draftTick(f.deps, "2028-01-15T08:12:00Z");
     expect(again.jobs).toEqual([]);
-    expect(again.missing).toEqual({ year: 2027, federal: false, missingStates: ["IL"] });
-    await draftTick(f.deps, "2027-01-16T08:12:00Z");
+    expect(again.missing).toEqual({ year: 2028, federal: false, missingStates: ["IL"] });
+    await draftTick(f.deps, "2028-01-16T08:12:00Z");
     // The daily check shares the dedupe with the draft tick.
-    const daily = await check(f.deps, "2027-01-16T06:41:00Z");
-    expect(daily.checked).toEqual([2027]);
+    const daily = await check(f.deps, "2028-01-16T06:41:00Z");
+    expect(daily.checked).toEqual([2028]);
     expect(daily.reported.flatMap((r) => r.jurisdictions)).toEqual([]);
     expect((await alertAudit(f.t)).length).toBe(auditBefore);
     expect((await alertMail(f.t)).length).toBe(mailBefore);
@@ -433,7 +439,7 @@ describe("S1c outbox insert fails during the draft tick", () => {
 
   it("S1c draftTick resolves, jobs [], failure logged by class only, no audit row kept", async () => {
     const failing = { db: failingOutboxDb(f.t.db), config: f.t.config };
-    const { value: r, lines } = await withLogs(() => draftTick(failing, "2027-01-15T08:12:00Z"));
+    const { value: r, lines } = await withLogs(() => draftTick(failing, "2028-01-15T08:12:00Z"));
     expect(r.jobs).toEqual([]);
     const failureLines = lines.filter((l) => l.includes("SyntheticOutboxFailure"));
     expect(failureLines.length, lines.join("\n")).toBeGreaterThanOrEqual(1);
@@ -448,10 +454,10 @@ describe("S1c outbox insert fails during the draft tick", () => {
   });
 
   it("S1c-2 the next tick with a healthy outbox reports and mails (dedupe not burned)", async () => {
-    await draftTick(f.deps, "2027-01-16T08:12:00Z");
+    await draftTick(f.deps, "2028-01-16T08:12:00Z");
     expect((await alertAudit(f.t)).map((a) => a.entityId).sort()).toEqual([
-      "2027:IL",
-      "2027:federal",
+      "2028:IL",
+      "2028:federal",
     ]);
     expect((await alertMail(f.t)).length).toBe(2);
   });
@@ -468,70 +474,70 @@ describe("S2 daily check across Nov 30 → Dec 1 → Jan", () => {
   }, 180_000);
   afterAll(async () => f.t.close());
 
-  it("S2 2026-11-30T12:00Z → checked [2026], nothing reported, no rows", async () => {
-    const r = await check(f.deps, "2026-11-30T12:00:00Z");
-    expect(r.checked).toEqual([2026]);
+  it("S2 2027-11-30T12:00Z → checked [2027], nothing reported, no rows", async () => {
+    const r = await check(f.deps, "2027-11-30T12:00:00Z");
+    expect(r.checked).toEqual([2027]);
     expect(r.reported.flatMap((x) => x.jurisdictions)).toEqual([]);
     expect(await alertAudit(f.t)).toEqual([]);
     expect(await alertMail(f.t)).toEqual([]);
   });
 
-  it("S2b 2026-11-30T23:30Z (Madrid Dec 1 00:30) → [2026, 2027]; upcoming email federal + Illinois", async () => {
-    const { value: r, lines } = await withLogs(() => check(f.deps, "2026-11-30T23:30:00Z"));
-    expect(r.checked).toEqual([2026, 2027]);
+  it("S2b 2027-11-30T23:30Z (Madrid Dec 1 00:30) → [2027, 2028]; upcoming email federal + Illinois", async () => {
+    const { value: r, lines } = await withLogs(() => check(f.deps, "2027-11-30T23:30:00Z"));
+    expect(r.checked).toEqual([2027, 2028]);
     expect(r.reported.filter((x) => x.jurisdictions.length > 0)).toEqual([
-      { year: 2027, jurisdictions: ["federal", "IL"] },
+      { year: 2028, jurisdictions: ["federal", "IL"] },
     ]);
     const audit = await alertAudit(f.t);
-    expect(audit.map((a) => a.entityId).sort()).toEqual(["2027:IL", "2027:federal"]);
-    for (const a of audit) expect((a.after as { day: string }).day).toBe("2026-12-01");
+    expect(audit.map((a) => a.entityId).sort()).toEqual(["2028:IL", "2028:federal"]);
+    for (const a of audit) expect((a.after as { day: string }).day).toBe("2027-12-01");
     const mail = await alertMail(f.t);
     expect(sortIds(mail.map((m) => m.userId))).toEqual(sortIds([f.admins.a, f.admins.b]));
     for (const m of mail) {
-      expect(m.subject).toBe(SUBJECT.upcoming(f.company, 2027));
+      expect(m.subject).toBe(SUBJECT.upcoming(f.company, 2028));
       const body = plain(m.bodyHtml);
-      expect(body).toContain("2027 federal and Illinois tax tables");
+      expect(body).toContain("2028 federal and Illinois tax tables");
       expect(body).toContain("aren't installed yet");
-      expect(body).toContain("Nothing changes for your 2026 payrolls");
+      expect(body).toContain("Nothing changes for your 2027 payrolls");
     }
-    expect(lines.some((l) => /^\[tax-tables\] 2027 missing: .*federal.*IL/.test(l))).toBe(true);
+    expect(lines.some((l) => /^\[tax-tables\] 2028 missing: .*federal.*IL/.test(l))).toBe(true);
   });
 
-  it("S2c 2026-12-02, 2026-12-15, 2027-01-02 → no new rows (dedupe across Dec→Jan)", async () => {
+  it("S2c 2027-12-02, 2027-12-15, 2028-01-02 → no new rows (dedupe across Dec→Jan)", async () => {
     const auditBefore = (await alertAudit(f.t)).length;
     const mailBefore = (await alertMail(f.t)).length;
-    for (const now of ["2026-12-02T06:41:00Z", "2026-12-15T06:41:00Z", "2027-01-02T06:41:00Z"]) {
+    for (const now of ["2027-12-02T06:41:00Z", "2027-12-15T06:41:00Z", "2028-01-02T06:41:00Z"]) {
       const r = await check(f.deps, now);
       expect(
         r.reported.flatMap((x) => x.jurisdictions),
         now,
       ).toEqual([]);
     }
-    expect((await check(f.deps, "2027-01-02T06:41:00Z")).checked).toEqual([2027]);
+    expect((await check(f.deps, "2028-01-02T06:41:00Z")).checked).toEqual([2028]);
     expect((await alertAudit(f.t)).length).toBe(auditBefore);
     expect((await alertMail(f.t)).length).toBe(mailBefore);
   });
 
-  it("S2d new NY worker while federal 2027 is still missing → federal wording naming New York; one audit row 2027:NY", async () => {
+  it("S2d new NY worker while federal 2028 is still missing → federal wording naming New York; one audit row 2028:NY", async () => {
     // Product Lead round 3 (option a): template `federal` = "federal Y is
     // missing right now"; stateLabels = the newly reported states only.
     await addWorker(f.t, NY_WORKER, "NY");
     const auditBefore = await alertAudit(f.t);
     const mailBefore = (await alertMail(f.t)).length;
-    const r = await check(f.deps, "2027-01-03T06:41:00Z");
+    const r = await check(f.deps, "2028-01-03T06:41:00Z");
     expect(r.reported.filter((x) => x.jurisdictions.length > 0)).toEqual([
-      { year: 2027, jurisdictions: ["NY"] },
+      { year: 2028, jurisdictions: ["NY"] },
     ]);
     const auditAfter = await alertAudit(f.t);
     const newAudit = auditAfter.slice(auditBefore.length);
-    expect(newAudit.map((a) => a.entityId)).toEqual(["2027:NY"]);
-    expect(auditAfter.filter((a) => a.entityId === "2027:federal")).toHaveLength(1);
+    expect(newAudit.map((a) => a.entityId)).toEqual(["2028:NY"]);
+    expect(auditAfter.filter((a) => a.entityId === "2028:federal")).toHaveLength(1);
     const fresh = (await alertMail(f.t)).slice(mailBefore);
     expect(sortIds(fresh.map((m) => m.userId))).toEqual(sortIds([f.admins.a, f.admins.b]));
     for (const m of fresh) {
-      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2027));
+      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2028));
       const body = plain(m.bodyHtml);
-      expect(body).toContain("2027 federal and New York tax tables");
+      expect(body).toContain("2028 federal and New York tax tables");
       expect(body).toContain("no new payroll drafts will appear");
       expect(body).not.toContain("Illinois");
       expect(body).not.toContain("Everyone else's payroll goes ahead");
@@ -539,7 +545,7 @@ describe("S2 daily check across Nov 30 → Dec 1 → Jan", () => {
   });
 });
 
-describe("S2e daily check 2027-01-02 on a fresh DB (no December alert)", () => {
+describe("S2e daily check 2028-01-02 on a fresh DB (no December alert)", () => {
   let f: Fixture;
   beforeAll(async () => {
     f = await boot();
@@ -547,17 +553,17 @@ describe("S2e daily check 2027-01-02 on a fresh DB (no December alert)", () => {
   afterAll(async () => f.t.close());
 
   it("S2e one current-year email per admin, federal + Illinois", async () => {
-    const r = await check(f.deps, "2027-01-02T12:00:00Z");
-    expect(r.checked).toEqual([2027]);
+    const r = await check(f.deps, "2028-01-02T12:00:00Z");
+    expect(r.checked).toEqual([2028]);
     expect(r.reported.filter((x) => x.jurisdictions.length > 0)).toEqual([
-      { year: 2027, jurisdictions: ["federal", "IL"] },
+      { year: 2028, jurisdictions: ["federal", "IL"] },
     ]);
     const mail = await alertMail(f.t);
     expect(mail).toHaveLength(2);
     for (const m of mail) {
-      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2027));
+      expect(m.subject).toBe(SUBJECT.currentFederal(f.company, 2028));
       const body = plain(m.bodyHtml);
-      expect(body).toContain("2027 federal and Illinois tax tables");
+      expect(body).toContain("2028 federal and Illinois tax tables");
       expect(body).toContain("no new payroll drafts will appear");
       expect(body).not.toContain("aren't installed yet");
     }
@@ -574,18 +580,18 @@ describe("S2f display order: states sorted by name, dedupe keys by code", () => 
   afterAll(async () => f.t.close());
 
   it("S2f IA/ID/IL → 'federal, Idaho, Illinois and Iowa'; codes federal, IA, ID, IL", async () => {
-    const r = await check(f.deps, "2027-01-02T12:00:00Z");
+    const r = await check(f.deps, "2028-01-02T12:00:00Z");
     expect(r.reported.filter((x) => x.jurisdictions.length > 0)).toEqual([
-      { year: 2027, jurisdictions: ["federal", "IA", "ID", "IL"] },
+      { year: 2028, jurisdictions: ["federal", "IA", "ID", "IL"] },
     ]);
     expect((await alertAudit(f.t)).map((a) => a.entityId).sort()).toEqual([
-      "2027:IA",
-      "2027:ID",
-      "2027:IL",
-      "2027:federal",
+      "2028:IA",
+      "2028:ID",
+      "2028:IL",
+      "2028:federal",
     ]);
     for (const m of await alertMail(f.t)) {
-      expect(plain(m.bodyHtml)).toContain("2027 federal, Idaho, Illinois and Iowa tax tables");
+      expect(plain(m.bodyHtml)).toContain("2028 federal, Idaho, Illinois and Iowa tax tables");
     }
   });
 });
@@ -594,31 +600,31 @@ describe("S2f display order: states sorted by name, dedupe keys by code", () => 
 // S3: federal present, state missing (D5)
 // ---------------------------------------------------------------------------
 
-describe("S3 synthetic federal-2027, no IL-2027: draft tick 2027-01-15", () => {
+describe("S3 synthetic federal-2028, no IL-2028: draft tick 2028-01-15", () => {
   let f: Fixture;
   beforeAll(async () => {
     f = await boot();
-    await seedSyntheticFederal2027(f.t.db);
+    await seedSyntheticFederal2028(f.t.db);
   }, 180_000);
   afterAll(async () => f.t.close());
 
   it("S3 alert IL only; jobs = both workers; no-state worker drafted, IL worker skipped", async () => {
-    const { value: r, lines } = await withLogs(() => draftTick(f.deps, "2027-01-15T08:12:00Z"));
-    expect(r.missing).toEqual({ year: 2027, federal: true, missingStates: ["IL"] });
+    const { value: r, lines } = await withLogs(() => draftTick(f.deps, "2028-01-15T08:12:00Z"));
+    expect(r.missing).toEqual({ year: 2028, federal: true, missingStates: ["IL"] });
     expect([...r.jobs].sort((a, b) => a.employeeId - b.employeeId)).toEqual(
       [f.ilId, f.noStateId]
         .sort((a, b) => a - b)
-        .map((id) => ({ employeeId: id, year: 2027, month: 1, singletonKey: `${id}:2027-01-01` })),
+        .map((id) => ({ employeeId: id, year: 2028, month: 1, singletonKey: `${id}:2028-01-01` })),
     );
     expect(lines.some((l) => l.includes("no drafts generated"))).toBe(false);
 
-    expect((await alertAudit(f.t)).map((a) => a.entityId)).toEqual(["2027:IL"]);
+    expect((await alertAudit(f.t)).map((a) => a.entityId)).toEqual(["2028:IL"]);
     const mail = await alertMail(f.t);
     expect(mail).toHaveLength(2);
     for (const m of mail) {
-      expect(m.subject).toBe(SUBJECT.currentStates(f.company, 2027, "Illinois"));
+      expect(m.subject).toBe(SUBJECT.currentStates(f.company, 2028, "Illinois"));
       const body = plain(m.bodyHtml);
-      expect(body).toContain("2027 Illinois tax tables");
+      expect(body).toContain("2028 Illinois tax tables");
       expect(body).toContain("employees who work in Illinois");
       expect(body).not.toMatch(/federal/i);
       expect(body).not.toContain("no new payroll drafts will appear for you to review");
@@ -640,7 +646,7 @@ describe("S3 synthetic federal-2027, no IL-2027: draft tick 2027-01-15", () => {
       );
       skipped.push(...out.skipped);
     }
-    expect(generated).toEqual([{ employeeId: f.noStateId, periodStart: "2027-01-01" }]);
+    expect(generated).toEqual([{ employeeId: f.noStateId, periodStart: "2028-01-01" }]);
     expect(skipped).toEqual([{ employeeId: f.ilId, reason: "no_state_tax_config" }]);
   });
 });
@@ -661,34 +667,34 @@ describe("S4 covered year and the APP_TZ period", () => {
   }, 180_000);
   afterAll(async () => f.t.close());
 
-  it("S4 2026-10-15 09:12 Madrid: jobs = every W-2 employee, same singletonKey; nothing reported", async () => {
-    const r = await draftTick(f.deps, "2026-10-15T07:12:00Z");
-    expect(r.period).toEqual({ year: 2026, month: 10, periodStart: "2026-10-01" });
+  it("S4 2027-10-15 09:12 Madrid: jobs = every W-2 employee, same singletonKey; nothing reported", async () => {
+    const r = await draftTick(f.deps, "2027-10-15T07:12:00Z");
+    expect(r.period).toEqual({ year: 2027, month: 10, periodStart: "2027-10-01" });
     expect(r.missing).toBeNull();
     expect([...r.jobs].sort((a, b) => a.employeeId - b.employeeId)).toEqual(
       w2Ids.map((id) => ({
         employeeId: id,
-        year: 2026,
+        year: 2027,
         month: 10,
-        singletonKey: `${id}:2026-10-01`,
+        singletonKey: `${id}:2027-10-01`,
       })),
     );
-    const daily = await check(f.deps, "2026-10-15T05:41:00Z");
-    expect(daily.checked).toEqual([2026]);
+    const daily = await check(f.deps, "2027-10-15T05:41:00Z");
+    expect(daily.checked).toEqual([2027]);
     expect(daily.reported.flatMap((x) => x.jurisdictions)).toEqual([]);
     expect(await alertAudit(f.t)).toEqual([]);
     expect(await alertMail(f.t)).toEqual([]);
   });
 
-  it("S4c America/Chicago, 2027-01-01T03:00Z is still Dec 2026 locally → period 2026-12", async () => {
+  it("S4c America/Chicago, 2028-01-01T03:00Z is still Dec 2027 locally → period 2027-12", async () => {
     const r = await draftTick(
       { db: f.t.db, config: { ...f.t.config, appTz: "America/Chicago" } },
-      "2027-01-01T03:00:00Z",
+      "2028-01-01T03:00:00Z",
     );
-    expect(r.period).toEqual({ year: 2026, month: 12, periodStart: "2026-12-01" });
+    expect(r.period).toEqual({ year: 2027, month: 12, periodStart: "2027-12-01" });
     expect(r.missing).toBeNull();
     expect(r.jobs.map((j) => j.singletonKey).sort()).toEqual(
-      w2Ids.map((id) => `${id}:2026-12-01`).sort(),
+      w2Ids.map((id) => `${id}:2027-12-01`).sort(),
     );
   });
 
@@ -698,7 +704,7 @@ describe("S4 covered year and the APP_TZ period", () => {
       .set({ autoDraft: false })
       .where(isNull(paySchedules.employeeId));
     try {
-      const r = await draftTick(f.deps, "2026-10-15T07:12:00Z");
+      const r = await draftTick(f.deps, "2027-10-15T07:12:00Z");
       expect(r.period).toBeNull();
       expect(r.jobs).toEqual([]);
     } finally {
@@ -709,9 +715,9 @@ describe("S4 covered year and the APP_TZ period", () => {
     }
   });
 
-  it("S4b 2026-12-31T23:30Z, Madrid (local 2027-01-01) → period 2027-01", async () => {
-    const r = await draftTick(f.deps, "2026-12-31T23:30:00Z");
-    expect(r.period).toEqual({ year: 2027, month: 1, periodStart: "2027-01-01" });
+  it("S4b 2027-12-31T23:30Z, Madrid (local 2028-01-01) → period 2028-01", async () => {
+    const r = await draftTick(f.deps, "2027-12-31T23:30:00Z");
+    expect(r.period).toEqual({ year: 2028, month: 1, periodStart: "2028-01-01" });
   });
 });
 
@@ -788,7 +794,7 @@ describe("S5 per-admin toggle, enforced by the outbox drain", () => {
   });
 
   it("S5e both rows written; drain suppresses A's, sends B's", async () => {
-    await check(f.deps, "2027-01-02T12:00:00Z");
+    await check(f.deps, "2028-01-02T12:00:00Z");
     const mail = await alertMail(f.t);
     expect(sortIds(mail.map((m) => m.userId))).toEqual(sortIds([f.admins.a, f.admins.b]));
     await drainOutbox({
@@ -802,8 +808,8 @@ describe("S5 per-admin toggle, enforced by the outbox drain", () => {
     expect(after.find((m) => m.userId === f.admins.b)?.status).toBe("sent");
   });
 
-  it("S5f the coverage endpoint still lists 2027 uncovered for A", async () => {
-    f.setNow("2027-01-02T12:00:00Z");
+  it("S5f the coverage endpoint still lists 2028 uncovered for A", async () => {
+    f.setNow("2028-01-02T12:00:00Z");
     const res = await f.t.app.inject({
       method: "GET",
       url: "/api/admin/tax-tables/coverage",
@@ -811,14 +817,14 @@ describe("S5 per-admin toggle, enforced by the outbox drain", () => {
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { years: unknown[] }).years).toEqual([
-      { year: 2027, federal: false, missingStates: ["IL"] },
+      { year: 2028, federal: false, missingStates: ["IL"] },
     ]);
   });
 
   it("S5g turning it back on does not resend an already-reported year", async () => {
     expect((await put(cookieA, true)).statusCode).toBe(200);
     const before = (await alertMail(f.t)).length;
-    await check(f.deps, "2027-01-03T12:00:00Z");
+    await check(f.deps, "2028-01-03T12:00:00Z");
     expect((await alertMail(f.t)).length).toBe(before);
   });
 });
@@ -837,21 +843,21 @@ describe("S6b reportMissingTaxTables with no admins", () => {
   it("S6b reports federal first then codes sorted; audit rows only; second call reports nothing", async () => {
     const { reportMissingTaxTables } = await taxAlert();
     const first = await reportMissingTaxTables(f.t.db, f.t.config, {
-      year: 2027,
+      year: 2028,
       jurisdictions: ["NY", "federal", "IL"],
-      today: "2027-01-02",
+      today: "2028-01-02",
     });
     expect(first.reported).toEqual(["federal", "IL", "NY"]);
     expect((await alertAudit(f.t)).map((a) => a.entityId).sort()).toEqual([
-      "2027:IL",
-      "2027:NY",
-      "2027:federal",
+      "2028:IL",
+      "2028:NY",
+      "2028:federal",
     ]);
     expect(await alertMail(f.t)).toEqual([]);
     const second = await reportMissingTaxTables(f.t.db, f.t.config, {
-      year: 2027,
+      year: 2028,
       jurisdictions: ["federal", "IL", "NY"],
-      today: "2027-01-03",
+      today: "2028-01-03",
     });
     expect(second.reported).toEqual([]);
     expect((await alertAudit(f.t)).length).toBe(3);
@@ -860,9 +866,9 @@ describe("S6b reportMissingTaxTables with no admins", () => {
   it("S6c the same code in another year is a separate report", async () => {
     const { reportMissingTaxTables } = await taxAlert();
     const r = await reportMissingTaxTables(f.t.db, f.t.config, {
-      year: 2028,
+      year: 2029,
       jurisdictions: ["federal"],
-      today: "2027-12-01",
+      today: "2028-12-01",
     });
     expect(r.reported).toEqual(["federal"]);
   });
