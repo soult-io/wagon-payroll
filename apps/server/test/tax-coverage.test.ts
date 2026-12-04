@@ -44,7 +44,7 @@ import {
   IL_2027_BUNDLED,
   IL_WORKER_LATEST_BUNDLED,
 } from "./fixtures/bundled-tables.js";
-import { seedSyntheticFederal2028, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
+import { seedSyntheticFederal, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 
 async function companyId(t: TestContext): Promise<number> {
@@ -254,7 +254,7 @@ describe("V3 latestCoveredYear follows federal AND state coverage", {
   });
 
   it(`SYNTHETIC federal 2028 only: still ${IL_WORKER_LATEST_BUNDLED} (IL-2028 missing)`, async () => {
-    await seedSyntheticFederal2028(t.db);
+    await seedSyntheticFederal(t.db);
     expect(await taxTableCoverage(t.db, 2028)).toEqual({
       year: 2028,
       federal: true,

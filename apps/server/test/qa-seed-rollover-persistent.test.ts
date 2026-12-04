@@ -31,7 +31,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedDatabase, type SeedDb } from "@payroll/db";
 import {
   ensureIlTables,
-  seedSyntheticFederal2028,
+  seedSyntheticFederal,
   seedSyntheticIl2028,
   seedSyntheticIlDepositSchedule2028,
 } from "./fixtures/synthetic-future-year.js";
@@ -56,7 +56,7 @@ import type { TestContext } from "./helpers.js";
 
 /** SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY: federal + IL + IL deposit schedule. */
 async function installSynthetic2028(t: TestContext): Promise<void> {
-  await seedSyntheticFederal2028(t.db);
+  await seedSyntheticFederal(t.db);
   await seedSyntheticIl2028(t.db);
   await seedSyntheticIlDepositSchedule2028(t.db);
 }

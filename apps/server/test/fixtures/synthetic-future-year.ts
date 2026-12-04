@@ -31,33 +31,38 @@ export const SYN_YEAR = 2028;
 export const SYNTHETIC_NOTE = "SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY";
 
 /** SYN-2028 marker values (dollars, as stored in NUMERIC(12,2)). */
-export const SYN_2028 = {
+export const SYN_MARKERS = {
   socialSecurityWageCap: "199000.00",
   standardDeductionDelta: 1000,
 } as const;
 
-/** Copy the seeded 2027 federal rows to 2028 with the two SYN markers. */
-export async function seedSyntheticFederal2028(db: Db): Promise<void> {
+/** Copy the latest bundled federal rows (SYN_YEAR - 1) to SYN_YEAR with the two SYN markers. */
+export async function seedSyntheticFederal(db: Db): Promise<void> {
   const base = await db
     .select()
     .from(taxConfig)
-    .where(and(eq(taxConfig.jurisdiction, "federal"), eq(taxConfig.taxYear, 2027)));
+    .where(and(eq(taxConfig.jurisdiction, "federal"), eq(taxConfig.taxYear, SYN_YEAR - 1)));
   const row = base[0];
-  if (!row) throw new Error("seed the 2027 federal tax_config row first (seedDatabase)");
+  if (!row) throw new Error(`seed the ${SYN_YEAR - 1} federal tax_config row first (seedDatabase)`);
   const { id: _id, ...rest } = row;
   // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY
   await db.insert(taxConfig).values({
     ...rest,
     taxYear: SYN_YEAR,
-    socialSecurityWageCap: SYN_2028.socialSecurityWageCap,
-    standardDeduction: (Number(row.standardDeduction) + SYN_2028.standardDeductionDelta).toFixed(2),
+    socialSecurityWageCap: SYN_MARKERS.socialSecurityWageCap,
+    standardDeduction: (Number(row.standardDeduction) + SYN_MARKERS.standardDeductionDelta).toFixed(
+      2,
+    ),
   });
   for (const jurisdiction of ["federal", "federal:single"]) {
     const brackets = await db
       .select()
       .from(taxBrackets)
-      .where(and(eq(taxBrackets.jurisdiction, jurisdiction), eq(taxBrackets.taxYear, 2027)));
-    if (brackets.length === 0) throw new Error(`no 2027 ${jurisdiction} brackets seeded`);
+      .where(
+        and(eq(taxBrackets.jurisdiction, jurisdiction), eq(taxBrackets.taxYear, SYN_YEAR - 1)),
+      );
+    if (brackets.length === 0)
+      throw new Error(`no ${SYN_YEAR - 1} ${jurisdiction} brackets seeded`);
     // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY (brackets copied from 2027)
     await db
       .insert(taxBrackets)

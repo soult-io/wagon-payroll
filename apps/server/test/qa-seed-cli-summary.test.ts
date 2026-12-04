@@ -33,7 +33,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedDatabase, type SeedDb } from "@payroll/db";
 import * as seedQa from "../src/qa/seed-qa.js";
 import { IL_2027_BUNDLED, IL_WORKER_LATEST_BUNDLED } from "./fixtures/bundled-tables.js";
-import { seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
+import { seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 
 type Summary = Awaited<ReturnType<typeof seedQa.seedQaDataset>>;
@@ -95,7 +95,7 @@ describe("V6b today 2028-03-02, federal 2028 present (SYNTHETIC), IL-2028 missin
     ({ t, summary } = await seedFresh("2028-03-02", async (ctx) => {
       await seedDatabase(ctx.db as unknown as SeedDb);
       // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY (federal only).
-      await seedSyntheticFederal2028(ctx.db);
+      await seedSyntheticFederal(ctx.db);
     }));
   }, 300_000);
   afterAll(async () => t.close());

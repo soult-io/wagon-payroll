@@ -40,7 +40,7 @@ import {
   IL_WORKER_LATEST_BUNDLED,
   MAX_BUNDLED_STATE_YEAR,
 } from "./fixtures/bundled-tables.js";
-import { seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
+import { seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import {
   BOB_ROWS_2026,
   bobRows,
@@ -219,7 +219,7 @@ describe("R6 federal 2028 present (SYNTHETIC), IL-2028 missing (Ada works in IL)
     t = await bootWithOverlapConstraint();
     await seedDatabase(t.db as unknown as SeedDb);
     // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY (federal only).
-    await seedSyntheticFederal2028(t.db);
+    await seedSyntheticFederal(t.db);
     outcome = await seedAt(t, "2028-03-02");
   }, 300_000);
   afterAll(async () => t.close());

@@ -32,7 +32,7 @@ import { formatCents } from "@payroll/shared";
 import * as resolveModule from "../src/payroll/resolve.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard } from "./flow-helpers.js";
-import { seedSyntheticFederal2028, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
+import { seedSyntheticFederal, seedSyntheticIl2028 } from "./fixtures/synthetic-future-year.js";
 import {
   approveAndIssue,
   cents,
@@ -53,7 +53,7 @@ let t: TestContext;
 beforeAll(async () => {
   t = await createTestApp();
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2028(t.db);
+  await seedSyntheticFederal(t.db);
   await seedSyntheticIl2028(t.db);
   // An admin exists so a successful draft would write a draft-ready outbox row (S-1).
   await inviteAndOnboard(t, { email: "pay-date-admin@test.dev", role: "admin" });

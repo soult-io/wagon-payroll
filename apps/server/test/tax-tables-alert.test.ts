@@ -65,7 +65,7 @@ import type { Db } from "../src/db.js";
 import { companyName, drainOutbox } from "../src/notify/outbox.js";
 import { generateDraftsForPeriod } from "../src/payroll/runs.js";
 import { inviteUser } from "../src/auth/users.js";
-import { ensureIlTables, seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
+import { ensureIlTables, seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, ORIGIN, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
 
@@ -604,7 +604,7 @@ describe("S3 synthetic federal-2028, no IL-2028: draft tick 2028-01-15", () => {
   let f: Fixture;
   beforeAll(async () => {
     f = await boot();
-    await seedSyntheticFederal2028(f.t.db);
+    await seedSyntheticFederal(f.t.db);
   }, 180_000);
   afterAll(async () => f.t.close());
 

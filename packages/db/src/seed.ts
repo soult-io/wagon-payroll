@@ -1,6 +1,6 @@
 /**
  * Database seeds (spec 1 §6 + spec 2): company row (Example Corp — synthetic
- * placeholder), 2025–2027 tax_config + tax_brackets from the vendored engine
+ * placeholder), tax_config + tax_brackets for every bundled year from the vendored engine
  * constants (single source of truth — no copied numbers), and the default
  * pay_schedules row.
  *

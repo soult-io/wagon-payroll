@@ -36,7 +36,7 @@ import {
   type SeedDb,
 } from "@payroll/db";
 import type { Db } from "../src/db.js";
-import { ensureIlTables, seedSyntheticFederal2028 } from "./fixtures/synthetic-future-year.js";
+import { ensureIlTables, seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard } from "./flow-helpers.js";
 
@@ -254,7 +254,7 @@ describe("W2 GENERATE_QUEUE worker logs skip counts", () => {
   let b: Booted;
   beforeAll(async () => {
     b = await bootScheduler();
-    await seedSyntheticFederal2028(b.t.db);
+    await seedSyntheticFederal(b.t.db);
   }, 180_000);
   afterAll(async () => b.t.close());
 

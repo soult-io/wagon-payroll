@@ -35,7 +35,7 @@ import {
 import { latestCoveredYear, taxTableCoverage } from "../src/payroll/tax-coverage.js";
 import {
   ensureIlTables,
-  seedSyntheticFederal2028,
+  seedSyntheticFederal,
   seedSyntheticIl2028,
 } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
@@ -248,7 +248,7 @@ describe("C3 synthetic 2028 tables (TEST ONLY)", () => {
   afterAll(async () => ctx.t.close());
 
   it("C3a federal-2028 only: federal true, IL still missing, latest covered 2027", async () => {
-    await seedSyntheticFederal2028(ctx.t.db);
+    await seedSyntheticFederal(ctx.t.db);
     ctx.setNow("2028-01-02T12:00:00Z");
     expect(await getCoverage(ctx.t, ctx.admin)).toEqual({
       today: "2028-01-02",
