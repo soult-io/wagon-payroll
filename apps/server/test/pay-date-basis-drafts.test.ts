@@ -20,7 +20,6 @@ import { transitionRun } from "../src/payroll/runs.js";
 import { snapshotHash, type RunSnapshot } from "../src/payroll/snapshot.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
 import {
   approveAndIssue,
   approveOnly,
@@ -43,7 +42,6 @@ let ADMIN: Record<string, string>;
 beforeAll(async () => {
   t = await createTestApp({ appTz: "Europe/Madrid" });
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2027(t.db);
   const admin = await inviteAndOnboard(t, {
     email: "pay-date-drafts-admin@test.dev",
     role: "admin",

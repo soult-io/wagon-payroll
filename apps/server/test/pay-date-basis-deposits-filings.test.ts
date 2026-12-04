@@ -4,7 +4,9 @@
  * 2027-01-05 lands in the 2027-01 deposits, 941 Q1 2027 and the 2027 W-2,
  * never in 2026. Reconciled as "sum of runs = form line" (auditor method).
  *
- * The IL 2027 deposit schedule is SYNTHETIC (fixtures/synthetic-2027.ts).
+ * Federal 2027 is the bundled table (PAY-183). IL 2027 is the bundled table
+ * when PAY-187 ships it, else a SYNTHETIC copy of IL 2026 plus a monthly
+ * deposit schedule (ensureIlTables, fixtures/synthetic-future-year.ts).
  * W-2 boxes 16/17 do not exist on main 1fbd87e (Spec 24 / PAY-116 not built);
  * the state side is checked on the IL deposit row instead.
  */
@@ -17,11 +19,7 @@ import { syncDeposits } from "../src/deposits/service.js";
 import { w2FiguresForYear } from "../src/filings/annual.js";
 import { computeWorksheet } from "../src/filings/service.js";
 import { createTestApp, type TestContext } from "./helpers.js";
-import {
-  seedSyntheticFederal2027,
-  seedSyntheticIl2027,
-  seedSyntheticIlDepositSchedule2027,
-} from "./fixtures/synthetic-2027.js";
+import { ensureIlTables } from "./fixtures/synthetic-future-year.js";
 import {
   approveAndIssue,
   cents,
@@ -40,9 +38,7 @@ let jan: Record<string, number> = {};
 beforeAll(async () => {
   t = await createTestApp();
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2027(t.db);
-  await seedSyntheticIl2027(t.db);
-  await seedSyntheticIlDepositSchedule2027(t.db);
+  await ensureIlTables(t.db, 2027);
   emp = await createEmployee(t, 500_000);
   await insertWorkState(t, emp, "IL", "2024-01-01");
   const novRun = (await gen(t, emp, monthPeriod("2026-11", "2026-11-15"))).run;
@@ -80,6 +76,13 @@ const fed941 = (e: Record<string, number>) =>
   (e.employer_medicare ?? 0);
 
 describe("S-4: deposits, 941 and W-2 follow the pay date", () => {
+  it("the Jan-5 payment used the bundled 2027 federal table (FIT 41,267 = 4,952 / 12); Nov used 2026 (41,833)", () => {
+    expect({ jan: jan.federal_withholding, nov: nov.federal_withholding }).toEqual({
+      jan: 41_267,
+      nov: 41_833,
+    });
+  });
+
   it("IL deposit 2027-01 = the Jan-5 payment's state withholding; IL 2026-12 holds none of it", async () => {
     expect({
       il202701: await liveDeposit("IL", "2027-01-01"),

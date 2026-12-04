@@ -1,0 +1,43 @@
+{
+  "state": "CO",
+  "taxYear": 2027,
+  "source": "Colorado DOR DR 1098 (11/17/26) 2027 Colorado Withholding Worksheet for Employers (tax.colorado.gov, read 2026-12-04): graduated table 3.7% / 4.2% / 4.4% / 7.4% / 7.9% / 8.4%; default annual withholding allowance (no DR 0004, by W-4 Step 1(c)) $5,500 single/MFS, $8,500 HoH, $11,000 MFJ/QSS — encoded as standardDeduction. CLOSEST-FIT EXCEPTIONS: (1) the table's lower bounds are $25,001/$100,001/...; encoded as contiguous $25,000/$100,000/... boundaries (at most 4 cents/yr difference); (2) DR 0004 Line 2 (dollar allowance) and Line 3 (dollar tax-credit allowance) have no count-based equivalent; FAMLI and local occupational privilege taxes not modeled.",
+  "jurisdictions": {
+    "CO": {
+      "kind": "progressive",
+      "standardDeduction": 5500,
+      "brackets": [
+        { "min": 0, "max": 25000, "rate": 0.037 },
+        { "min": 25000, "max": 100000, "rate": 0.042 },
+        { "min": 100000, "max": 500000, "rate": 0.044 },
+        { "min": 500000, "max": 750000, "rate": 0.074 },
+        { "min": 750000, "max": 1000000, "rate": 0.079 },
+        { "min": 1000000, "max": null, "rate": 0.084 }
+      ]
+    },
+    "CO:married_joint": {
+      "kind": "progressive",
+      "standardDeduction": 11000,
+      "brackets": [
+        { "min": 0, "max": 25000, "rate": 0.037 },
+        { "min": 25000, "max": 100000, "rate": 0.042 },
+        { "min": 100000, "max": 500000, "rate": 0.044 },
+        { "min": 500000, "max": 750000, "rate": 0.074 },
+        { "min": 750000, "max": 1000000, "rate": 0.079 },
+        { "min": 1000000, "max": null, "rate": 0.084 }
+      ]
+    },
+    "CO:head_of_household": {
+      "kind": "progressive",
+      "standardDeduction": 8500,
+      "brackets": [
+        { "min": 0, "max": 25000, "rate": 0.037 },
+        { "min": 25000, "max": 100000, "rate": 0.042 },
+        { "min": 100000, "max": 500000, "rate": 0.044 },
+        { "min": 500000, "max": 750000, "rate": 0.074 },
+        { "min": 750000, "max": 1000000, "rate": 0.079 },
+        { "min": 1000000, "max": null, "rate": 0.084 }
+      ]
+    }
+  }
+}

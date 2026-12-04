@@ -1,0 +1,16 @@
+{
+  "state": "SC",
+  "taxYear": 2027,
+  "source": "South Carolina DOR WH-1603F (Rev. 10/28/26) Formula for Computing South Carolina 2027 Withholding Tax (dor.sc.gov, read 2026-12-04; Act 110 of 2026 two-bracket structure): $2,250 per allowance; SC income adjustment deduction (SCIAD) = 10% of wages up to $3,750 when 1+ allowances, $0 when zero allowances; 1.99% to $19,000, 5.21% above. CLOSEST-FIT EXCEPTIONS: (1) engine always deducts the $3,750 SCIAD cap (under-withholds for annual wages < $37,500); (2) zero-allowance employees get no SCIAD under the formula but the engine still deducts $3,750.",
+  "jurisdictions": {
+    "SC": {
+      "kind": "progressive",
+      "standardDeduction": 3750,
+      "allowanceDeduction": 2250,
+      "brackets": [
+        { "min": 0, "max": 19000, "rate": 0.0199 },
+        { "min": 19000, "max": null, "rate": 0.0521 }
+      ]
+    }
+  }
+}

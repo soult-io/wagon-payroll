@@ -17,6 +17,10 @@
  *   DEPOSIT_TICK_QUEUE worker: first step is checkTaxTableCoverage, wrapped:
  *     its failure is logged by error class and the deposit steps still run;
  *     a syncDeposits failure cannot stop it (it already ran).
+ *
+ * Years: federal 2027 is bundled (PAY-183) and IL 2027 is bundled or SYNTHETIC
+ * (ensureIlTables), so 2027 is the covered year and 2028 the uncovered one;
+ * 2028 federal rows are SYNTHETIC (fixtures/synthetic-future-year.ts).
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -32,7 +36,7 @@ import {
   type SeedDb,
 } from "@payroll/db";
 import type { Db } from "../src/db.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
+import { ensureIlTables, seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard } from "./flow-helpers.js";
 
@@ -165,6 +169,9 @@ interface Booted {
 async function bootScheduler(dbFor: (db: Db) => Db = (db) => db): Promise<Booted> {
   const t = await createTestApp({ appTz: "Europe/Madrid", emailMode: "log" });
   await seedDatabase(t.db as unknown as SeedDb);
+  // Federal 2027 is bundled (PAY-183); IL 2027 is bundled or SYNTHETIC (ensureIlTables),
+  // so 2027 is the covered year and 2028 the uncovered one.
+  await ensureIlTables(t.db, 2027);
   const ilId = await addWorker(t, "Synthetic Wiring Illinois Worker", "IL");
   const noStateId = await addWorker(t, "Synthetic Wiring Nostate Worker", null);
   await inviteAndOnboard(t, { email: "wiring-admin@example.com", role: "admin" });
@@ -213,8 +220,8 @@ describe("W1 TICK_QUEUE worker", () => {
   }, 180_000);
   afterAll(async () => b.t.close());
 
-  it("W1a covered (2026-10-15): one GENERATE job per W-2 employee, unchanged key (regression)", async () => {
-    await runAt("2026-10-15T07:12:00Z", () => b.handler(TICK)([]));
+  it("W1a covered (2027-10-15): one GENERATE job per W-2 employee, unchanged key (regression)", async () => {
+    await runAt("2027-10-15T07:12:00Z", () => b.handler(TICK)([]));
     const sends = boss.sent
       .filter((s) => s.queue === GENERATE)
       .map((s) => ({ data: s.data, options: s.options }))
@@ -227,18 +234,18 @@ describe("W1 TICK_QUEUE worker", () => {
       [b.ilId, b.noStateId]
         .sort((x, y) => x - y)
         .map((id) => ({
-          data: { employeeId: id, year: 2026, month: 10 },
-          options: { singletonKey: `${id}:2026-10-01` },
+          data: { employeeId: id, year: 2027, month: 10 },
+          options: { singletonKey: `${id}:2027-10-01` },
         })),
     );
   });
 
-  it("W1b 2027-01-15 with no 2027 tables: no GENERATE job; alert written", async () => {
-    await runAt("2027-01-15T08:12:00Z", () => b.handler(TICK)([]));
+  it("W1b 2028-01-15 with no 2028 tables: no GENERATE job; alert written", async () => {
+    await runAt("2028-01-15T08:12:00Z", () => b.handler(TICK)([]));
     expect(boss.sent.filter((s) => s.queue === GENERATE)).toEqual([]);
     expect((await alertAudit(b.t)).map((a) => a.entityId).sort()).toEqual([
-      "2027:IL",
-      "2027:federal",
+      "2028:IL",
+      "2028:federal",
     ]);
   });
 });
@@ -247,13 +254,13 @@ describe("W2 GENERATE_QUEUE worker logs skip counts", () => {
   let b: Booted;
   beforeAll(async () => {
     b = await bootScheduler();
-    await seedSyntheticFederal2027(b.t.db);
+    await seedSyntheticFederal(b.t.db);
   }, 180_000);
   afterAll(async () => b.t.close());
 
-  it("W2a IL worker in 2027 (no IL table) → counts by reason code, no ids", async () => {
-    const { lines } = await runAt("2027-01-15T08:13:00Z", () =>
-      b.handler(GENERATE)([{ data: { employeeId: b.ilId, year: 2027, month: 1 } }]),
+  it("W2a IL worker in 2028 (no IL table) → counts by reason code, no ids", async () => {
+    const { lines } = await runAt("2028-01-15T08:13:00Z", () =>
+      b.handler(GENERATE)([{ data: { employeeId: b.ilId, year: 2028, month: 1 } }]),
     );
     const line = lines.find((l) => l.startsWith("[payroll] draft generation skipped:"));
     expect(line, lines.join("\n")).toBe(
@@ -269,19 +276,19 @@ describe("W3 DEPOSIT_TICK_QUEUE worker runs the coverage check first", () => {
   }, 180_000);
   afterAll(async () => b.t.close());
 
-  it("W3a 2026-11-30 07:41 Madrid: nothing reported (regression)", async () => {
-    const { value } = await runAt("2026-11-30T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
+  it("W3a 2027-11-30 07:41 Madrid: nothing reported (regression)", async () => {
+    const { value } = await runAt("2027-11-30T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
     expect(value).not.toBeInstanceOf(Error);
     expect(await alertAudit(b.t)).toEqual([]);
     expect(deposits.calls).toBe(1);
   });
 
-  it("W3b a syncDeposits failure cannot stop it: 2026-12-01 07:41 Madrid reports 2027", async () => {
+  it("W3b a syncDeposits failure cannot stop it: 2027-12-01 07:41 Madrid reports 2028", async () => {
     deposits.failWith = new SyntheticDepositFailure("synthetic deposit failure");
-    await runAt("2026-12-01T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
+    await runAt("2027-12-01T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
     expect((await alertAudit(b.t)).map((a) => a.entityId).sort()).toEqual([
-      "2027:IL",
-      "2027:federal",
+      "2028:IL",
+      "2028:federal",
     ]);
     const mail = await b.t.db
       .select()
@@ -291,7 +298,7 @@ describe("W3 DEPOSIT_TICK_QUEUE worker runs the coverage check first", () => {
   });
 
   it("W3c next day: no new rows (dedupe)", async () => {
-    await runAt("2026-12-02T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
+    await runAt("2027-12-02T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
     expect(await alertAudit(b.t)).toHaveLength(2);
   });
 });
@@ -303,8 +310,8 @@ describe("W4 a coverage-step failure never fails the deposit tick", () => {
   }, 180_000);
   afterAll(async () => b.t.close());
 
-  it("W4a outbox down at 2026-12-01: tick resolves, logged by class, deposit steps still run", async () => {
-    const { value, lines } = await runAt("2026-12-01T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
+  it("W4a outbox down at 2027-12-01: tick resolves, logged by class, deposit steps still run", async () => {
+    const { value, lines } = await runAt("2027-12-01T06:41:00Z", () => b.handler(DEPOSIT_TICK)([]));
     expect(value).not.toBeInstanceOf(Error);
     expect(
       lines.some((l) => l.includes("SyntheticOutboxFailure")),

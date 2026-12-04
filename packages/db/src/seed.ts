@@ -1,6 +1,6 @@
 /**
  * Database seeds (spec 1 §6 + spec 2): company row (Example Corp — synthetic
- * placeholder), 2025+2026 tax_config + tax_brackets from the vendored engine
+ * placeholder), tax_config + tax_brackets for every bundled year from the vendored engine
  * constants (single source of truth — no copied numbers), and the default
  * pay_schedules row.
  *
@@ -11,7 +11,7 @@
 
 import { sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { TAX_CONFIG, TAX_CONFIG_2025, type TaxConfig } from "@payroll/engine";
+import { TAX_CONFIG, TAX_CONFIG_2025, TAX_CONFIG_2027, type TaxConfig } from "@payroll/engine";
 import {
   company,
   contractorReportingConfig,
@@ -26,7 +26,11 @@ export type SeedDb = PostgresJsDatabase<typeof schema>;
 export const SEED_COMPANY_NAME = "Example Corp";
 
 /** Federal tax configs `seedDatabase` installs, oldest first. Add a year here. */
-const BUNDLED_FEDERAL_TAX_CONFIGS: readonly TaxConfig[] = [TAX_CONFIG_2025, TAX_CONFIG];
+const BUNDLED_FEDERAL_TAX_CONFIGS: readonly TaxConfig[] = [
+  TAX_CONFIG_2025,
+  TAX_CONFIG,
+  TAX_CONFIG_2027,
+];
 
 /**
  * Federal tax years this build seeds (single source: derived from the list
@@ -104,9 +108,10 @@ async function seedPaySchedule(db: SeedDb): Promise<void> {
 
 /**
  * Spec 10 §3: dated 1099-NEC thresholds — $600 through 2025, $2,000 for 2026
- * (OBBBA, inflation-indexed annually from 2027). Lookup falls back to the
- * latest earlier row, so one 2025 row covers every year ≤ 2025 and 2026
- * covers 2027+ until an admin enters the indexed figure.
+ * (OBBBA), $2,100 for 2027 (Rev. Proc. 2026-35 §3.52, indexed). Lookup falls
+ * back to the latest earlier row, so one 2025 row covers every year ≤ 2025 and
+ * 2027 covers later years until an admin enters the indexed figure. An
+ * existing row (e.g. an admin's own entry) is never overwritten.
  */
 async function seedContractorReportingConfig(db: SeedDb): Promise<void> {
   await db
@@ -121,6 +126,11 @@ async function seedContractorReportingConfig(db: SeedDb): Promise<void> {
         taxYear: 2026,
         necThreshold: "2000.00",
         note: "OBBBA (July 2025); inflation-indexed annually from 2027",
+      },
+      {
+        taxYear: 2027,
+        necThreshold: "2100.00",
+        note: "Rev. Proc. 2026-35 §3.52 (payments made in 2027)",
       },
     ])
     .onConflictDoNothing({ target: [contractorReportingConfig.taxYear] });

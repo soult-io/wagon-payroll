@@ -455,20 +455,42 @@ describe("year-end reporting", () => {
   });
 
   it("threshold config is admin-editable per year", async () => {
-    const put = await api("PUT", "/api/admin/contractor-reporting-config", {
+    const listYears = async () => {
+      const list = await api("GET", "/api/admin/contractor-reporting-config");
+      return (list.json().config as { taxYear: number; necThreshold: string }[]).map((c) => [
+        c.taxYear,
+        c.necThreshold,
+      ]);
+    };
+    // Seeded rows (PAY-183: 2027 = $2,100, Rev. Proc. 2026-35 §3.52).
+    const seeded = await listYears();
+    expect(seeded).toContainEqual([2025, "600.00"]);
+    expect(seeded).toContainEqual([2026, "2000.00"]);
+    expect(seeded).toContainEqual([2027, "2100.00"]);
+    expect(seeded.some(([y]) => y === 2028)).toBe(false);
+
+    // Overwrite a seeded year with a value that differs from the seed (synthetic).
+    const edit = await api("PUT", "/api/admin/contractor-reporting-config", {
       taxYear: 2027,
-      necThreshold: 2100,
-      note: "indexed",
+      necThreshold: 2150,
+      note: "synthetic admin edit",
     });
-    expect(put.statusCode).toBe(200);
-    const list = await api("GET", "/api/admin/contractor-reporting-config");
-    const years = (list.json().config as { taxYear: number; necThreshold: string }[]).map((c) => [
-      c.taxYear,
-      c.necThreshold,
-    ]);
+    expect(edit.statusCode).toBe(200);
+    // Add a year with no seeded row (synthetic).
+    const add = await api("PUT", "/api/admin/contractor-reporting-config", {
+      taxYear: 2028,
+      necThreshold: 2200,
+      note: "synthetic admin entry",
+    });
+    expect(add.statusCode).toBe(200);
+
+    const years = await listYears();
     expect(years).toContainEqual([2025, "600.00"]);
     expect(years).toContainEqual([2026, "2000.00"]);
-    expect(years).toContainEqual([2027, "2100.00"]);
+    expect(years).toContainEqual([2027, "2150.00"]);
+    expect(years).not.toContainEqual([2027, "2100.00"]);
+    expect(years).toContainEqual([2028, "2200.00"]);
+    expect(years.filter(([y]) => y === 2027)).toHaveLength(1);
   });
 });
 

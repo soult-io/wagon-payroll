@@ -1,0 +1,49 @@
+{
+  "state": "MO",
+  "taxYear": 2027,
+  "source": "Missouri DOR 2027 Missouri Withholding Tax Formula (dor.mo.gov/forms/Withholding Formula_2027.pdf, created 2026-12-01, read 2026-12-04): standard deduction $16,600 single / married spouse works / MFS, $33,200 married spouse does not work (encoded as married_joint), $24,925 HoH; annual brackets 0% to $1,392 then 2.0–4.5% in $1,392 steps, 4.7% over $9,744. CLOSEST-FIT EXCEPTIONS: married spouse-works must use $16,600 (no spouse-works flag); MO requires rounding withholding to the nearest whole dollar — engine rounds to cents. Kansas City / St. Louis earnings taxes not modeled.",
+  "jurisdictions": {
+    "MO": {
+      "kind": "progressive",
+      "standardDeduction": 16600,
+      "brackets": [
+        { "min": 0, "max": 1392, "rate": 0 },
+        { "min": 1392, "max": 2784, "rate": 0.02 },
+        { "min": 2784, "max": 4176, "rate": 0.025 },
+        { "min": 4176, "max": 5568, "rate": 0.03 },
+        { "min": 5568, "max": 6960, "rate": 0.035 },
+        { "min": 6960, "max": 8352, "rate": 0.04 },
+        { "min": 8352, "max": 9744, "rate": 0.045 },
+        { "min": 9744, "max": null, "rate": 0.047 }
+      ]
+    },
+    "MO:married_joint": {
+      "kind": "progressive",
+      "standardDeduction": 33200,
+      "brackets": [
+        { "min": 0, "max": 1392, "rate": 0 },
+        { "min": 1392, "max": 2784, "rate": 0.02 },
+        { "min": 2784, "max": 4176, "rate": 0.025 },
+        { "min": 4176, "max": 5568, "rate": 0.03 },
+        { "min": 5568, "max": 6960, "rate": 0.035 },
+        { "min": 6960, "max": 8352, "rate": 0.04 },
+        { "min": 8352, "max": 9744, "rate": 0.045 },
+        { "min": 9744, "max": null, "rate": 0.047 }
+      ]
+    },
+    "MO:head_of_household": {
+      "kind": "progressive",
+      "standardDeduction": 24925,
+      "brackets": [
+        { "min": 0, "max": 1392, "rate": 0 },
+        { "min": 1392, "max": 2784, "rate": 0.02 },
+        { "min": 2784, "max": 4176, "rate": 0.025 },
+        { "min": 4176, "max": 5568, "rate": 0.03 },
+        { "min": 5568, "max": 6960, "rate": 0.035 },
+        { "min": 6960, "max": 8352, "rate": 0.04 },
+        { "min": 8352, "max": 9744, "rate": 0.045 },
+        { "min": 9744, "max": null, "rate": 0.047 }
+      ]
+    }
+  }
+}

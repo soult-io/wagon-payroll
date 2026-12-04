@@ -1,0 +1,8 @@
+{
+  "state": "NH",
+  "taxYear": 2027,
+  "source": "New Hampshire has no tax on wage income; the RSA 77 interest and dividends tax was repealed for taxable periods beginning on or after 2025-01-01 and never reached wages; no change for 2027 (checked 2026-12-04). Explicit zero-tax row so NH work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "NH": { "kind": "none" }
+  }
+}

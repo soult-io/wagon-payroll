@@ -16,9 +16,14 @@
  *   "no current-period draft: <year> tax tables not installed" and names every
  *   code in missingStates. When covered it says "current-period draft <YYYY-MM>".
  *
- * Dates are injected with `today`; 2028-01-03 is a year neither the real clock
- * nor the clock-shift job (2027-01-02) can produce, so a clock-derived year
- * cannot pass by accident.
+ * Dates are injected with `today`; 2029-01-03 is a year neither the real clock
+ * nor the clock-shift job (2028-01-02 once 2027 is bundled, PAY-220) can
+ * produce, so a clock-derived year cannot pass by accident.
+ *
+ * Bundled tables (PAY-183): federal 2025–2027. Whether IL 2027 ships
+ * (PAY-187) is read from fixtures/bundled-tables.ts; the QA persona Ada works
+ * in IL, so latestCoveredYear on or after 2027 is IL_WORKER_LATEST_BUNDLED.
+ * 2028 rows are the SYNTHETIC fixtures (fixtures/synthetic-future-year.ts).
  */
 
 import { readFileSync } from "node:fs";
@@ -27,7 +32,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedDatabase, type SeedDb } from "@payroll/db";
 import * as seedQa from "../src/qa/seed-qa.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
+import { IL_2027_BUNDLED, IL_WORKER_LATEST_BUNDLED } from "./fixtures/bundled-tables.js";
+import { seedSyntheticFederal } from "./fixtures/synthetic-future-year.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 
 type Summary = Awaited<ReturnType<typeof seedQa.seedQaDataset>>;
@@ -55,58 +61,88 @@ async function seedFresh(
   return { t, summary };
 }
 
-describe("V6a today 2028-01-03 (tables stale by a year): year 2028, IL missing", () => {
+describe("V6a today 2029-01-03 (tables stale): year 2029, IL missing", () => {
   let t: TestContext;
   let summary: Summary;
   beforeAll(async () => {
-    ({ t, summary } = await seedFresh("2028-01-03"));
+    ({ t, summary } = await seedFresh("2029-01-03"));
   }, 300_000);
   afterAll(async () => t.close());
 
-  it("summary.payroll: year 2028, latestCoveredYear 2026, missingStates [IL]", () => {
+  it(`summary.payroll: year 2029, latestCoveredYear ${IL_WORKER_LATEST_BUNDLED}, missingStates [IL]`, () => {
     const p = summary.payroll as PayrollV6;
     expect({ year: p.year, L: p.latestCoveredYear, missing: p.missingStates }).toEqual({
-      year: 2028,
-      L: 2026,
+      year: 2029,
+      L: IL_WORKER_LATEST_BUNDLED,
       missing: ["IL"],
     });
   });
 
-  it("CLI lines: '2028 tax tables not installed' naming IL; no clock-derived year", () => {
+  it("CLI lines: '2029 tax tables not installed' naming IL; no clock-derived year", () => {
     const lines = format(summary);
     const draftLine = lines.find((l) => l.includes("no current-period draft"));
     expect(draftLine).toBeDefined();
-    expect(draftLine).toContain("no current-period draft: 2028 tax tables not installed");
+    expect(draftLine).toContain("no current-period draft: 2029 tax tables not installed");
     expect(draftLine).toMatch(/\bIL\b/);
-    expect(lines.join("\n")).not.toMatch(/\b(2026|2027) tax tables not installed/);
+    expect(lines.join("\n")).not.toMatch(/\b(2026|2027|2028) tax tables not installed/);
   });
 });
 
-describe("V6b today 2027-03-02, federal 2027 present (SYNTHETIC), IL-2027 missing", () => {
+describe("V6b today 2028-03-02, federal 2028 present (SYNTHETIC), IL-2028 missing", () => {
   let t: TestContext;
   let summary: Summary;
   beforeAll(async () => {
-    ({ t, summary } = await seedFresh("2027-03-02", async (ctx) => {
+    ({ t, summary } = await seedFresh("2028-03-02", async (ctx) => {
       await seedDatabase(ctx.db as unknown as SeedDb);
-      // SYNTHETIC — NOT PUBLISHED 2027 VALUES — TEST ONLY (federal only).
-      await seedSyntheticFederal2027(ctx.db);
+      // SYNTHETIC — NOT PUBLISHED 2028 VALUES — TEST ONLY (federal only).
+      await seedSyntheticFederal(ctx.db);
     }));
   }, 300_000);
   afterAll(async () => t.close());
 
-  it("summary.payroll: year 2027, latestCoveredYear 2026, missingStates [IL]", () => {
+  it(`summary.payroll: year 2028, latestCoveredYear ${IL_WORKER_LATEST_BUNDLED}, missingStates [IL]`, () => {
     const p = summary.payroll as PayrollV6;
     expect({ year: p.year, L: p.latestCoveredYear, missing: p.missingStates }).toEqual({
-      year: 2027,
-      L: 2026,
+      year: 2028,
+      L: IL_WORKER_LATEST_BUNDLED,
       missing: ["IL"],
     });
   });
 
-  it("CLI lines: '2027 tax tables not installed' naming IL", () => {
+  it("CLI lines: '2028 tax tables not installed' naming IL", () => {
     const draftLine = format(summary).find((l) => l.includes("no current-period draft"));
-    expect(draftLine).toContain("no current-period draft: 2027 tax tables not installed");
+    expect(draftLine).toContain("no current-period draft: 2028 tax tables not installed");
     expect(draftLine).toMatch(/\bIL\b/);
+  });
+});
+
+describe("V6e today 2027-03-02 with the bundled tables (federal 2027; IL 2027 per PAY-187)", () => {
+  let t: TestContext;
+  let summary: Summary;
+  beforeAll(async () => {
+    ({ t, summary } = await seedFresh("2027-03-02"));
+  }, 300_000);
+  afterAll(async () => t.close());
+
+  it("summary.payroll: year 2027; covered only when IL 2027 is bundled", () => {
+    const p = summary.payroll as PayrollV6;
+    expect({ year: p.year, L: p.latestCoveredYear, missing: p.missingStates }).toEqual({
+      year: 2027,
+      L: IL_WORKER_LATEST_BUNDLED,
+      missing: IL_2027_BUNDLED ? [] : ["IL"],
+    });
+  });
+
+  it("CLI lines: draft 2027-03 when covered, else '2027 tax tables not installed' naming IL", () => {
+    const lines = format(summary);
+    if (IL_2027_BUNDLED) {
+      expect(lines.join("\n")).toContain("current-period draft 2027-03");
+      expect(lines.join("\n")).not.toContain("not installed");
+    } else {
+      const draftLine = lines.find((l) => l.includes("no current-period draft"));
+      expect(draftLine).toContain("no current-period draft: 2027 tax tables not installed");
+      expect(draftLine).toMatch(/\bIL\b/);
+    }
   });
 });
 

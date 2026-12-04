@@ -222,19 +222,22 @@ export async function dailyTick(
   if (issueReminders && issueReminders.sent > 0) {
     console.log(`[payroll] issue reminders: ${JSON.stringify(issueReminders)}`);
   }
-  const sync = await syncDeposits({ db, config });
+  // The deposit and filing steps use the tick's date, not the wall clock, so a
+  // tick run for a given time (tests, the CI clock shift) is deterministic.
+  const today = localDate(opts.now, config.appTz);
+  const sync = await syncDeposits({ db, config }, { today });
   if (sync.created + sync.recomputed + sync.flippedOverdue + sync.superseded > 0) {
     console.log(`[deposits] sync: ${JSON.stringify(sync)}`);
   }
-  const reminders = await sendDepositReminders({ db, config });
+  const reminders = await sendDepositReminders({ db, config }, { today });
   if (reminders.sent > 0) {
     console.log(`[deposits] reminders: ${JSON.stringify(reminders)}`);
   }
-  const filingSync = await syncFilings({ db, config });
+  const filingSync = await syncFilings({ db, config }, { today });
   if (filingSync.created + filingSync.refreshed > 0) {
     console.log(`[filings] sync: ${JSON.stringify(filingSync)}`);
   }
-  const filingReminders = await sendFilingReminders({ db, config });
+  const filingReminders = await sendFilingReminders({ db, config }, { today });
   if (filingReminders.sent > 0) {
     console.log(`[filings] reminders: ${JSON.stringify(filingReminders)}`);
   }

@@ -13,14 +13,16 @@
  * a Feb 15 payment is still exempt, Feb 16 is not).
  *
  * FIT, gross 5,000.00/mo, single, auditor-computed (cents):
- *   2026: 41,833 (+10,000 extra = 51,833); SYN-2027: 40,833 (+10,000 = 50,833).
+ *   2026: 41,833 (+10,000 extra = 51,833).
+ *   2027 (bundled, PAY-183: Rev. Proc. 2026-35 Table 3, standard deduction
+ *   16,600): 60,000 − 16,600 = 43,400 → 1,280 + 12 % × 30,600 = 4,952 / 12 =
+ *   412.666… → 41,267 (+10,000 extra = 51,267).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedDatabase, type SeedDb } from "@payroll/db";
 import { createTestApp, type TestContext } from "./helpers.js";
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
-import { seedSyntheticFederal2027 } from "./fixtures/synthetic-2027.js";
 import {
   createEmployee,
   entriesOf,
@@ -47,7 +49,6 @@ const CLOCK = () => new Date(`${TODAY}T12:00:00Z`);
 beforeAll(async () => {
   t = await createTestApp({ appTz: "Europe/Madrid" }, { clock: CLOCK });
   await seedDatabase(t.db as unknown as SeedDb);
-  await seedSyntheticFederal2027(t.db);
   const admin = await inviteAndOnboard(t, { email: "pay-date-w4-admin@test.dev", role: "admin" });
   ADMIN = sessionHeader((await login(t, admin.email, TEST_PASSWORD)).sessionCookie);
 }, 120_000);
@@ -81,12 +82,12 @@ describe("exempt lapse by pay date (D3 step 3)", () => {
   it("W-1: exempt W-4 (deadline 2027-02-16), Feb 2027 period paid 2027-02-26 → withheld", async () => {
     const emp = await createEmployee(t, 500_000);
     await insertW4(t, emp, { ...EXEMPT_2026, renewalDeadline: "2027-02-16" });
-    expect((await fitOf(emp, "2027-02", "2027-02-26")).fit).toBe(40_833);
+    expect((await fitOf(emp, "2027-02", "2027-02-26")).fit).toBe(41_267);
   });
 
   it.each([
     ["2027-02-15", 0],
-    ["2027-02-16", 40_833],
+    ["2027-02-16", 41_267],
   ])("W-1b: deadline 2027-02-16, payment on %s → FIT %i", async (payDate, fit) => {
     const emp = await createEmployee(t, 500_000);
     await insertW4(t, emp, { ...EXEMPT_2026, renewalDeadline: "2027-02-16" });
@@ -99,12 +100,12 @@ describe("exempt lapse by pay date (D3 step 3)", () => {
     expect({
       feb: (await fitOf(emp, "2027-02", "2027-02-15")).fit,
       mar: (await fitOf(emp, "2027-03", "2027-03-15")).fit,
-    }).toEqual({ feb: 0, mar: 40_833 });
+    }).toEqual({ feb: 0, mar: 41_267 });
   });
 
   it.each([
     ["2027-02-15", 0],
-    ["2027-02-16", 40_833],
+    ["2027-02-16", 41_267],
   ])(
     "W-5: NULL renewal deadline lapses on Feb 16 of tax_year + 1 — payment on %s → FIT %i",
     async (payDate, fit) => {
@@ -126,12 +127,12 @@ describe("certificate selection (D3 steps 1–2)", () => {
     });
   });
 
-  it("W-2 (ii): the tax_year-2027 W-4 applies to the 2027-01-05 payment (+10,000 extra, SYN-2027)", async () => {
+  it("W-2 (ii): the tax_year-2027 W-4 applies to the 2027-01-05 payment (+10,000 extra, 2027 tables)", async () => {
     const emp = await createEmployee(t, 500_000);
     await insertW4(t, emp, W4_A);
     await insertW4(t, emp, W4_B_NEXT_YEAR);
     expect(await fitOf(emp, "2026-12", "2027-01-05")).toEqual({
-      fit: 50_833,
+      fit: 51_267,
       w4From: "2026-11-20",
     });
   });
@@ -142,7 +143,7 @@ describe("certificate selection (D3 steps 1–2)", () => {
     await insertW4(t, emp, W4_B_NEXT_YEAR);
     await insertW4(t, emp, { taxYear: 2026, effectiveFrom: "2026-12-01", filedDate: "2026-12-01" });
     expect(await fitOf(emp, "2026-12", "2027-01-05")).toEqual({
-      fit: 50_833,
+      fit: 51_267,
       w4From: "2026-11-20",
     });
   });
@@ -178,7 +179,7 @@ describe("certificate selection (D3 steps 1–2)", () => {
       ii: await fitOf(emp, "2026-12", "2027-01-05"),
     }).toEqual({
       i: { fit: 41_833, w4From: "2026-01-01" },
-      ii: { fit: 50_833, w4From: "2026-12-02" },
+      ii: { fit: 51_267, w4From: "2026-12-02" },
     });
   });
 

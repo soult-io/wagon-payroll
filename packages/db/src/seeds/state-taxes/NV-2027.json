@@ -1,0 +1,8 @@
+{
+  "state": "NV",
+  "taxYear": 2027,
+  "source": "Nevada has no individual income tax (Nev. Const. art. 10 § 1(9) bars a tax on wages); no change for 2027 (checked 2026-12-04). Explicit zero-tax row so NV work-state assignment resolves to $0 by configuration, never by absence.",
+  "jurisdictions": {
+    "NV": { "kind": "none" }
+  }
+}

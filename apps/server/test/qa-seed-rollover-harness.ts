@@ -124,6 +124,47 @@ export const BOB_ROWS_2027 = [
   { periodAmount: "4600.00", effectiveFrom: "2027-07-01", effectiveTo: null },
 ];
 
+/**
+ * Bob's ladder at latest covered year L, from the D-B1 rule (not from the
+ * seed): base [2024-11-01, 2026-07-01) 3800.00; for each Y in 2026..L a row
+ * from Y-07-01 at 3800.00 + 400.00 × (Y − 2025); only the newest is open.
+ */
+export function bobRowsAt(L: number): Omit<BobRow, "id">[] {
+  const rows: Omit<BobRow, "id">[] = [
+    { periodAmount: "3800.00", effectiveFrom: "2024-11-01", effectiveTo: "2026-07-01" },
+  ];
+  for (let y = 2026; y <= L; y++) {
+    rows.push({
+      periodAmount: (3800 + 400 * (y - 2025)).toFixed(2),
+      effectiveFrom: `${y}-07-01`,
+      effectiveTo: y === L ? null : `${y + 1}-07-01`,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Expected QA-seed window for `today` and latest covered year L (brief §4.2,
+ * written out from the rule, not from historyMonths): L = Y → history
+ * (Y−1)-01..Y-(M−1) and a draft for Y-M; L < Y → (L−1)-01..L-12, no draft.
+ * W-4 rows for every year L−1..Y.
+ */
+export function expectedWindow(
+  today: string,
+  L: number,
+): { from: string; through: string; draft: string | null; w4: number[] } {
+  const Y = Number(today.slice(0, 4));
+  const M = Number(today.slice(5, 7));
+  const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+  const w4: number[] = [];
+  for (let y = L - 1; y <= Y; y++) w4.push(y);
+  if (L === Y) {
+    const through = M === 1 ? ym(Y - 1, 12) : ym(Y, M - 1);
+    return { from: ym(Y - 1, 1), through, draft: ym(Y, M), w4 };
+  }
+  return { from: ym(L - 1, 1), through: ym(L, 12), draft: null, w4 };
+}
+
 export interface RunFacts {
   /** "YYYY-MM" of issued runs per persona, sorted. */
   issuedMonths: { ada: string[]; bob: string[]; carol: string[] };

@@ -1,0 +1,33 @@
+{
+  "state": "NE",
+  "taxYear": 2027,
+  "source": "Nebraska DOR 2027 Circular EN (8-429-1998 Rev. 8-2026), Percentage Method Table 7 (annual) and allowance table, for wages paid on or after 2027-01-01 (revenue.nebraska.gov, read 2026-12-04): allowance $2,510/yr each; tables 2.26%–4.03%. CLOSEST-FIT EXCEPTION: the minimum-withholding rule (if withholding < 1.5% of wages, withhold at least 50% of the amount for single/1 or married/2 allowances) is not modeled.",
+  "jurisdictions": {
+    "NE": {
+      "kind": "progressive",
+      "allowanceDeduction": 2510,
+      "brackets": [
+        { "min": 0, "max": 3530, "rate": 0 },
+        { "min": 3530, "max": 6910, "rate": 0.0226 },
+        { "min": 6910, "max": 22450, "rate": 0.0322 },
+        { "min": 22450, "max": 32540, "rate": 0.0369 },
+        { "min": 32540, "max": 41310, "rate": 0.0381 },
+        { "min": 41310, "max": 77590, "rate": 0.0393 },
+        { "min": 77590, "max": null, "rate": 0.0403 }
+      ]
+    },
+    "NE:married_joint": {
+      "kind": "progressive",
+      "allowanceDeduction": 2510,
+      "brackets": [
+        { "min": 0, "max": 8430, "rate": 0 },
+        { "min": 8430, "max": 13390, "rate": 0.0226 },
+        { "min": 13390, "max": 33360, "rate": 0.0322 },
+        { "min": 33360, "max": 51890, "rate": 0.0369 },
+        { "min": 51890, "max": 64370, "rate": 0.0381 },
+        { "min": 64370, "max": 85370, "rate": 0.0393 },
+        { "min": 85370, "max": null, "rate": 0.0403 }
+      ]
+    }
+  }
+}

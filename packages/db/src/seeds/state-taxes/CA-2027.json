@@ -1,0 +1,67 @@
+{
+  "state": "CA",
+  "taxYear": 2027,
+  "source": "California EDD 2027 Withholding Schedules — Method B exact calculation (27methb.pdf, read 2026-12-04): low income exemption $19,528 (single / married 0-1) and $39,056 (married 2+ / HoH); standard deduction $5,900 / $11,800; exemption allowance credit $173.80/yr per regular allowance; estimated-deduction allowance $1,000/yr each. Brackets = annual Tables 5-7. No 2027 deposit schedule: the 2027 DE 44 is not published.",
+  "jurisdictions": {
+    "CA:single": {
+      "kind": "progressive",
+      "standardDeduction": 5900,
+      "lowIncomeExemption": 19528,
+      "allowanceCredit": 173.8,
+      "additionalAllowanceDeduction": 1000,
+      "brackets": [
+        { "min": 0, "max": 11456, "rate": 0.011 },
+        { "min": 11456, "max": 27157, "rate": 0.022 },
+        { "min": 27157, "max": 42861, "rate": 0.044 },
+        { "min": 42861, "max": 59498, "rate": 0.066 },
+        { "min": 59498, "max": 75197, "rate": 0.088 },
+        { "min": 75197, "max": 384109, "rate": 0.1023 },
+        { "min": 384109, "max": 460927, "rate": 0.1133 },
+        { "min": 460927, "max": 768213, "rate": 0.1243 },
+        { "min": 768213, "max": 1000000, "rate": 0.1353 },
+        { "min": 1000000, "max": null, "rate": 0.1463 }
+      ]
+    },
+    "CA:married_joint": {
+      "kind": "progressive",
+      "standardDeduction": 5900,
+      "standardDeductionAlt": 11800,
+      "altMinAllowances": 2,
+      "lowIncomeExemption": 19528,
+      "lowIncomeExemptionAlt": 39056,
+      "allowanceCredit": 173.8,
+      "additionalAllowanceDeduction": 1000,
+      "brackets": [
+        { "min": 0, "max": 22912, "rate": 0.011 },
+        { "min": 22912, "max": 54314, "rate": 0.022 },
+        { "min": 54314, "max": 85722, "rate": 0.044 },
+        { "min": 85722, "max": 118996, "rate": 0.066 },
+        { "min": 118996, "max": 150394, "rate": 0.088 },
+        { "min": 150394, "max": 768218, "rate": 0.1023 },
+        { "min": 768218, "max": 921854, "rate": 0.1133 },
+        { "min": 921854, "max": 1000000, "rate": 0.1243 },
+        { "min": 1000000, "max": 1536426, "rate": 0.1353 },
+        { "min": 1536426, "max": null, "rate": 0.1463 }
+      ]
+    },
+    "CA:head_of_household": {
+      "kind": "progressive",
+      "standardDeduction": 11800,
+      "lowIncomeExemption": 39056,
+      "allowanceCredit": 173.8,
+      "additionalAllowanceDeduction": 1000,
+      "brackets": [
+        { "min": 0, "max": 22927, "rate": 0.011 },
+        { "min": 22927, "max": 54316, "rate": 0.022 },
+        { "min": 54316, "max": 70018, "rate": 0.044 },
+        { "min": 70018, "max": 86654, "rate": 0.066 },
+        { "min": 86654, "max": 102356, "rate": 0.088 },
+        { "min": 102356, "max": 522385, "rate": 0.1023 },
+        { "min": 522385, "max": 626864, "rate": 0.1133 },
+        { "min": 626864, "max": 1000000, "rate": 0.1243 },
+        { "min": 1000000, "max": 1034000, "rate": 0.1353 },
+        { "min": 1034000, "max": null, "rate": 0.1463 }
+      ]
+    }
+  }
+}

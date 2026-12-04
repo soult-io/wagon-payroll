@@ -84,6 +84,37 @@ export const TAX_CONFIG: TaxConfig = {
 };
 
 /**
+ * 2027 statutory tables. Single-filer brackets and standard deduction: Rev.
+ * Proc. 2026-35 §3.01 Table 3 and §3.15(1). SS wage base $192,300: SSA 2027
+ * determinations (Federal Register public inspection 2026-21796). FICA, FUTA
+ * and the Additional Medicare threshold are statutory and unchanged.
+ */
+export const TAX_CONFIG_2027: TaxConfig = {
+  year: 2027,
+  standardDeduction: 16_600,
+  federalBrackets: [
+    { min: 0, max: 12_800, rate: 0.1 },
+    { min: 12_800, max: 52_025, rate: 0.12 },
+    { min: 52_025, max: 109_125, rate: 0.22 },
+    { min: 109_125, max: 208_325, rate: 0.24 },
+    { min: 208_325, max: 264_550, rate: 0.32 },
+    { min: 264_550, max: 661_375, rate: 0.35 },
+    { min: 661_375, max: Infinity, rate: 0.37 },
+  ],
+  socialSecurityRate: 0.062,
+  socialSecurityWageCap: 192_300,
+  medicareRate: 0.0145,
+  medicareAdditionalRate: 0.009,
+  medicareAdditionalThreshold: 200_000,
+  stateWithholdingRate: 0,
+  employerSocialSecurityRate: 0.062,
+  employerMedicareRate: 0.0145,
+  futaRate: 0.006,
+  futaWageCap: 7_000,
+  sutaCreditRate: 0.054,
+};
+
+/**
  * 2025 statutory tables — needed to reconcile 2025 payroll history and to
  * re-create 2025 payslips. Golden check used across the test suites: at a
  * synthetic $4,000/mo, the annual-bracket method gives $48,000 − $15,000 std

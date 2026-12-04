@@ -71,6 +71,24 @@ import wa2026 from "./seeds/state-taxes/WA-2026.json" with { type: "json" };
 import wi2026 from "./seeds/state-taxes/WI-2026.json" with { type: "json" };
 import wv2026 from "./seeds/state-taxes/WV-2026.json" with { type: "json" };
 import wy2026 from "./seeds/state-taxes/WY-2026.json" with { type: "json" };
+import ak2027 from "./seeds/state-taxes/AK-2027.json" with { type: "json" };
+import ca2027 from "./seeds/state-taxes/CA-2027.json" with { type: "json" };
+import co2027 from "./seeds/state-taxes/CO-2027.json" with { type: "json" };
+import fl2027 from "./seeds/state-taxes/FL-2027.json" with { type: "json" };
+import ia2027 from "./seeds/state-taxes/IA-2027.json" with { type: "json" };
+import mo2027 from "./seeds/state-taxes/MO-2027.json" with { type: "json" };
+import ne2027 from "./seeds/state-taxes/NE-2027.json" with { type: "json" };
+import nh2027 from "./seeds/state-taxes/NH-2027.json" with { type: "json" };
+import nv2027 from "./seeds/state-taxes/NV-2027.json" with { type: "json" };
+import ny2027 from "./seeds/state-taxes/NY-2027.json" with { type: "json" };
+import pa2027 from "./seeds/state-taxes/PA-2027.json" with { type: "json" };
+import sc2027 from "./seeds/state-taxes/SC-2027.json" with { type: "json" };
+import sd2027 from "./seeds/state-taxes/SD-2027.json" with { type: "json" };
+import tn2027 from "./seeds/state-taxes/TN-2027.json" with { type: "json" };
+import tx2027 from "./seeds/state-taxes/TX-2027.json" with { type: "json" };
+import va2027 from "./seeds/state-taxes/VA-2027.json" with { type: "json" };
+import wa2027 from "./seeds/state-taxes/WA-2027.json" with { type: "json" };
+import wy2027 from "./seeds/state-taxes/WY-2027.json" with { type: "json" };
 
 /** One jurisdiction block inside a seed file (see README for semantics). */
 export interface StateSeedJurisdiction {
@@ -155,6 +173,24 @@ export const STATE_SEED_FILES: StateSeedFile[] = [
   wi2026 as StateSeedFile,
   wv2026 as StateSeedFile,
   wy2026 as StateSeedFile,
+  ak2027 as StateSeedFile,
+  ca2027 as StateSeedFile,
+  co2027 as StateSeedFile,
+  fl2027 as StateSeedFile,
+  ia2027 as StateSeedFile,
+  mo2027 as StateSeedFile,
+  ne2027 as StateSeedFile,
+  nh2027 as StateSeedFile,
+  nv2027 as StateSeedFile,
+  ny2027 as StateSeedFile,
+  pa2027 as StateSeedFile,
+  sc2027 as StateSeedFile,
+  sd2027 as StateSeedFile,
+  tn2027 as StateSeedFile,
+  tx2027 as StateSeedFile,
+  va2027 as StateSeedFile,
+  wa2027 as StateSeedFile,
+  wy2027 as StateSeedFile,
 ];
 
 /** Fail fast on a malformed seed file — seed data is statutory input. */
