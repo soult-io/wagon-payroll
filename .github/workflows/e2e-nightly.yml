@@ -53,7 +53,7 @@ jobs:
       # npm/npx/corepack symlinks are copied as plain files). The pnpm store
       # cache lives on action-setup because setup-node's `cache: pnpm` needs
       # pnpm on PATH before it runs.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
