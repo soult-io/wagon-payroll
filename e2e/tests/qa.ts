@@ -269,10 +269,26 @@ export async function fetchTaxTableCoverage(page: Page): Promise<TaxTableCoverag
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STATE_DIR = resolve(HERE, "../.state");
 
-export function loadEphemeralState(): EphemeralState | null {
+const STATE_FILE = resolve(STATE_DIR, "state.json");
+
+/** CI boots e2e:serve itself, so there a missing state file is a broken boot. */
+const STATE_REQUIRED = Boolean(process.env.CI) && !LIVE_QA;
+
+/**
+ * The state e2e:serve wrote, or null when there is none (live QA, local runs).
+ * When it is required it throws instead: specs skip on null, and a CI run that
+ * skips them would stay green (AGENTIC-61).
+ */
+export function loadEphemeralState(
+  file = STATE_FILE,
+  required = STATE_REQUIRED,
+): EphemeralState | null {
   try {
-    return JSON.parse(readFileSync(resolve(STATE_DIR, "state.json"), "utf8")) as EphemeralState;
-  } catch {
+    return JSON.parse(readFileSync(file, "utf8")) as EphemeralState;
+  } catch (cause) {
+    if (required) {
+      throw new Error(`ephemeral state missing or unreadable: e2e:serve writes ${file}`, { cause });
+    }
     return null;
   }
 }
