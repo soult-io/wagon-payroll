@@ -17,6 +17,7 @@
       "!docs",
       "!pnpm-lock.yaml",
       "!compose.example.yml",
+      "!.github/test-integrity",
       "!**/coverage"
     ]
   },
