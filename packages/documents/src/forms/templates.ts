@@ -44,10 +44,13 @@ const TEMPLATES: Record<number, TemplateEntry> = {
   // (file metadata CreationDate 2026-08-12) and "2026 Form W-3" from
   // irs.gov/pub/irs-prior/fw3--2026.pdf (CreationDate 2025-10-27), both
   // downloaded 2026-10-04. Pinned from irs-prior, not irs-pdf: irs-pdf/fw2.pdf
-  // switches to the 2027 form once it is final. No Form 940 for 2026 yet.
+  // switches to the 2027 form once it is final.
+  // PAY-209: "Form 940 for 2026" from irs.gov/pub/irs-pdf/f940.pdf (file
+  // metadata CreationDate 2026-11-25), downloaded 2026-12-17.
   2026: {
     fw2Sha256: "61eca7c81f16d3965819fe1f31be4fe68c1b2887a81f51172f1d2ed2b2b9f087",
     fw3Sha256: "2df15f40431bd52814cbac85d9843102b09a640b6fe558f201e5214ff1890656",
+    f940Sha256: "595e06a3c9cdc8a11dbacd0e7c7c6c8d6b07404a9c956115bc1fa00f151f6874",
     f941Sha256: "38a3d8cf7a455101d52543c8c48e66202bc25c189ead878627e35c797c88e2ad",
   },
 };

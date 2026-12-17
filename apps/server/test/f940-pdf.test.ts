@@ -32,7 +32,7 @@ import {
   type SeedDb,
 } from "@payroll/db";
 import {
-  F940_FIELD_MAP,
+  f940FieldMap,
   type F940Input,
   type MoneyField,
   pdfStructure,
@@ -198,7 +198,7 @@ describe("AcroForm placement — the worksheet, line for line", () => {
   it("fills the full-credit branch: no Part 3 adjustments, line 12 = line 8", async () => {
     const input = await f940PdfInputFor({ db: t.db, config: t.config }, filingId);
     const doc = await prepareF940(input);
-    const map = F940_FIELD_MAP;
+    const map = f940FieldMap(2025);
 
     // Entity area — EIN split across the two boxes, name + address.
     expect(textOf(doc, map.einFirst2)).toBe("12");
@@ -261,7 +261,7 @@ describe("AcroForm placement — the worksheet, line for line", () => {
     const doc = await prepareF940(
       syntheticInput({ sutaCreditRate: "0", line12TotalFutaTax: "420.00", balanceDue: "420.00" }),
     );
-    const map = F940_FIELD_MAP;
+    const map = f940FieldMap(2025);
     expectMoney(doc, map.line8FutaTax, "42.00"); // form line 8 is always ×0.006
     expectMoney(doc, map.line9AllExcludedFromSuta, "378.00"); // 7000 × 0.054
     expect(textOf(doc, map.line10SomeExcludedOrLateSuta.dollars)).toBeNull();
@@ -272,7 +272,7 @@ describe("AcroForm placement — the worksheet, line for line", () => {
     const doc = await prepareF940(
       syntheticInput({ sutaCreditRate: "0.051", line12TotalFutaTax: "63.00", balanceDue: "63.00" }),
     );
-    const map = F940_FIELD_MAP;
+    const map = f940FieldMap(2025);
     expect(textOf(doc, map.line9AllExcludedFromSuta.dollars)).toBeNull();
     expectMoney(doc, map.line10SomeExcludedOrLateSuta, "21.00"); // 63.00 − 42.00
     expectMoney(doc, map.line12TotalFutaTax, "63.00");
@@ -280,7 +280,7 @@ describe("AcroForm placement — the worksheet, line for line", () => {
 
   it("leaves the voucher blank when no balance is due", async () => {
     const doc = await prepareF940(syntheticInput({ balanceDue: "0.00" }));
-    const map = F940_FIELD_MAP;
+    const map = f940FieldMap(2025);
     expect(textOf(doc, map.voucherAmount.dollars)).toBeNull();
     expect(textOf(doc, map.voucherName)).toBeNull();
   });
@@ -300,9 +300,9 @@ describe("rendering — flattened, byte-stable, template-pinned", () => {
     expect(a.equals(b)).toBe(true);
   });
 
-  it("loads the bundled 2025 template by checksum; 2026 is not bundled yet", () => {
+  it("loads the bundled 2025 template by checksum; 2027 is not bundled yet", () => {
     expect(templateBytes(2025, "f940").subarray(0, 5).toString()).toBe("%PDF-");
-    expect(() => templateBytes(2026, "f940")).toThrow("no bundled IRS f940 template");
+    expect(() => templateBytes(2027, "f940")).toThrow("no bundled IRS f940 template");
   });
 });
 

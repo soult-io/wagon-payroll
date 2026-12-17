@@ -498,8 +498,8 @@ export {
 export { prepareF940, renderF940Pdf, type F940Input } from "./f940.js";
 
 export {
-  F940_FIELD_MAP,
   F940_REVISION_DATE,
+  f940FieldMap,
   type F940FieldMap,
 } from "./forms/f940-field-map.js";
 
