@@ -1,6 +1,7 @@
 /**
  * PAY-209 — the official 2026 Form 940 (FUTA): template, field placement,
- * filled values, and the route, plus proof that 2025 output did not change.
+ * filled values, and the route, plus proof that 2025 output did not change
+ * except for the zero lines that PAY-287 leaves blank.
  * Written by the payroll-calc-auditor, independent of the implementation.
  * Synthetic data only (EIN prefix 00 is never issued).
  *
@@ -253,27 +254,9 @@ function expectedText(values: Record<string, string>): Record<string, string> {
   return out;
 }
 
-/**
- * Drop a "0" / "00" pair on lines 13 and 14. The renderer prints 0.00 there;
- * the 2026 instructions say a zero line is left blank. Either is accepted so
- * that this file does not pin a value the instructions advise against.
- */
-function withoutZeroLines(filled: Record<string, string>): Record<string, string> {
-  const out = { ...filled };
-  for (const line of ["line13Deposited", "line14BalanceDue"]) {
-    const dollars = FORM_2026[`${line}.dollars`]?.[0] ?? "";
-    const cents = FORM_2026[`${line}.cents`]?.[0] ?? "";
-    if (out[dollars] === "0" && out[cents] === "00") {
-      delete out[dollars];
-      delete out[cents];
-    }
-  }
-  return out;
-}
-
 /** The whole form: exactly these text fields are filled and no box is checked. */
 function expectExactly(doc: Prepared, values: Record<string, string>) {
-  expect(withoutZeroLines(filledText(doc))).toEqual(expectedText(values));
+  expect(filledText(doc)).toEqual(expectedText(values));
   expect(checkedBoxes(doc)).toEqual([]);
 }
 
@@ -493,25 +476,105 @@ describe("filled 2026 form: exactly the expected boxes", () => {
 // 4. 2025 unchanged
 // ---------------------------------------------------------------------------
 
-describe("2025 output is byte-identical to the code before PAY-209", () => {
-  // SHA-256 of renderF940Pdf computed on origin/main b58802d, before any change.
-  // One $9,900.00 employee: line 7 = 7,000.00. A pdf-lib upgrade can move these.
+/**
+ * The 2025 form filled by this file from a list of values, saved the way the
+ * renderer saves it. With the old values it gives the old SHA-256, which proves
+ * that this builder stands in for the old output.
+ */
+async function build2025(values: Record<string, string>): Promise<Buffer> {
+  const doc = await pdfLib.PDFDocument.load(templateBytes(2025, "f940"));
+  const form = doc.getForm();
+  const names = flatMap(f940FieldMap(2025));
+  const put = (key: string, text: string) => {
+    const name = names[key];
+    if (!name) throw new Error(`no 2025 box ${key}`);
+    form.getTextField(name).setText(text);
+  };
+  for (const [key, value] of Object.entries(values)) {
+    if (names[key]) {
+      put(key, value);
+      continue;
+    }
+    const [dollars, cents] = value.split(".") as [string, string];
+    put(`${key}.dollars`, dollars);
+    put(`${key}.cents`, cents);
+  }
+  form.flatten();
+  doc.setCreationDate(new Date("2025-01-01T00:00:00Z"));
+  doc.setModificationDate(new Date("2025-01-01T00:00:00Z"));
+  return Buffer.from(await doc.save());
+}
+
+/** One $9,900.00 employee: line 5 = 2,900.00; line 7 = 7,000.00; line 8 = 42.00. */
+const PART_2_2025 = {
+  line3TotalPayments: "9900.00",
+  line5ExcessWages: "2900.00",
+  line6Subtotal: "2900.00",
+  line7FutaTaxableWages: "7000.00",
+  line8FutaTax: "42.00",
+};
+
+describe("2025 output is the output before PAY-209, less the zero line (PAY-287)", () => {
+  // `sha`: SHA-256 of renderF940Pdf on origin/main b58802d. A pdf-lib upgrade can move these.
   it.each([
-    ["0", "420.00", "420.00", "656bccf9628aacfcbbe3376e9e02c91c7c928807f20670f612f19474f2454bef"],
-    ["0.054", "42.00", "42.00", "fe10e0558535ce4630d2eefe1548873faf1155e9d2b02cbdab4e9c6c8382c16c"],
-    ["0.051", "63.00", "63.00", "9cbe9f7c2a30a86e8cae1b03032044f26cb89c46a9f897e71a6c8cd988b0ed35"],
-    ["0.054", "42.00", "0.00", "809c67645aab392cbd6c4a2820e57b3d99770f743d68668b2fb7fa21125c078a"],
-  ])("credit %s, line 12 %s, balance due %s", async (credit, line12, balanceDue, sha) => {
+    {
+      credit: "0",
+      line12: "420.00",
+      balanceDue: "420.00",
+      part3: { line9AllExcludedFromSuta: "378.00" },
+      part4: { line14BalanceDue: "420.00" },
+      zeroLine: "line13Deposited",
+      sha: "656bccf9628aacfcbbe3376e9e02c91c7c928807f20670f612f19474f2454bef",
+    },
+    {
+      credit: "0.054",
+      line12: "42.00",
+      balanceDue: "42.00",
+      part3: {},
+      part4: { line14BalanceDue: "42.00" },
+      zeroLine: "line13Deposited",
+      sha: "fe10e0558535ce4630d2eefe1548873faf1155e9d2b02cbdab4e9c6c8382c16c",
+    },
+    {
+      credit: "0.051",
+      line12: "63.00",
+      balanceDue: "63.00",
+      part3: { line10SomeExcludedOrLateSuta: "21.00" },
+      part4: { line14BalanceDue: "63.00" },
+      zeroLine: "line13Deposited",
+      sha: "9cbe9f7c2a30a86e8cae1b03032044f26cb89c46a9f897e71a6c8cd988b0ed35",
+    },
+    {
+      credit: "0.054",
+      line12: "42.00",
+      balanceDue: "0.00",
+      part3: {},
+      part4: { line13Deposited: "42.00" },
+      zeroLine: "line14BalanceDue",
+      sha: "809c67645aab392cbd6c4a2820e57b3d99770f743d68668b2fb7fa21125c078a",
+    },
+  ])("credit $credit, line 12 $line12, balance due $balanceDue: $zeroLine is blank", async (c) => {
+    const values: Record<string, string> = {
+      ...HEADER,
+      ...PART_2_2025,
+      ...c.part3,
+      line12TotalFutaTax: c.line12,
+      ...c.part4,
+      ...(c.balanceDue === "0.00" ? {} : voucher(c.balanceDue)),
+    };
+    const before = await build2025({ ...values, [c.zeroLine]: "0.00" });
+    expect(createHash("sha256").update(before).digest("hex")).toBe(c.sha);
+
     const pdf = await renderF940Pdf({
       taxYear: 2025,
       employer: EMPLOYER,
-      sutaCreditRate: credit,
+      sutaCreditRate: c.credit,
       line3TotalPayments: "9900.00",
       line7FutaTaxableWages: "7000.00",
-      line12TotalFutaTax: line12,
-      balanceDue,
+      line12TotalFutaTax: c.line12,
+      balanceDue: c.balanceDue,
     });
-    expect(createHash("sha256").update(pdf).digest("hex")).toBe(sha);
+    expect(pdf.equals(await build2025(values))).toBe(true);
   });
 });
 

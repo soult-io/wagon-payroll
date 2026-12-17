@@ -8,6 +8,7 @@
 
 import { useDates } from "../composables/useDates";
 import { useMoney } from "../composables/useMoney";
+import { type Form940Figures, form940Lines, type Form940Lines } from "@payroll/shared";
 import type { FilingWorksheet, WorksheetW3State } from "./api";
 
 const { money, percent } = useMoney();
@@ -74,7 +75,8 @@ export const WORKSHEET_940_FIELDS = {
   futaRate: field(null, "Net FUTA rate", "percent"),
   line3TotalPayments: field("3", "Total payments to all employees"),
   line7FutaTaxableWages: field("7", "Total taxable FUTA wages (first $7,000 per employee)"),
-  line8FutaTax: field("8", "FUTA tax before adjustments"),
+  // Line 7 × the net rate. Not the form's line 8, see form940Rows (PAY-287).
+  line8FutaTax: field(null, "FUTA tax at the net rate"),
   line12TotalFutaTax: field("12", "Total FUTA tax after adjustments"),
   futaTaxPerFrozenEntries: field(null, "FUTA tax recorded in issued pay runs"),
   roundingDelta: field(null, "Rounding difference (pay runs vs. line 12)"),
@@ -82,6 +84,29 @@ export const WORKSHEET_940_FIELDS = {
   depositDueBy: field(null, "Deposit due by", "date"),
   balanceDue: field("14", "Balance due"),
 } as const satisfies Record<string, FieldLabel | null>;
+
+/** Form 940 lines as printed on the return, in form order (PAY-287). */
+const FORM_940_LINES: readonly [keyof Form940Lines, string, string][] = [
+  ["line3", "3", "Total payments to all employees"],
+  ["line5", "5", "Payments over $7,000 per employee"],
+  ["line6", "6", "Subtotal (line 4 + line 5)"],
+  ["line7", "7", "Total taxable FUTA wages (first $7,000 per employee)"],
+  ["line8", "8", "FUTA tax before adjustments (line 7 × 0.006)"],
+  ["line9", "9", "Adjustment: no wages covered by state unemployment tax (line 7 × 0.054)"],
+  ["line10", "10", "Adjustment: partial state unemployment tax credit"],
+  ["line12", "12", "Total FUTA tax after adjustments"],
+  ["line13", "13", "FUTA tax deposited"],
+  ["line14", "14", "Balance due"],
+];
+
+/** One row per line the filled 940 PDF prints; blank lines are left out. */
+export function form940Rows(w: Form940Figures): { line: string; label: string; value: string }[] {
+  const lines = form940Lines(w);
+  return FORM_940_LINES.flatMap(([key, line, label]) => {
+    const value = lines[key];
+    return value === null ? [] : [{ line, label, value: money(value) }];
+  });
+}
 
 /** W-3 transmittal (the per-state rows are in WORKSHEET_W3_STATE_FIELDS). */
 export const WORKSHEET_W3_FIELDS = {
