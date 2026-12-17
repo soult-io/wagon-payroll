@@ -849,8 +849,9 @@ onMounted(async () => {
       <section v-if="worksheet940" class="card table-scroll">
         <h3>Worksheet <StatusChip :status="filing.status" style="margin-left: 0.5rem" /></h3>
         <p class="muted small">
-          Annual FUTA return. The numbered lines are the ones printed on the Filled 940 PDF.
-          Lines not listed stay blank on the form.
+          Annual FUTA return. The numbered lines are the amounts printed on the Filled 940 PDF. Zero
+          amounts are left blank. The app does not fill in lines 1a, 1b, 2, 4, 11 or Part 5 (required
+          when line 12 is more than $500). Check whether they apply to you before you sign.
         </p>
         <DataTable :value="worksheet940Lines" data-key="line" striped-rows>
           <Column field="line" header="Line" style="width: 4rem" />
