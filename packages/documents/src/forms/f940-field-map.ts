@@ -1,12 +1,18 @@
 /**
  * Field map for the bundled IRS Form 940 template (PAY-33) — built by
  * dumping every AcroForm widget's full name, page, and rect from the real
- * PDF (irs-pdf/f940.pdf, Form 940 for 2025) and matching each box by
- * position, then verified by filling a sample and re-reading the values
- * per field. One bundled revision (2025) so far; the 2026 form lands with
- * the year-end work.
+ * PDFs (irs-pdf/f940.pdf, Form 940 for 2025 and for 2026) and matching each
+ * box by position, then verified by filling a sample and re-reading the
+ * values per field.
  *
- * Rect-verified anchors (612×792 pt, y from bottom):
+ * Both years have the same boxes at the same positions, but the 2026 form
+ * (PAY-209) renamed line 15a/15b, the page 2 header, lines 16a–17, and the
+ * whole 940-V voucher. Some old names now sit on a DIFFERENT box (f3_4 was
+ * the voucher street, now the voucher cents), so a year must never borrow
+ * another year's map: f940FieldMap throws for a year without one.
+ *
+ * Rect-verified anchors (612×792 pt, y from bottom; names are 2025, see
+ * F940_FIELD_MAP_2026 for the renamed ones):
  *
  * Page 1 entity area — EIN f1_1 x151 w47 (2 digits) + f1_2 x217 w172 (7
  * digits) at y708; name f1_3 y684; trade name f1_4 y660; street f1_5 y636;
@@ -104,8 +110,8 @@ const P3 = "topmostSubform[0].Page3[0]";
 
 const money = (dollars: string, cents: string): MoneyField => ({ dollars, cents });
 
-/** The field map for the bundled 2025 revision. */
-export const F940_FIELD_MAP: F940FieldMap = {
+/** Form 940 for 2025. */
+const F940_FIELD_MAP_2025: F940FieldMap = {
   einFirst2: `${P1}.EntityArea[0].f1_1[0]`,
   einLast7: `${P1}.EntityArea[0].f1_2[0]`,
   legalName: `${P1}.EntityArea[0].f1_3[0]`,
@@ -155,6 +161,43 @@ export const F940_FIELD_MAP: F940FieldMap = {
   voucherCityStateZip: `${P3}.f3_5[0]`,
 };
 
+/** Form 940 for 2026: the 2025 map with the fields the IRS renamed. */
+const F940_FIELD_MAP_2026: F940FieldMap = {
+  ...F940_FIELD_MAP_2025,
+
+  line15aOverpayment: money(`${P1}.f1_38[0]`, `${P1}.f1_39[0]`),
+  overpaymentApplyToNext: `${P1}.c1_13[0]`,
+  overpaymentSendRefund: `${P1}.c1_13[1]`,
+
+  page2Name: `${P2}.f2_1[0]`,
+  page2EinFirst2: `${P2}.f2_2[0]`,
+  page2EinLast7: `${P2}.f2_3[0]`,
+  line16aQ1: money(`${P2}.f2_4[0]`, `${P2}.f2_5[0]`),
+  line16bQ2: money(`${P2}.f2_6[0]`, `${P2}.f2_7[0]`),
+  line16cQ3: money(`${P2}.f2_8[0]`, `${P2}.f2_9[0]`),
+  line16dQ4: money(`${P2}.f2_10[0]`, `${P2}.f2_11[0]`),
+  line17TotalLiability: money(`${P2}.f2_12[0]`, `${P2}.f2_13[0]`),
+
+  voucherEinFirst2: `${P3}.Line1ReadOrder[0].f3_1[0]`,
+  voucherEinLast7: `${P3}.Line1ReadOrder[0].f3_2[0]`,
+  voucherAmount: money(`${P3}.f3_3[0]`, `${P3}.f3_4[0]`),
+  voucherName: `${P3}.f3_5[0]`,
+  voucherStreet: `${P3}.f3_6[0]`,
+  voucherCityStateZip: `${P3}.f3_7[0]`,
+};
+
+const F940_FIELD_MAPS: Record<number, F940FieldMap> = {
+  2025: F940_FIELD_MAP_2025,
+  2026: F940_FIELD_MAP_2026,
+};
+
+/** The Form 940 field map of `year`. Throws for a year without one. */
+export function f940FieldMap(year: number): F940FieldMap {
+  const map = F940_FIELD_MAPS[year];
+  if (!map) throw new Error(`no Form 940 field map for tax year ${year}`);
+  return map;
+}
+
 /**
  * Metadata date pinned into every rendered PDF (creation + modification):
  * the template's revision year. Pinning makes the rendered bytes a pure
@@ -163,4 +206,5 @@ export const F940_FIELD_MAP: F940FieldMap = {
  */
 export const F940_REVISION_DATE: Record<number, string> = {
   2025: "2025-01-01T00:00:00Z",
+  2026: "2026-01-01T00:00:00Z",
 };

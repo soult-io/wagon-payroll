@@ -39,7 +39,7 @@ import { Buffer } from "node:buffer";
 import { PDFDocument } from "pdf-lib";
 import { round2 } from "@payroll/engine/money";
 import { templateBytes } from "./forms/templates.js";
-import { F940_FIELD_MAP, F940_REVISION_DATE } from "./forms/f940-field-map.js";
+import { F940_REVISION_DATE, f940FieldMap } from "./forms/f940-field-map.js";
 import { fillEin, fillMoney, fillText } from "./f941.js";
 import type { FormAddress } from "./w2.js";
 
@@ -70,7 +70,7 @@ const FULL_SUTA_CREDIT = 0.054;
  * the download a constant 3 pages).
  */
 export async function prepareF940(input: F940Input): Promise<PDFDocument> {
-  const map = F940_FIELD_MAP;
+  const map = f940FieldMap(input.taxYear);
   const doc = await PDFDocument.load(templateBytes(input.taxYear, "f940"));
   const form = doc.getForm();
   const { employer } = input;

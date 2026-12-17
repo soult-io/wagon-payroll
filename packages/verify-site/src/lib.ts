@@ -608,7 +608,10 @@ interface TaxGroup {
 // 6.0% net, $420 per employee"), so a passing check IS the expected-vs-actual
 // proof. Groups are matched by reporter file basename.
 const TAX_GROUPS: TaxGroup[] = [
-  { title: "Form 940 / FUTA", files: ["futa-credit", "futa-cap", "in-year-940", "f940-pdf"] },
+  {
+    title: "Form 940 / FUTA",
+    files: ["futa-credit", "futa-cap", "in-year-940", "f940-pdf", "pay-209-f940-2026"],
+  },
   { title: "Form 941", files: ["f941-pdf"] },
   { title: "W-2 / W-3 & annual forms", files: ["annual-forms"] },
   { title: "State income-tax withholding", files: ["state-taxes"] },

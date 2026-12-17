@@ -15,8 +15,8 @@ with employee self-service.
 What works today: sign-in with a password and a one-time code app (TOTP),
 monthly payroll (draft → approve → issue, or void before it's issued) with
 locked payroll records and payslip PDFs, tax deposit tracking with
-reminders, federal worksheets and filled IRS forms (941, W-2 and W-3; Form
-940 for 2025 only so far), 1099-NEC for contractors, and employee
+reminders, federal worksheets and filled IRS forms (941, 940, W-2 and W-3,
+for 2025 and 2026 so far), 1099-NEC for contractors, and employee
 self-service (payslips, W-2s, profile, change requests).
 
 ## Current limits
