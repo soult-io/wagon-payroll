@@ -6,6 +6,30 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-18
+
+### Added
+
+- **2026 Form 940 (PAY-209)** — you can now download your 2026 federal
+  unemployment (FUTA) return as a filled-in copy of the official 2026 Form
+  940. The 2026 return is due February 1, 2027.
+
+### Fixed
+
+- **The Form 940 page now matches the form (PAY-287)** — the page lists the
+  same numbered lines as the official form, with the same amounts as the
+  filled PDF, and says which lines the app doesn't fill in for you. Before,
+  if you didn't get the full state unemployment credit, line 8 showed more
+  than the form's line 8 (with no credit at all, your whole FUTA tax). The
+  filled PDF already had the right amounts, and the help now points you to
+  it.
+- **Lines with nothing to report are left blank on the Form 940 PDF
+  (PAY-287)** — the IRS asks for blank lines, not 0.00. No amounts change. If
+  you download a return you already filed, those lines now show blank
+  instead of 0.00.
+- **The tax settings page** no longer calls the net FUTA rate "Form 940 line
+  8".
+
 ## [1.33.0] - 2026-12-04
 
 After upgrading, run the seed step once (`node dist/cli/seed.js`, see
