@@ -56,6 +56,7 @@ import {
 import {
   fieldRow as row,
   filingName,
+  form940Rows,
   formLabel,
   periodLabel as periodText,
   recomputeDiffRows,
@@ -534,19 +535,11 @@ const worksheet940Lines = computed<WorksheetLine[]>(() => {
       ? `6.0% statutory − ${Number(w.sutaCreditRate) * 100}% SUTA credit = ${netRate}% net (tax_config, ${w.year})`
       : "6.0% statutory − 5.4% SUTA credit = 0.6% net (assumed — worksheet predates the rate fields)";
   return [
+    ...form940Rows(w), // PAY-287: the same lines as the filled PDF
     { line: "—", label: "FUTA rate assumption", value: rateAssumption },
-    row(F940.line3TotalPayments, money(w.line3TotalPayments)),
-    row(F940.line7FutaTaxableWages, money(w.line7FutaTaxableWages)),
-    row(
-      F940.line8FutaTax,
-      money(w.line8FutaTax),
-      `${F940.line8FutaTax.label} (line 7 × ${netRate}%)`,
-    ),
-    row(F940.line12TotalFutaTax, money(w.line12TotalFutaTax)),
     row(F940.futaTaxPerFrozenEntries, money(w.futaTaxPerFrozenEntries)),
     row(F940.roundingDelta, money(w.roundingDelta)),
     { line: "—", label: "Deposit rule", value: depositRule },
-    row(F940.balanceDue, money(w.balanceDue)),
   ];
 });
 
@@ -856,8 +849,9 @@ onMounted(async () => {
       <section v-if="worksheet940" class="card table-scroll">
         <h3>Worksheet <StatusChip :status="filing.status" style="margin-left: 0.5rem" /></h3>
         <p class="muted small">
-          Annual FUTA return. Lines 9–11 (credit reductions / adjustments) are $0 in a fully
-          SUTA-paid state, so line 12 equals line 8.
+          Annual FUTA return. The numbered lines are the amounts printed on the Filled 940 PDF. Zero
+          amounts are left blank. The app does not fill in lines 1a, 1b, 2, 4, 11 or Part 5 (required
+          when line 12 is more than $500). Check whether they apply to you before you sign.
         </p>
         <DataTable :value="worksheet940Lines" data-key="line" striped-rows>
           <Column field="line" header="Line" style="width: 4rem" />
@@ -1517,7 +1511,7 @@ onMounted(async () => {
         </div>
         <div v-else-if="filing.formType === '940'" class="stack">
           <ol style="margin: 0; padding-left: 1.25rem" class="stack">
-            <li>Copy the worksheet figures above onto the official <strong>Form 940</strong> — the IRS fillable PDF at irs.gov/forms-pubs works well.</li>
+            <li>Download the <strong>Filled 940 PDF</strong> (button at the top of this page) and check it against the worksheet.</li>
             <li><strong>Sign</strong> the form in Part 7 — a paper return needs a handwritten signature.</li>
             <li>
               File it:

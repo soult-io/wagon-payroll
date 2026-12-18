@@ -85,8 +85,8 @@ const yearOptions = computed(() => {
 });
 
 /**
- * PAY-18: the SUTA credit is what's configured; the net FUTA rate shown on
- * Form 940 line 8 and accrued per paycheck is 6.0% − credit.
+ * PAY-18: the SUTA credit is what's configured; the net FUTA rate behind
+ * Form 940's total tax (line 12) and accrued per paycheck is 6.0% − credit.
  */
 const netFutaRate = computed(() => {
   const credit = scalars.value["sutaCreditRate"];
@@ -674,8 +674,8 @@ onMounted(() => {
               </div>
               <p v-if="netFutaRate !== null" class="muted small" style="margin-top: -0.5rem">
                 Net FUTA rate = 6.0% statutory − SUTA credit = <strong>{{ netFutaRate }}%</strong>
-                (Form 940 line 8 and per-paycheck accrual). Use 0% credit when no state
-                unemployment insurance is paid.
+                (Form 940 total tax, line 12, and per-paycheck accrual). Use 0% credit when no
+                state unemployment insurance is paid.
               </p>
 
               <h3>Withholding brackets</h3>

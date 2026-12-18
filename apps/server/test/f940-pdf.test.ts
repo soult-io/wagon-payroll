@@ -227,9 +227,10 @@ describe("AcroForm placement — the worksheet, line for line", () => {
     expect(textOf(doc, map.line10SomeExcludedOrLateSuta.dollars)).toBeNull();
     expect(textOf(doc, map.line11CreditReduction.dollars)).toBeNull();
 
-    // Part 4 — line 12 = worksheet, line 13 = 0 (no deposits), 14 = due.
+    // Part 4 — line 12 = worksheet, line 13 blank (zero, i940 p.7), 14 = due.
     expectMoney(doc, map.line12TotalFutaTax, worksheet.line12TotalFutaTax);
-    expectMoney(doc, map.line13Deposited, "0.00");
+    expect(textOf(doc, map.line13Deposited.dollars)).toBeNull();
+    expect(textOf(doc, map.line13Deposited.cents)).toBeNull();
     expectMoney(doc, map.line14BalanceDue, worksheet.balanceDue);
     expect(textOf(doc, map.line15aOverpayment.dollars)).toBeNull();
     expect(doc.getForm().getCheckBox(map.overpaymentApplyToNext).isChecked()).toBe(false);

@@ -1,7 +1,8 @@
 /**
  * Shared money / formatting constants (spec 1 cross-cutting rules).
  * Money math itself lives ONLY in @payroll/engine (round2, reconcileNet) —
- * these are display/wire conventions shared by server + web.
+ * these are display/wire conventions shared by server + web. One exception:
+ * form-940.ts splits a computed FUTA total over the form's lines (PAY-287).
  */
 
 /** DB money columns are NUMERIC(12,2); rates NUMERIC(6,5). */

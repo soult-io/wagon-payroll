@@ -342,7 +342,9 @@ figures and any IRS notice adjustments. Same auth, read-only and audited
 - The 940 worksheet's `balanceDue` assumes no FUTA deposits were made (the
   app does not track them). If FUTA was deposited through EFTPS, reconcile
   `balanceDue` against those deposits. `sutaCreditRate` and `futaRate` may
-  be absent on 940 worksheets saved before v1.11.
+  be absent on 940 worksheets saved before v1.11. `line8FutaTax` is line 7
+  times the net rate (the total tax), not line 8 of the form, which is always
+  line 7 times 0.006.
 - The 941 worksheet's `line13Deposits` is the app's figure (its deposit rows
   plus adjustment payments), not an EFTPS balance.
 - Order: `form`, `quarter`; adjustments by `noticeDate` (undated last),

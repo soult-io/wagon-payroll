@@ -11,7 +11,9 @@
  * template's revision year: identical worksheets render byte-identical
  * PDFs.
  *
- * Form-vs-worksheet mapping note: the official form's line 8 is DEFINED as
+ * Form-vs-worksheet mapping note (computed by form940Lines in
+ * @payroll/shared, which the filing page also uses; a zero line stays blank,
+ * PAY-287): the official form's line 8 is DEFINED as
  * line 7 × 0.006 — the SUTA-credit delta always surfaces in Part 3:
  *   - full 5.4% credit        → no adjustment lines (worksheet line 8 is
  *                               already the 0.6% figure);
@@ -22,7 +24,7 @@
  *                               ("SOME wages excluded / SUTA paid late").
  * Line 12 always equals the worksheet's line12TotalFutaTax. Line 5/6 are
  * derived (line 3 − line 7; no exempt payments tracked), line 13 = line
- * 12 − balance due (no FUTA deposits tracked in-app → 0.00).
+ * 12 − balance due (no FUTA deposits tracked in-app → blank).
  *
  * Signature journey (PAY-16 decision, unchanged): the PDF ships UNSIGNED —
  * signature/date/Part 7 print-name boxes stay blank for wet signature (or
@@ -37,7 +39,7 @@
 
 import { Buffer } from "node:buffer";
 import { PDFDocument } from "pdf-lib";
-import { round2 } from "@payroll/engine/money";
+import { form940Lines } from "@payroll/shared";
 import { templateBytes } from "./forms/templates.js";
 import { F940_REVISION_DATE, f940FieldMap } from "./forms/f940-field-map.js";
 import { fillEin, fillMoney, fillText } from "./f941.js";
@@ -61,8 +63,6 @@ export interface F940Input {
   balanceDue: string;
 }
 
-const FULL_SUTA_CREDIT = 0.054;
-
 /**
  * Fill the template — NOT flattened (tests read the field values back).
  * Page 3 is the Form 940-V payment voucher: filled only when there is a
@@ -85,32 +85,19 @@ export async function prepareF940(input: F940Input): Promise<PDFDocument> {
   fillText(form, map.state, employer.address?.state ?? null);
   fillText(form, map.zip, employer.address?.zip ?? null);
 
-  // Part 2 — line 8 is line 7 × 0.006 BY THE FORM'S DEFINITION; the SUTA
-  // credit delta is always a Part 3 adjustment (see module doc).
-  const line3 = Number(input.line3TotalPayments);
-  const line7 = Number(input.line7FutaTaxableWages);
-  const line12 = Number(input.line12TotalFutaTax);
-  const line5 = round2(line3 - line7); // no exempt payments tracked (line 4 blank)
-  const formLine8 = round2(line7 * 0.006);
-  fillMoney(form, map.line3TotalPayments, input.line3TotalPayments);
-  fillMoney(form, map.line5ExcessWages, line5.toFixed(2));
-  fillMoney(form, map.line6Subtotal, line5.toFixed(2)); // line 4 + line 5
-  fillMoney(form, map.line7FutaTaxableWages, input.line7FutaTaxableWages);
-  fillMoney(form, map.line8FutaTax, formLine8.toFixed(2));
-
-  // Part 3 — the SUTA-credit delta, per the worksheet's rate assumption.
-  const credit = Number(input.sutaCreditRate);
-  if (credit === 0) {
-    fillMoney(form, map.line9AllExcludedFromSuta, round2(line7 * FULL_SUTA_CREDIT).toFixed(2));
-  } else if (Math.abs(credit - FULL_SUTA_CREDIT) > 1e-9) {
-    fillMoney(form, map.line10SomeExcludedOrLateSuta, round2(line12 - formLine8).toFixed(2));
-  }
-
-  // Part 4 — totals; line 13 is line 12 − balance due (no FUTA deposits
-  // tracked in-app → 0.00), line 15a stays blank (no overpayment).
-  fillMoney(form, map.line12TotalFutaTax, input.line12TotalFutaTax);
-  fillMoney(form, map.line13Deposited, round2(line12 - Number(input.balanceDue)).toFixed(2));
-  fillMoney(form, map.line14BalanceDue, input.balanceDue);
+  // Parts 2–4 — a null line stays blank: not applicable, or zero. Line 4
+  // (exempt payments) and line 15a (overpayment) are not tracked.
+  const lines = form940Lines(input);
+  fillMoney(form, map.line3TotalPayments, lines.line3);
+  fillMoney(form, map.line5ExcessWages, lines.line5);
+  fillMoney(form, map.line6Subtotal, lines.line6);
+  fillMoney(form, map.line7FutaTaxableWages, lines.line7);
+  fillMoney(form, map.line8FutaTax, lines.line8);
+  fillMoney(form, map.line9AllExcludedFromSuta, lines.line9);
+  fillMoney(form, map.line10SomeExcludedOrLateSuta, lines.line10);
+  fillMoney(form, map.line12TotalFutaTax, lines.line12);
+  fillMoney(form, map.line13Deposited, lines.line13);
+  fillMoney(form, map.line14BalanceDue, lines.line14);
 
   // Page 2 — header. Part 5 (quarterly liability) stays blank: required
   // only when line 12 > $500 and not carried by the worksheet.

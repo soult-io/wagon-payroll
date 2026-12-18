@@ -229,6 +229,9 @@ importers:
       '@payroll/engine':
         specifier: workspace:*
         version: link:../engine
+      '@payroll/shared':
+        specifier: workspace:*
+        version: link:../shared
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
