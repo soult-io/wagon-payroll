@@ -19,9 +19,10 @@ All notable changes to this project will be documented here. Format follows
 - **The Form 940 page now matches the form (PAY-287)** — the page lists the
   same numbered lines as the official form, with the same amounts as the
   filled PDF, and says which lines the app doesn't fill in for you. Before,
-  if you had no state unemployment credit, line 8 showed your whole FUTA tax
-  instead of splitting it between lines 8 and 9. The filled PDF was always
-  right, and the help now points you to it.
+  if you didn't get the full state unemployment credit, line 8 showed more
+  than the form's line 8 (with no credit at all, your whole FUTA tax). The
+  filled PDF already had the right amounts, and the help now points you to
+  it.
 - **Lines with nothing to report are left blank on the Form 940 PDF
   (PAY-287)** — the IRS asks for blank lines, not 0.00. No amounts change. If
   you download a return you already filed, those lines now show blank
