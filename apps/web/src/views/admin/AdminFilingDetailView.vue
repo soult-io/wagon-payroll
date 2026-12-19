@@ -72,6 +72,7 @@ import {
   formNotAvailableText,
   hasUnreadableTotals,
   RECONCILIATION_POINTER_TEXT,
+  markFiledRefusalText,
   STALE_TOTALS_TEXT,
   yearIssueStatesText,
   w2BlockedText,
@@ -570,6 +571,8 @@ async function saveFractions() {
 // ------------------------------------------------------------ mark as filed (D2)
 const fileDialog = ref(false);
 const fileBusy = ref(false);
+/** PAY-291: what to fix before the form can be marked as filed. */
+const fileRefusal = ref<string | null>(null);
 const filedOn = ref<Date | null>(new Date());
 const filingMethod = ref<string>("letterstream");
 const filingReference = ref("");
@@ -581,14 +584,39 @@ const methodOptions = [
   { label: "Other", value: "other" },
 ];
 
+function openFileDialog() {
+  fileRefusal.value = null;
+  fileDialog.value = true;
+}
+
 function onFiledAttachmentPick(event: Event) {
   filedAttachment.value = (event.target as HTMLInputElement).files?.[0] ?? null;
+}
+
+/** Why the form was not marked as filed: what to fix, refreshed figures, or a plain error. */
+async function onMarkFiledError(err: unknown) {
+  const code = err instanceof ApiError ? err.code : null;
+  if (err instanceof ApiError && code === "w2_not_ready") {
+    fileRefusal.value = markFiledRefusalText(err.body?.["issues"]);
+    if (fileRefusal.value) return;
+  }
+  const changed = code === "worksheet_changed";
+  notify.error(
+    err,
+    changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
+  );
+  // PAY-193: show the refreshed figures so the admin can review them.
+  if (changed) {
+    fileDialog.value = false;
+    await load();
+  }
 }
 
 async function submitFiled() {
   const iso = toIso(filedOn.value);
   if (!iso) return;
   fileBusy.value = true;
+  fileRefusal.value = null;
   try {
     const shownHash = filing.value?.worksheetHash;
     await adminFilingsApi.markFiled(filingId, {
@@ -613,16 +641,7 @@ async function submitFiled() {
     fileDialog.value = false;
     await load();
   } catch (err) {
-    const changed = err instanceof ApiError && err.code === "worksheet_changed";
-    notify.error(
-      err,
-      changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
-    );
-    // PAY-193: show the refreshed figures so the admin can review them.
-    if (changed) {
-      fileDialog.value = false;
-      await load();
-    }
+    await onMarkFiledError(err);
   } finally {
     fileBusy.value = false;
   }
@@ -759,7 +778,7 @@ onMounted(async () => {
           icon="pi pi-check"
           size="small"
           :disabled="markFiledHeld"
-          @click="fileDialog = true"
+          @click="openFileDialog"
         />
       </PageHeader>
 
@@ -1250,7 +1269,7 @@ onMounted(async () => {
             </Column>
           </DataTable>
           <p class="muted small" style="margin: 0">
-            PDFs render on demand — SSNs and addresses are decrypted at render time and never stored.
+            PDFs are made when you open them and aren't stored. Social Security numbers are stored encrypted.
             Print the packet (Copies B/C/2 + instructions) for employees on paper delivery; employees
             who get W-2s online download their own.
           </p>
@@ -1453,7 +1472,16 @@ onMounted(async () => {
           <div class="field">
             <label for="filedOn">Filing date</label>
             <DatePicker id="filedOn" v-model="filedOn" date-format="yy-mm-dd" show-icon />
+            <small class="muted">The day you sent it, even if that was earlier than today.</small>
           </div>
+          <Message
+            v-if="filing.formType === 'w2_w3'"
+            severity="info"
+            :closable="false"
+            data-testid="mark-filed-identity-note"
+          >
+            Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.
+          </Message>
           <div class="field">
             <label for="filingMethod">Method</label>
             <Select id="filingMethod" v-model="filingMethod" :options="methodOptions" option-label="label" option-value="value" />
@@ -1473,6 +1501,14 @@ onMounted(async () => {
             />
             <small class="muted">e.g. the SSA BSO receipt or the e-file acknowledgment.</small>
           </div>
+          <Message
+            v-if="fileRefusal"
+            severity="error"
+            :closable="false"
+            data-testid="mark-filed-refusal"
+          >
+            {{ fileRefusal }}
+          </Message>
           <div class="row dialog-actions">
             <Button label="Cancel" text severity="secondary" @click="fileDialog = false" />
             <Button
@@ -1546,8 +1582,8 @@ onMounted(async () => {
             <li>Come back and choose <strong>Mark as filed</strong> with the date and BSO confirmation.</li>
           </ol>
           <p class="muted small">
-            W-2s are due to employees and the SSA by January 31. PDFs render on demand — nothing
-            with SSNs is stored in this app.
+            W-2s are due to employees and the SSA by January 31. PDFs are made when you
+            open them and aren't stored. Social Security numbers are stored encrypted.
           </p>
         </div>
       </Dialog>

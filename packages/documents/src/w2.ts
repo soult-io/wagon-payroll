@@ -214,7 +214,11 @@ export function formatEin(plain: string): string {
   return /^(\d{2})(\d{7})$/.exec(plain)?.slice(1).join("-") ?? plain;
 }
 
-/** "Ada Marie Lovelace" → { first: "Ada Marie", last: "Lovelace" }. */
+/**
+ * "Ada Marie Lovelace" → { first: "Ada Marie", last: "Lovelace" }. PAY-291:
+ * names as filed are stored unsplit, so before this split changes (PAY-292)
+ * years already filed must keep the split they were filed with.
+ */
 export function splitLegalName(legalName: string): { first: string; last: string } {
   const parts = legalName.trim().split(/\s+/);
   const last = parts.pop() ?? "";

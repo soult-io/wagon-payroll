@@ -36,8 +36,10 @@ import {
 } from "@payroll/db";
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
+import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
+import { localDate } from "../payroll/run-dates.js";
 import { adminUserIds } from "../notify/admins.js";
 import { computeDepositAmount, periodStartFor } from "../deposits/service.js";
 import {
@@ -54,6 +56,7 @@ import {
 import { closingFilings } from "./closing-filings.js";
 import { AnnualFiguresDefectError, applyRate, parseRate5, sumCents } from "./w2-boxes.js";
 import { freezeFiledFigures } from "./w2-filed.js";
+import { type IdentityCounts, identitiesAsFiled, identityCounts } from "./w2-filed-identity.js";
 import { FrozenFiguresRaceError } from "./w2-furnish-core.js";
 import {
   addDays,
@@ -832,6 +835,11 @@ export async function markFiled(
   if (!DATE_RE.test(input.filedOn)) {
     throw new FilingServiceError("invalid_input", "filedOn must be YYYY-MM-DD");
   }
+  // PAY-291: a mistyped later date would make every change since the real
+  // filing date count as made before it.
+  if (input.filedOn > localDate(new Date(), deps.config.appTz)) {
+    throw new FilingServiceError("invalid_input", "The filing date can't be in the future.");
+  }
   const method = input.filingMethod.trim();
   if (!method || method.length > 50) {
     throw new FilingServiceError("invalid_input", "filingMethod is required (max 50 characters)");
@@ -853,9 +861,11 @@ export async function markFiled(
     if (locked === "worksheet_changed") return locked;
     // PAY-236: before the status change, in the same transaction — a filed
     // W-3 never exists without its employees' figures.
-    if (locked.formType === "w2_w3" && !(await freezeAsFiled(tx, locked))) {
-      return "worksheet_changed";
-    }
+    const w2Identities =
+      locked.formType === "w2_w3"
+        ? await freezeAsFiled(tx, deps.config, locked, input.filedOn)
+        : undefined;
+    if (w2Identities === "worksheet_changed") return w2Identities;
     const updated = await tx
       .update(taxFilings)
       .set({
@@ -881,6 +891,8 @@ export async function markFiled(
         filedOn: input.filedOn,
         filingMethod: method,
         filingReference: reference || null,
+        // PAY-291: counts only, never a name or an id.
+        ...(w2Identities ? { w2Identities } : {}),
       },
     });
     return filed;
@@ -932,20 +944,34 @@ async function fileableRowUnderLock(
 /**
  * PAY-236: freeze the per-employee figures behind the worksheet being
  * recorded. The figures are read once and must add up to exactly that
- * worksheet; false (nothing written) when they, or a state ID, changed since
- * it was refreshed.
+ * worksheet; worksheet_changed (nothing written) when they, or a state ID,
+ * changed since it was refreshed. PAY-291: each employee's name, SSN and the
+ * EIN as filed on `filedOn` are kept with them; returns the audit counts.
  */
-async function freezeAsFiled(tx: Tx, filing: TaxFilingRow): Promise<boolean> {
+async function freezeAsFiled(
+  tx: Tx,
+  config: AppConfig,
+  filing: TaxFilingRow,
+  filedOn: string,
+): Promise<IdentityCounts | "worksheet_changed"> {
   const { worksheet, figures } = await w3WithFigures(tx, filing.year);
   const hash = worksheetHash(worksheet);
-  if (hash !== filing.worksheetHash) return false;
+  if (hash !== filing.worksheetHash) return "worksheet_changed";
+  const ids = figures.map((f) => f.employeeId);
+  const identities = await identitiesAsFiled(tx, config, ids, filedOn);
   try {
-    await freezeFiledFigures(tx, { filing, figures, worksheetHash: hash, source: "filed" });
+    await freezeFiledFigures(tx, {
+      filing,
+      figures,
+      worksheetHash: hash,
+      source: "filed",
+      identities,
+    });
   } catch (err) {
-    if (err instanceof FrozenFiguresRaceError) return false;
+    if (err instanceof FrozenFiguresRaceError) return "worksheet_changed";
     throw err;
   }
-  return true;
+  return identityCounts(identities.values());
 }
 
 async function lockedFilingRow(tx: Tx, filingId: number): Promise<TaxFilingRow | undefined> {

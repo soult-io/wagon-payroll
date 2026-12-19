@@ -124,6 +124,21 @@ export function w2IssueText(issue: W2Issue, ctx: W2IssueContext): string {
   });
 }
 
+/**
+ * PAY-291: why marking the W-2/W-3 filed was refused, from the codes of a 409
+ * w2_not_ready. The codes name no employee. null when no code has its own text.
+ */
+export function markFiledRefusalText(issues: unknown): string | null {
+  if (!Array.isArray(issues)) return null;
+  if (issues.includes("ssn_unreadable")) {
+    return "Not marked as filed. We can't read the Social Security number saved for at least one employee, and we can't tell which one. Close this window and select Download Copy D for each W-2 on this page. If a Social Security number looks wrong or a copy won't download, go to Employees, open that employee's Profile, and select Correct next to Tax ID. Type the number and select Save. Change only the numbers that need it. Then mark the form as filed. If you sent the form before today, keep your own copy of the Social Security number you sent: the app saves a number you retype after the filing date as not known. If this message comes back, contact support.";
+  }
+  if (issues.includes("ein_unreadable")) {
+    return "Not marked as filed. We can't read the EIN saved for your company. Go to Config → Company → Company profile, type the EIN in the EIN field, and select Save company profile. Then mark the form as filed. If you sent the form before today, keep your own copy of the EIN you sent: the app saves a number you retype after the filing date as not known. If this message comes back, contact support.";
+  }
+  return null;
+}
+
 /** Stable list key for an issue (per-state issues repeat a code). */
 export function w2IssueKey(issue: W2Issue): string {
   return `${issue.code}:${issue.state ?? ""}:${issue.date ?? ""}`;
