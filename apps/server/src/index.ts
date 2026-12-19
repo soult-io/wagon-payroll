@@ -16,6 +16,7 @@ import { buildApp } from "./app.js";
 import { databaseUrl } from "./config.js";
 import { startScheduler } from "./payroll/scheduler.js";
 import { startRecurringInvoiceScheduler } from "./contractors/scheduler.js";
+import { backfillFiledW2Figures } from "./filings/w2-filed.js";
 import { backfillW2Furnishings, sweepW2FurnishedFigures } from "./filings/w2-furnish.js";
 import { errorClass } from "./filings/shared.js";
 
@@ -65,6 +66,17 @@ const start = async () => {
       }
     } catch (err) {
       app.log.error(`W-2 frozen figures sweep failed (${errorClass(err)})`);
+    }
+    // PAY-236: W-2/W-3s marked filed by an earlier release get their
+    // employee's figures from the stored filed worksheet. Counts only; a
+    // failure never stops the boot and the daily tick retries.
+    try {
+      const filed = await backfillFiledW2Figures({ db, config });
+      if (filed.frozen + filed.unreconstructable + filed.failed > 0) {
+        app.log.info(`W-2 filed figures backfill: ${JSON.stringify(filed)}`);
+      }
+    } catch (err) {
+      app.log.error(`W-2 filed figures backfill failed (${errorClass(err)})`);
     }
     if (schedulerEnabled) {
       const scheduler = await startScheduler({ db, config, databaseUrl: databaseUrl(config) });

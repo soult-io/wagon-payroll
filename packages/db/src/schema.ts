@@ -1117,6 +1117,56 @@ export const w2FurnishedFigures = pgTable(
   ],
 );
 
+/**
+ * PAY-236: each W-2 employee's figures as filed with SSA, one row per
+ * employee per revision of a W-2/W-3 filing (the "previously reported"
+ * amounts of a later W-2c). The figures on file are the rows of the highest
+ * revision. Append-only by trigger (migration 0032). `figures` holds exactly
+ * what w2_furnished_figures holds: integer cents, never an SSN, a name, an
+ * address, an EIN or a state ID value. Never exported.
+ */
+export const w2FiledFigures = pgTable(
+  "w2_filed_figures",
+  {
+    id: serial("id").primaryKey(),
+    filingId: integer("filing_id")
+      .notNull()
+      .references(() => taxFilings.id),
+    /** 1 = as first filed; each worksheet correction appends the next. */
+    revision: integer("revision").notNull(),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    taxYear: integer("tax_year").notNull(),
+    hashVersion: smallint("hash_version").notNull(),
+    boxesHash: text("boxes_hash").notNull(),
+    figures: jsonb("figures").notNull(),
+    box15Ciphertexts: jsonb("box15_ciphertexts"),
+    /** tax_filings.worksheet_hash of the W-3 these figures add up to. */
+    worksheetHash: text("worksheet_hash").notNull(),
+    /** filed | corrected | reconstructed */
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("w2_filed_figures_key_uniq").on(t.filingId, t.revision, t.employeeId),
+    check("w2_filed_figures_revision_check", sql`${t.revision} >= 1`),
+    check("w2_filed_figures_tax_year_check", sql`${t.taxYear} BETWEEN 2020 AND 2100`),
+    check("w2_filed_figures_boxes_hash_check", sql`${t.boxesHash} ~ '^[0-9a-f]{64}$'`),
+    check("w2_filed_figures_worksheet_hash_check", sql`${t.worksheetHash} ~ '^[0-9a-f]{64}$'`),
+    check("w2_filed_figures_hash_version_check", sql`${t.hashVersion} IN (1, 2)`),
+    check("w2_filed_figures_figures_check", sql`jsonb_typeof(${t.figures}) = 'object'`),
+    check(
+      "w2_filed_figures_box15_check",
+      sql`${t.box15Ciphertexts} IS NULL OR (${t.hashVersion} = 2 AND jsonb_typeof(${t.box15Ciphertexts}) = 'object')`,
+    ),
+    check(
+      "w2_filed_figures_source_check",
+      sql`${t.source} IN ('filed','corrected','reconstructed')`,
+    ),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // 12. PAY-13 phase 1 — per-state income-tax withholding
 // ---------------------------------------------------------------------------

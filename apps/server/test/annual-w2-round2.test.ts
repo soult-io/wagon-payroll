@@ -477,14 +477,16 @@ describe("R3 / R2 / R5 mark-filed on a clean year (each test owns its year)", ()
   });
 
   it("a refresh from a stale read never overwrites a worksheet filed since", async () => {
-    const { employeeId, row: stale } = await cleanYear(2018, "128400.00");
+    // 2021 (no other test needs it without a tax_config from here on): the
+    // app takes tax years from 2020 only.
+    const { employeeId, row: stale } = await cleanYear(2021, "142800.00");
     // Sequential stand-in for the race: the admin records the filing after
     // the refresh read the row, then new figures arrive for the year.
     const filed = await markFiled(stale.id);
     expect(filed.statusCode, filed.body).toBe(200);
-    await insertIssuedRun(employeeId, "2018-06-15", consistentRun());
+    await insertIssuedRun(employeeId, "2021-06-15", consistentRun());
     expect(await refreshAnnualWorksheet(t.db, stale)).toBe(false);
-    const after = await w2w3Row(2018);
+    const after = await w2w3Row(2021);
     expect(after.status).toBe("filed");
     expect(after.worksheetHash).toBe(stale.worksheetHash);
     expect(after.worksheet).toEqual(stale.worksheet);

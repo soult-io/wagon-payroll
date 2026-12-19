@@ -1118,7 +1118,26 @@ export async function computeW3Worksheet(db: ReadDb, year: number): Promise<Work
 }
 
 async function w3WorksheetIn(db: ReadDb, year: number): Promise<WorksheetW3> {
+  return (await w3WithFigures(db, year)).worksheet;
+}
+
+/**
+ * PAY-236: the W-3 worksheet together with the per-employee figures it was
+ * added up from — one read of the figures, so the two always agree.
+ */
+export async function w3WithFigures(
+  db: ReadDb,
+  year: number,
+): Promise<{ worksheet: WorksheetW3; figures: ReadableW2Figures[] }> {
   const figures = readableFigures(await w2FiguresForYear(db, year));
+  return { worksheet: await w3WorksheetOf(db, year, figures), figures };
+}
+
+async function w3WorksheetOf(
+  db: ReadDb,
+  year: number,
+  figures: readonly ReadableW2Figures[],
+): Promise<WorksheetW3> {
   const totals = w3Totals(figures);
   const base: WorksheetW3 = {
     form: "w2_w3",

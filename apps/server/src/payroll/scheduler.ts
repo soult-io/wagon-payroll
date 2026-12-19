@@ -38,6 +38,7 @@ import {
   reconcileW2Furnishings,
   sweepW2FurnishedFigures,
 } from "../filings/w2-furnish.js";
+import { backfillFiledW2Figures } from "../filings/w2-filed.js";
 import { sendW2TermsUpdateNotices } from "../filings/w2-consent.js";
 import { errorClass } from "../filings/shared.js";
 
@@ -155,14 +156,7 @@ export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<v
   if (reconcile && reconcile.followUps + reconcile.failed > 0) {
     console.log(`[filings] W-2 corrections: ${JSON.stringify(reconcile)}`);
   }
-  // PAY-223: after the reconcile (its corrections freeze on write), freeze
-  // any furnishing row still without frozen figures. Counts only.
-  const sweep = await annualStep("W-2 frozen figures sweep", () =>
-    sweepW2FurnishedFigures({ db, config }),
-  );
-  if (sweep && sweep.frozen + sweep.unreconstructable + sweep.failed > 0) {
-    console.log(`[filings] W-2 frozen figures sweep: ${JSON.stringify(sweep)}`);
-  }
+  await frozenFiguresSteps({ db, config });
   // PAY-217: after the reconcile, so a correction posted online today
   // re-opens a former employee's sign-in the same day (SME R4); a closed
   // (j)(6) window bans the login. Counts only in the log.
@@ -183,6 +177,25 @@ export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<v
   const w2Notices = await annualStep("W-2 notices", () => sendW2AvailableNotices({ db, config }));
   if (w2Notices && w2Notices.sent > 0) {
     console.log(`[filings] W-2 notices: ${JSON.stringify(w2Notices)}`);
+  }
+}
+
+/** The W-2 figures records that an earlier release (or a rollback window) left incomplete. */
+async function frozenFiguresSteps({ db, config }: { db: Db; config: AppConfig }): Promise<void> {
+  // PAY-223: after the reconcile (its corrections freeze on write), freeze
+  // any furnishing row still without frozen figures. Counts only.
+  const sweep = await annualStep("W-2 frozen figures sweep", () =>
+    sweepW2FurnishedFigures({ db, config }),
+  );
+  if (sweep && sweep.frozen + sweep.unreconstructable + sweep.failed > 0) {
+    console.log(`[filings] W-2 frozen figures sweep: ${JSON.stringify(sweep)}`);
+  }
+  // PAY-236: filed W-2/W-3s of an earlier release without per-employee figures.
+  const filed = await annualStep("W-2 filed figures backfill", () =>
+    backfillFiledW2Figures({ db, config }),
+  );
+  if (filed && filed.frozen + filed.unreconstructable + filed.failed > 0) {
+    console.log(`[filings] W-2 filed figures backfill: ${JSON.stringify(filed)}`);
   }
 }
 

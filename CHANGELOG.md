@@ -6,6 +6,14 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Each employee's W-2 figures are kept as filed (PAY-236)** — when you mark
+  your W-2/W-3 as filed, the app now saves every employee's W-2 amounts exactly
+  as you filed them. If something changes later and you need to send a
+  corrected W-2 (Form W-2c), the amounts you first reported are still on
+  record. Nothing changes on screen.
+
 ## [1.34.0] - 2026-12-18
 
 ### Added
