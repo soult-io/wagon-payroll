@@ -102,8 +102,9 @@ export function registerAdminEmployeeRoutes(app: FastifyInstance, deps: Deps): v
     entityId: string,
     before: unknown,
     after: unknown,
+    writer: Pick<Db, "insert"> = db,
   ) {
-    await db
+    await writer
       .insert(auditEvents)
       .values({ actorId, action, entity: "employee", entityId, before, after });
   }
@@ -195,24 +196,38 @@ export function registerAdminEmployeeRoutes(app: FastifyInstance, deps: Deps): v
         .code(409)
         .send({ error: "no_company", message: "company row missing — run seeds" });
 
-    const inserted = await db
-      .insert(employees)
-      .values({
-        companyId: companyRow.id,
-        legalName: body.data.legalName,
-        preferredName: body.data.preferredName ?? null,
-        employmentType: body.data.employmentType,
-        hireDate: body.data.hireDate,
-        address: body.data.address ? encryptAddress(body.data.address, config.encryptionKey) : null,
-        // SSN is encrypted at rest the moment it enters the system.
-        taxId: body.data.taxId ? encryptField(body.data.taxId, config.encryptionKey) : null,
-      })
-      .returning();
-    const row = inserted[0]!;
-    await audit(req.authUser!.id, "employee.create", String(row.id), null, {
-      legalName: row.legalName,
-      employmentType: row.employmentType,
-      hireDate: row.hireDate,
+    // PAY-291: one transaction — marking a W-2/W-3 filed reads this audit
+    // row to tell an employee added after the filing date.
+    const row = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(employees)
+        .values({
+          companyId: companyRow.id,
+          legalName: body.data.legalName,
+          preferredName: body.data.preferredName ?? null,
+          employmentType: body.data.employmentType,
+          hireDate: body.data.hireDate,
+          address: body.data.address
+            ? encryptAddress(body.data.address, config.encryptionKey)
+            : null,
+          // SSN is encrypted at rest the moment it enters the system.
+          taxId: body.data.taxId ? encryptField(body.data.taxId, config.encryptionKey) : null,
+        })
+        .returning();
+      const row = inserted[0]!;
+      await audit(
+        req.authUser!.id,
+        "employee.create",
+        String(row.id),
+        null,
+        {
+          legalName: row.legalName,
+          employmentType: row.employmentType,
+          hireDate: row.hireDate,
+        },
+        tx,
+      );
+      return row;
     });
     return reply.code(201).send({ employee: await employeeWithUser(row.id) });
   });
@@ -253,17 +268,22 @@ export function registerAdminEmployeeRoutes(app: FastifyInstance, deps: Deps): v
 
     if (body.data.taxId !== undefined) {
       const encrypted = encryptField(body.data.taxId, config.encryptionKey);
-      await db
-        .update(employees)
-        .set({ taxId: encrypted, updatedAt: new Date() })
-        .where(eq(employees.id, employeeId));
-      await audit(
-        req.authUser!.id,
-        "employee.set_tax_id",
-        String(employeeId),
-        { taxIdMasked: maskLast4(employee.taxId, config.encryptionKey) },
-        { taxIdMasked: maskLast4(encrypted, config.encryptionKey) },
-      );
+      // PAY-291: one transaction — marking a W-2/W-3 filed reads this audit
+      // row to tell an SSN changed after the filing date.
+      await db.transaction(async (tx) => {
+        await tx
+          .update(employees)
+          .set({ taxId: encrypted, updatedAt: new Date() })
+          .where(eq(employees.id, employeeId));
+        await audit(
+          req.authUser!.id,
+          "employee.set_tax_id",
+          String(employeeId),
+          { taxIdMasked: maskLast4(employee.taxId, config.encryptionKey) },
+          { taxIdMasked: maskLast4(encrypted, config.encryptionKey) },
+          tx,
+        );
+      });
     }
 
     if (body.data.mailingAddress !== undefined) {

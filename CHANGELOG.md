@@ -17,6 +17,13 @@ All notable changes to this project will be documented here. Format follows
   and earlier, and only if you had one employee that year. The app doesn't fill
   in Form W-2c or show these saved amounts yet, so keep a copy of the W-2s and
   W-3 you filed for at least 4 years.
+- **The name, Social Security number and EIN are kept as filed too (PAY-291)**
+  — when you mark your W-2/W-3 as filed, the app also saves each employee's
+  name and Social Security number and your company's EIN, because a corrected
+  W-2 can ask for the ones you first reported. The numbers are stored
+  encrypted. If one of them was changed after the filing date you enter, the
+  app records it as not known instead of guessing. The same goes for W-2s you
+  marked as filed before this version.
 
 ## [1.34.0] - 2026-12-18
 

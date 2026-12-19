@@ -1123,7 +1123,13 @@ export const w2FurnishedFigures = pgTable(
  * amounts of a later W-2c). The figures on file are the rows of the highest
  * revision. Append-only by trigger (migration 0032). `figures` holds exactly
  * what w2_furnished_figures holds: integer cents, never an SSN, a name, an
- * address, an EIN or a state ID value. Never exported.
+ * address, an EIN or a state ID value.
+ *
+ * PAY-291: the row also keeps who the W-2 was filed for — the legal name, the
+ * encrypted SSN and the encrypted EIN. Status: recorded (the value is held),
+ * missing (none was on file when filed), not_recorded (unknown: never report
+ * it as blank). A null legal_name = not recorded. No row of this table is
+ * ever exported, returned or logged.
  */
 export const w2FiledFigures = pgTable(
   "w2_filed_figures",
@@ -1146,6 +1152,13 @@ export const w2FiledFigures = pgTable(
     worksheetHash: text("worksheet_hash").notNull(),
     /** filed | corrected | reconstructed */
     source: text("source").notNull(),
+    legalName: text("legal_name"),
+    /** recorded | missing | not_recorded */
+    ssnStatus: text("ssn_status").notNull().default("not_recorded"),
+    ssnCiphertext: text("ssn_ciphertext"),
+    /** recorded | missing | not_recorded; the same on every row of a filing */
+    einStatus: text("ein_status").notNull().default("not_recorded"),
+    einCiphertext: text("ein_ciphertext"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1163,6 +1176,22 @@ export const w2FiledFigures = pgTable(
     check(
       "w2_filed_figures_source_check",
       sql`${t.source} IN ('filed','corrected','reconstructed')`,
+    ),
+    check(
+      "w2_filed_figures_ssn_status_check",
+      sql`${t.ssnStatus} IN ('recorded','missing','not_recorded') AND (${t.ssnCiphertext} IS NOT NULL) = (${t.ssnStatus} = 'recorded')`,
+    ),
+    check(
+      "w2_filed_figures_ein_status_check",
+      sql`${t.einStatus} IN ('recorded','missing','not_recorded') AND (${t.einCiphertext} IS NOT NULL) = (${t.einStatus} = 'recorded')`,
+    ),
+    check(
+      "w2_filed_figures_ssn_ciphertext_check",
+      sql`${t.ssnCiphertext} ~ '^enc:v1:[A-Za-z0-9_-]{50,}$'`,
+    ),
+    check(
+      "w2_filed_figures_ein_ciphertext_check",
+      sql`${t.einCiphertext} ~ '^enc:v1:[A-Za-z0-9_-]{50,}$'`,
     ),
   ],
 );
