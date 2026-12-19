@@ -449,10 +449,38 @@ async function box15Ciphertexts(
 }
 
 /**
+ * The frozen columns of one W-2 (w2_furnished_figures and PAY-236
+ * w2_filed_figures): v1 (tax years before 2026) keeps boxes 1-6 with
+ * formCount 1 and no lines, exactly what the v1 hash covers; v2 adds the
+ * state lines and the entered IDs' ciphertexts. FrozenFiguresRaceError when
+ * an entered ID changed since the figures were read.
+ */
+export async function frozenColumns(
+  tx: Pick<Db, "select">,
+  taxYear: number,
+  source: W2HashFigures,
+): Promise<{
+  hashVersion: 1 | 2;
+  figures: FrozenFigures;
+  box15Ciphertexts: Record<string, string> | null;
+}> {
+  const hashVersion = hashVersionFor(taxYear);
+  if (hashVersion === 1) {
+    const figures = frozenFigures({ ...boxesOf(source), formCount: 1, stateLines: [] });
+    return { hashVersion, figures, box15Ciphertexts: null };
+  }
+  const figures = frozenFigures(source);
+  return {
+    hashVersion,
+    figures,
+    box15Ciphertexts: await box15Ciphertexts(tx, taxYear, figures.stateLines),
+  };
+}
+
+/**
  * PAY-223: freeze the figures of one furnished version under its natural
  * key (employee, year, hash version, hash). Idempotent: ON CONFLICT DO
- * NOTHING keeps the first row. v1 (tax years before 2026) freezes boxes 1-6
- * with formCount 1 and no lines, exactly what the v1 hash covers. Returns
+ * NOTHING keeps the first row. The columns are frozenColumns. Returns
  * true when a row was written. The caller holds the employee lock in `tx`.
  * Throws when `boxesHash` is not the hash of `figures`, so a frozen row
  * always proves its key.
@@ -470,22 +498,13 @@ export async function freezeFigures(
   if (w2FiguresHash(k.employeeId, k.taxYear, k.figures) !== k.boxesHash) {
     throw new TypeError("frozen figures do not match their hash");
   }
-  const hashVersion = hashVersionFor(k.taxYear);
-  const figures =
-    hashVersion === 1
-      ? frozenFigures({ ...boxesOf(k.figures), formCount: 1, stateLines: [] })
-      : frozenFigures(k.figures);
-  const box15 =
-    hashVersion === 1 ? null : await box15Ciphertexts(tx, k.taxYear, figures.stateLines);
   const wrote = await tx
     .insert(w2FurnishedFigures)
     .values({
       employeeId: k.employeeId,
       taxYear: k.taxYear,
-      hashVersion,
       boxesHash: k.boxesHash,
-      figures,
-      box15Ciphertexts: box15,
+      ...(await frozenColumns(tx, k.taxYear, k.figures)),
       source: k.source,
     })
     .onConflictDoNothing({

@@ -6,6 +6,18 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Each employee's W-2 amounts are kept when you mark your W-2/W-3 as filed
+  (PAY-236)** — the app now saves the W-2 amounts it has for every employee at
+  that moment. If payroll or a setting changes later and you need to send a
+  corrected W-2 (Form W-2c), the earlier amounts are still on record. Before
+  you mark it as filed, check that the app's figures match what you sent to
+  Social Security. W-2s you already marked as filed are covered only for 2025
+  and earlier, and only if you had one employee that year. The app doesn't fill
+  in Form W-2c or show these saved amounts yet, so keep a copy of the W-2s and
+  W-3 you filed for at least 4 years.
+
 ## [1.34.0] - 2026-12-18
 
 ### Added

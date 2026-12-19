@@ -43,15 +43,18 @@ import { computeDepositAmount, periodStartFor } from "../deposits/service.js";
 import {
   assertFederalTaxConfig,
   compute940Worksheet,
-  computeW3Worksheet,
   federalConfigRow,
   MissingTaxConfigError,
+  type ReadableW2Figures,
   refreshAnnualWorksheet,
   W2BlockedError,
+  w3WithFigures,
   yearW2BlockCodes,
 } from "./annual.js";
 import { closingFilings } from "./closing-filings.js";
 import { AnnualFiguresDefectError, applyRate, parseRate5, sumCents } from "./w2-boxes.js";
+import { freezeFiledFigures } from "./w2-filed.js";
+import { FrozenFiguresRaceError } from "./w2-furnish-core.js";
 import {
   addDays,
   DATE_RE,
@@ -499,6 +502,8 @@ interface FreshWorksheet {
   hash: string;
   /** 941 only: the fractions_of_cents value to persist alongside. */
   fractionsOfCents?: string;
+  /** W-2/W-3 only (PAY-236): the per-employee figures the worksheet adds up. */
+  w2Figures?: ReadableW2Figures[];
 }
 
 /**
@@ -510,12 +515,13 @@ interface FreshWorksheet {
  */
 async function computeFreshWorksheet(db: Db, filing: TaxFilingRow): Promise<FreshWorksheet> {
   // PAY-11: annual forms (940 / W-2-W-3) compute through their own module.
-  if (filing.formType !== "941") {
-    const worksheet =
-      filing.formType === "940"
-        ? await compute940Worksheet(db, filing.year)
-        : await computeW3Worksheet(db, filing.year);
+  if (filing.formType === "940") {
+    const worksheet = await compute940Worksheet(db, filing.year);
     return { worksheet, hash: worksheetHash(worksheet) };
+  }
+  if (filing.formType === "w2_w3") {
+    const { worksheet, figures } = await w3WithFigures(db, filing.year);
+    return { worksheet, hash: worksheetHash(worksheet), w2Figures: figures };
   }
   const base = await computeWorksheet(db, filing.year, filing.quarter, { filingId: filing.id });
   const previous = filing.worksheet as Worksheet941 | null;
@@ -845,6 +851,11 @@ export async function markFiled(
   const result = await db.transaction(async (tx) => {
     const locked = await fileableRowUnderLock(tx, filingId, input.expectedWorksheetHash);
     if (locked === "worksheet_changed") return locked;
+    // PAY-236: before the status change, in the same transaction — a filed
+    // W-3 never exists without its employees' figures.
+    if (locked.formType === "w2_w3" && !(await freezeAsFiled(tx, locked))) {
+      return "worksheet_changed";
+    }
     const updated = await tx
       .update(taxFilings)
       .set({
@@ -916,6 +927,25 @@ async function fileableRowUnderLock(
   // PAY-162: a W-3 whose worksheet was never computed cannot be recorded filed.
   if (current.formType === "w2_w3" && !current.worksheet) throw new W2BlockedError([]);
   return current;
+}
+
+/**
+ * PAY-236: freeze the per-employee figures behind the worksheet being
+ * recorded. The figures are read once and must add up to exactly that
+ * worksheet; false (nothing written) when they, or a state ID, changed since
+ * it was refreshed.
+ */
+async function freezeAsFiled(tx: Tx, filing: TaxFilingRow): Promise<boolean> {
+  const { worksheet, figures } = await w3WithFigures(tx, filing.year);
+  const hash = worksheetHash(worksheet);
+  if (hash !== filing.worksheetHash) return false;
+  try {
+    await freezeFiledFigures(tx, { filing, figures, worksheetHash: hash, source: "filed" });
+  } catch (err) {
+    if (err instanceof FrozenFiguresRaceError) return false;
+    throw err;
+  }
+  return true;
 }
 
 async function lockedFilingRow(tx: Tx, filingId: number): Promise<TaxFilingRow | undefined> {
@@ -1019,6 +1049,7 @@ export async function recomputeFiledWorksheet(
     if (fresh.hash !== expectedWorksheetHash) {
       throw new FilingServiceError("worksheet_changed", RECOMPUTE_CHANGED_MESSAGE);
     }
+    if (fresh.w2Figures) await freezeCorrection(tx, filing, fresh.hash, fresh.w2Figures);
     const updated = await tx
       .update(taxFilings)
       .set({
@@ -1041,6 +1072,23 @@ export async function recomputeFiledWorksheet(
     });
     return updated[0]!;
   });
+}
+
+/** PAY-236: the corrected W-3's per-employee figures, as the filing's next revision. */
+async function freezeCorrection(
+  tx: Tx,
+  filing: TaxFilingRow,
+  hash: string,
+  figures: readonly ReadableW2Figures[],
+): Promise<void> {
+  try {
+    await freezeFiledFigures(tx, { filing, figures, worksheetHash: hash, source: "corrected" });
+  } catch (err) {
+    if (err instanceof FrozenFiguresRaceError) {
+      throw new FilingServiceError("worksheet_changed", RECOMPUTE_CHANGED_MESSAGE);
+    }
+    throw err;
+  }
 }
 
 /**
