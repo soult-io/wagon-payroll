@@ -76,6 +76,8 @@ export const TARGETS = {
       "test/pay-217-*.test.ts",
       // PAY-236: per-employee W-2 figures frozen as filed.
       "test/pay-236-*.test.ts",
+      // PAY-291: name, SSN and EIN as filed.
+      "test/pay-291-*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",

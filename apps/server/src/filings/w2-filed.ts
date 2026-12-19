@@ -6,7 +6,8 @@
  * tax_config edit, a void), and the W-3 worksheet keeps totals only, so the
  * per-employee figures are frozen when the W-2/W-3 is marked filed and again,
  * as the next revision, when its worksheet is corrected. Append-only; the
- * figures on file are the rows of the highest revision.
+ * figures on file are the rows of the highest revision. PAY-291: each row also
+ * keeps the name, SSN and EIN as filed (w2-filed-identity.ts).
  *
  * No amount, hash, ciphertext or id is ever logged or returned from here.
  */
@@ -24,6 +25,7 @@ import {
   worksheetHash,
 } from "./shared.js";
 import { sumCents, type W2BoxesCents } from "./w2-boxes.js";
+import { type FiledIdentity, identitiesCarriedForward } from "./w2-filed-identity.js";
 import { frozenColumns, type W2HashFigures, w2FiguresHash } from "./w2-furnish-core.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
 
@@ -44,16 +46,15 @@ interface FiledBatch {
   /** The hash of the W-3 worksheet these figures add up to. */
   worksheetHash: string;
   source: "filed" | "corrected" | "reconstructed";
+  /**
+   * PAY-291, source "filed" only: the identities as filed, by employee. Every
+   * other source carries the filing's earlier ones forward (unknown if none).
+   */
+  identities?: ReadonlyMap<number, FiledIdentity>;
 }
 
-/** The rows of the filing's highest revision; [] when it has none. */
-async function latestRevision(tx: Tx, filingId: number) {
-  const top = tx
-    .select({ revision: w2FiledFigures.revision })
-    .from(w2FiledFigures)
-    .where(eq(w2FiledFigures.filingId, filingId))
-    .orderBy(desc(w2FiledFigures.revision))
-    .limit(1);
+/** Every row of the filing, newest revision first; [] when it has none. */
+async function filedRowsOf(tx: Tx, filingId: number) {
   return tx
     .select({
       revision: w2FiledFigures.revision,
@@ -61,9 +62,15 @@ async function latestRevision(tx: Tx, filingId: number) {
       hashVersion: w2FiledFigures.hashVersion,
       boxesHash: w2FiledFigures.boxesHash,
       worksheetHash: w2FiledFigures.worksheetHash,
+      legalName: w2FiledFigures.legalName,
+      ssnStatus: w2FiledFigures.ssnStatus,
+      ssnCiphertext: w2FiledFigures.ssnCiphertext,
+      einStatus: w2FiledFigures.einStatus,
+      einCiphertext: w2FiledFigures.einCiphertext,
     })
     .from(w2FiledFigures)
-    .where(and(eq(w2FiledFigures.filingId, filingId), eq(w2FiledFigures.revision, sql`(${top})`)));
+    .where(eq(w2FiledFigures.filingId, filingId))
+    .orderBy(desc(w2FiledFigures.revision), asc(w2FiledFigures.employeeId));
 }
 
 type FigureKey = Pick<
@@ -71,7 +78,10 @@ type FigureKey = Pick<
   "employeeId" | "hashVersion" | "boxesHash" | "worksheetHash"
 >;
 
-/** Same employees, figures and worksheet (the hashes cover every figure). */
+/**
+ * Same employees, figures and worksheet (the hashes cover every figure). The
+ * identity is left out on purpose: it never makes a new revision.
+ */
 function sameFigures(a: readonly FigureKey[], b: readonly FigureKey[]): boolean {
   const key = (r: FigureKey) =>
     `${r.employeeId}:${r.hashVersion}:${r.boxesHash}:${r.worksheetHash}`;
@@ -88,7 +98,8 @@ function sameFigures(a: readonly FigureKey[], b: readonly FigureKey[]): boolean 
  */
 export async function freezeFiledFigures(tx: Tx, batch: FiledBatch): Promise<void> {
   const { filing, source } = batch;
-  const latest = await latestRevision(tx, filing.id);
+  const earlier = await filedRowsOf(tx, filing.id);
+  const latest = earlier.filter((r) => r.revision === earlier[0]?.revision);
   if (batch.figures.length === 0) {
     if (latest.length === 0) return;
     // An empty revision cannot be stored: the old figures would stay "on file".
@@ -98,6 +109,12 @@ export async function freezeFiledFigures(tx: Tx, batch: FiledBatch): Promise<voi
     );
   }
   const revision = (latest[0]?.revision ?? 0) + 1;
+  const identities =
+    batch.identities ??
+    identitiesCarriedForward(
+      earlier,
+      batch.figures.map((f) => f.employeeId),
+    );
   const rows: (typeof w2FiledFigures.$inferInsert & FigureKey)[] = [];
   for (const f of batch.figures) {
     rows.push({
@@ -109,6 +126,7 @@ export async function freezeFiledFigures(tx: Tx, batch: FiledBatch): Promise<voi
       ...(await frozenColumns(tx, filing.year, f)),
       worksheetHash: batch.worksheetHash,
       source,
+      ...identities.get(f.employeeId),
     });
   }
   if (sameFigures(latest, rows)) return;
@@ -177,7 +195,7 @@ type BackfillOutcome = "frozen" | "unreconstructable" | "nothing";
  */
 async function backfillOneInTx(tx: Tx, filingId: number): Promise<BackfillOutcome> {
   await tx.execute(FILING_CLOSE_LOCK);
-  if ((await latestRevision(tx, filingId)).length > 0) return "nothing";
+  if ((await filedRowsOf(tx, filingId)).length > 0) return "nothing";
   const [filing] = await tx
     .select()
     .from(taxFilings)
