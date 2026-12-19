@@ -1007,7 +1007,7 @@ export async function w2FiguresWithYearIssues(
  *    and w3InputFor.
  * Without checks (`renderChecks: false`, or w2FiguresForYear) only to decide
  * the PAY-162 refusals that come before the form check, and to compute the
- * stored W-3 worksheet (w3WorksheetIn) and backfillOneYear's employee list
+ * stored W-3 worksheet (w3WithFigures) and backfillOneYear's employee list
  * (each employee then goes through backfillOneInTx).
  */
 async function withRenderChecks(
@@ -1114,23 +1114,22 @@ async function addressIssues(
  * byte-identical (W15).
  */
 export async function computeW3Worksheet(db: ReadDb, year: number): Promise<WorksheetW3> {
-  return inW2Snapshot(db, (r) => w3WorksheetIn(r, year));
-}
-
-async function w3WorksheetIn(db: ReadDb, year: number): Promise<WorksheetW3> {
   return (await w3WithFigures(db, year)).worksheet;
 }
 
 /**
  * PAY-236: the W-3 worksheet together with the per-employee figures it was
- * added up from — one read of the figures, so the two always agree.
+ * added up from — one read of the figures, in one snapshot (inW2Snapshot), so
+ * the two always agree.
  */
 export async function w3WithFigures(
   db: ReadDb,
   year: number,
 ): Promise<{ worksheet: WorksheetW3; figures: ReadableW2Figures[] }> {
-  const figures = readableFigures(await w2FiguresForYear(db, year));
-  return { worksheet: await w3WorksheetOf(db, year, figures), figures };
+  return inW2Snapshot(db, async (r) => {
+    const figures = readableFigures(await w2FiguresForYear(r, year));
+    return { worksheet: await w3WorksheetOf(r, year, figures), figures };
+  });
 }
 
 async function w3WorksheetOf(

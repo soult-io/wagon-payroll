@@ -12,8 +12,8 @@
  */
 
 import { and, asc, desc, eq, inArray, notExists, sql } from "drizzle-orm";
-import { employees, payrollRuns, taxFilings, w2FiledFigures } from "@payroll/db";
-import type { Db } from "../db.js";
+import { auditEvents, employees, payrollRuns, taxFilings, w2FiledFigures } from "@payroll/db";
+import type { Tx } from "../payroll/locks.js";
 import type { WorksheetW3 } from "./annual.js";
 import {
   type Deps,
@@ -26,8 +26,6 @@ import {
 import { sumCents, type W2BoxesCents } from "./w2-boxes.js";
 import { frozenColumns, type W2HashFigures, w2FiguresHash } from "./w2-furnish-core.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
-
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
  * The insert failed. Fixed message: a drizzle query error carries its
@@ -150,30 +148,21 @@ async function yearEmployees(tx: Tx, year: number): Promise<{ paid: number[]; ev
 
 const STORED_MONEY = /^\d+\.\d{2}$/;
 
+function storedCents(v: unknown): number | null {
+  return typeof v === "string" && STORED_MONEY.test(v) ? sumCents(v) : null;
+}
+
 /** Boxes 1-6 of a stored W-3 worksheet in exact cents; null when any is malformed. */
 function storedBoxes(w: Partial<WorksheetW3>): W2BoxesCents | null {
-  const stored: unknown[] = [
-    w.box1Wages,
-    w.box2FederalWithheld,
-    w.box3SsWages,
-    w.box4SsTax,
-    w.box5MedicareWages,
-    w.box6MedicareTax,
-  ];
-  const cents: number[] = [];
-  for (const v of stored) {
-    if (typeof v !== "string" || !STORED_MONEY.test(v)) return null;
-    cents.push(sumCents(v));
-  }
-  const [box1Cents, box2Cents, box3Cents, box4Cents, box5Cents, box6Cents] = cents as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  return { box1Cents, box2Cents, box3Cents, box4Cents, box5Cents, box6Cents };
+  const stored = {
+    box1Cents: storedCents(w.box1Wages),
+    box2Cents: storedCents(w.box2FederalWithheld),
+    box3Cents: storedCents(w.box3SsWages),
+    box4Cents: storedCents(w.box4SsTax),
+    box5Cents: storedCents(w.box5MedicareWages),
+    box6Cents: storedCents(w.box6MedicareTax),
+  };
+  return Object.values(stored).includes(null) ? null : (stored as W2BoxesCents);
 }
 
 type BackfillOutcome = "frozen" | "unreconstructable" | "nothing";
@@ -217,6 +206,13 @@ async function backfillOneInTx(tx: Tx, filingId: number): Promise<BackfillOutcom
     figures: [{ ...boxes, employeeId, formCount: 1, stateLines: [] }],
     worksheetHash: hash,
     source: "reconstructed",
+  });
+  await tx.insert(auditEvents).values({
+    actorId: "scheduler",
+    action: "tax_filing.reconstruct_w2_figures",
+    entity: "tax_filing",
+    entityId: String(filingId),
+    after: { source: "reconstructed" },
   });
   return "frozen";
 }

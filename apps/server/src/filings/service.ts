@@ -519,7 +519,7 @@ async function computeFreshWorksheet(db: Db, filing: TaxFilingRow): Promise<Fres
     const worksheet = await compute940Worksheet(db, filing.year);
     return { worksheet, hash: worksheetHash(worksheet) };
   }
-  if (filing.formType !== "941") {
+  if (filing.formType === "w2_w3") {
     const { worksheet, figures } = await w3WithFigures(db, filing.year);
     return { worksheet, hash: worksheetHash(worksheet), w2Figures: figures };
   }
