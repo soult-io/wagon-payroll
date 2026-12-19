@@ -39,6 +39,7 @@ import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notificati
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
+import { localDate } from "../payroll/run-dates.js";
 import { adminUserIds } from "../notify/admins.js";
 import { computeDepositAmount, periodStartFor } from "../deposits/service.js";
 import {
@@ -55,7 +56,7 @@ import {
 import { closingFilings } from "./closing-filings.js";
 import { AnnualFiguresDefectError, applyRate, parseRate5, sumCents } from "./w2-boxes.js";
 import { freezeFiledFigures } from "./w2-filed.js";
-import { identitiesAsFiled, identityCounts } from "./w2-filed-identity.js";
+import { type IdentityCounts, identitiesAsFiled, identityCounts } from "./w2-filed-identity.js";
 import { FrozenFiguresRaceError } from "./w2-furnish-core.js";
 import {
   addDays,
@@ -834,6 +835,11 @@ export async function markFiled(
   if (!DATE_RE.test(input.filedOn)) {
     throw new FilingServiceError("invalid_input", "filedOn must be YYYY-MM-DD");
   }
+  // PAY-291: a mistyped later date would make every change since the real
+  // filing date count as made before it.
+  if (input.filedOn > localDate(new Date(), deps.config.appTz)) {
+    throw new FilingServiceError("invalid_input", "The filing date can't be in the future.");
+  }
   const method = input.filingMethod.trim();
   if (!method || method.length > 50) {
     throw new FilingServiceError("invalid_input", "filingMethod is required (max 50 characters)");
@@ -947,7 +953,7 @@ async function freezeAsFiled(
   config: AppConfig,
   filing: TaxFilingRow,
   filedOn: string,
-): Promise<ReturnType<typeof identityCounts> | "worksheet_changed"> {
+): Promise<IdentityCounts | "worksheet_changed"> {
   const { worksheet, figures } = await w3WithFigures(tx, filing.year);
   const hash = worksheetHash(worksheet);
   if (hash !== filing.worksheetHash) return "worksheet_changed";

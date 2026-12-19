@@ -322,7 +322,7 @@ describe("W27 filed-year freeze", () => {
     const opened = await api("GET", `/api/admin/tax-filings/${row?.id}`);
     expect(opened.statusCode, opened.body).toBe(200);
     const filed = await api("POST", `/api/admin/tax-filings/${row?.id}/file`, {
-      filedOn: "2027-01-20",
+      filedOn: "2026-12-01",
       filingMethod: "bso",
       filingReference: "",
     });

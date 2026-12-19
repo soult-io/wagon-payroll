@@ -72,6 +72,7 @@ import {
   formNotAvailableText,
   hasUnreadableTotals,
   RECONCILIATION_POINTER_TEXT,
+  markFiledRefusalText,
   STALE_TOTALS_TEXT,
   yearIssueStatesText,
   w2BlockedText,
@@ -570,6 +571,8 @@ async function saveFractions() {
 // ------------------------------------------------------------ mark as filed (D2)
 const fileDialog = ref(false);
 const fileBusy = ref(false);
+/** PAY-291: what to fix before the form can be marked as filed. */
+const fileRefusal = ref<string | null>(null);
 const filedOn = ref<Date | null>(new Date());
 const filingMethod = ref<string>("letterstream");
 const filingReference = ref("");
@@ -585,10 +588,30 @@ function onFiledAttachmentPick(event: Event) {
   filedAttachment.value = (event.target as HTMLInputElement).files?.[0] ?? null;
 }
 
+/** Why the form was not marked as filed: what to fix, refreshed figures, or a plain error. */
+async function onMarkFiledError(err: unknown) {
+  const code = err instanceof ApiError ? err.code : null;
+  if (err instanceof ApiError && code === "w2_not_ready") {
+    fileRefusal.value = markFiledRefusalText(err.body?.["issues"]);
+    if (fileRefusal.value) return;
+  }
+  const changed = code === "worksheet_changed";
+  notify.error(
+    err,
+    changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
+  );
+  // PAY-193: show the refreshed figures so the admin can review them.
+  if (changed) {
+    fileDialog.value = false;
+    await load();
+  }
+}
+
 async function submitFiled() {
   const iso = toIso(filedOn.value);
   if (!iso) return;
   fileBusy.value = true;
+  fileRefusal.value = null;
   try {
     const shownHash = filing.value?.worksheetHash;
     await adminFilingsApi.markFiled(filingId, {
@@ -613,16 +636,7 @@ async function submitFiled() {
     fileDialog.value = false;
     await load();
   } catch (err) {
-    const changed = err instanceof ApiError && err.code === "worksheet_changed";
-    notify.error(
-      err,
-      changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
-    );
-    // PAY-193: show the refreshed figures so the admin can review them.
-    if (changed) {
-      fileDialog.value = false;
-      await load();
-    }
+    await onMarkFiledError(err);
   } finally {
     fileBusy.value = false;
   }
@@ -1453,7 +1467,24 @@ onMounted(async () => {
           <div class="field">
             <label for="filedOn">Filing date</label>
             <DatePicker id="filedOn" v-model="filedOn" date-format="yy-mm-dd" show-icon />
+            <small class="muted">The day you sent it, even if that was earlier than today.</small>
           </div>
+          <Message
+            v-if="filing.formType === 'w2_w3'"
+            severity="info"
+            :closable="false"
+            data-testid="mark-filed-identity-note"
+          >
+            Check that each name, each Social Security number, and your EIN in the app match what you sent. The app keeps a copy of them as filed.
+          </Message>
+          <Message
+            v-if="fileRefusal"
+            severity="error"
+            :closable="false"
+            data-testid="mark-filed-refusal"
+          >
+            {{ fileRefusal }}
+          </Message>
           <div class="field">
             <label for="filingMethod">Method</label>
             <Select id="filingMethod" v-model="filingMethod" :options="methodOptions" option-label="label" option-value="value" />

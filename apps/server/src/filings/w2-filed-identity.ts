@@ -33,7 +33,7 @@ const SSN_UNKNOWN: FiledSsn = { ssnStatus: "not_recorded", ssnCiphertext: null }
 const EIN_UNKNOWN: FiledEin = { einStatus: "not_recorded", einCiphertext: null };
 
 /** Nothing is known about what was filed. */
-export const IDENTITY_UNKNOWN: FiledIdentity = { legalName: null, ...SSN_UNKNOWN, ...EIN_UNKNOWN };
+const IDENTITY_UNKNOWN: FiledIdentity = { legalName: null, ...SSN_UNKNOWN, ...EIN_UNKNOWN };
 
 const SSN = /^\d{3}-?\d{2}-?\d{4}$/;
 const EIN = /^\d{2}-?\d{7}$/;
@@ -75,6 +75,8 @@ interface ChangedSince {
  * employees created since) and the approved change requests. A change on the
  * filing date itself counts as made before filing: the usual order is to fix
  * the value, then file. That is an accepted limit; the day is all we know.
+ * Values written past the app (an import, direct SQL) leave no event and are
+ * not noticed here.
  */
 async function changedSince(
   tx: Tx,
@@ -118,9 +120,19 @@ async function changedSince(
   const name = new Set<number>();
   let ein = false;
   for (const e of edits.filter((x) => later(x.at))) {
-    if (e.action === "company.update") ein = true;
-    else ssn.add(Number(e.entityId));
-    if (e.action === "employee.create") name.add(Number(e.entityId));
+    const employeeId = Number(e.entityId);
+    switch (e.action) {
+      case "company.update":
+        ein = true;
+        break;
+      case "employee.set_tax_id":
+        ssn.add(employeeId);
+        break;
+      case "employee.create":
+        ssn.add(employeeId);
+        name.add(employeeId);
+        break;
+    }
   }
   for (const r of requests.filter((x) => later(x.at))) {
     (r.type === "tax_id" ? ssn : name).add(r.employeeId);
@@ -203,10 +215,12 @@ export function identitiesCarriedForward(
 }
 
 /** Audit counts of a filing's identities: rows, and rows with anything unknown. */
-export function identityCounts(identities: Iterable<FiledIdentity>): {
+export interface IdentityCounts {
   employees: number;
   incomplete: number;
-} {
+}
+
+export function identityCounts(identities: Iterable<FiledIdentity>): IdentityCounts {
   const all = [...identities];
   const unknown = all.filter(
     (i) => i.legalName === null || i.ssnStatus === "not_recorded" || i.einStatus === "not_recorded",

@@ -195,7 +195,12 @@ type BackfillOutcome = "frozen" | "unreconstructable" | "nothing";
  */
 async function backfillOneInTx(tx: Tx, filingId: number): Promise<BackfillOutcome> {
   await tx.execute(FILING_CLOSE_LOCK);
-  if ((await filedRowsOf(tx, filingId)).length > 0) return "nothing";
+  const [existing] = await tx
+    .select({ id: w2FiledFigures.id })
+    .from(w2FiledFigures)
+    .where(eq(w2FiledFigures.filingId, filingId))
+    .limit(1);
+  if (existing) return "nothing";
   const [filing] = await tx
     .select()
     .from(taxFilings)

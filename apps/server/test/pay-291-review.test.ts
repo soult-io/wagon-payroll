@@ -1,15 +1,22 @@
 /**
- * PAY-291 — two cases the test author raised without testing (rulings
+ * PAY-291 — cases raised by the test author and the reviewers (rulings
  * 2026-12-19), written by the implementer. Synthetic data only.
  *  - An employee added in the app after the filing date: name and SSN are
  *    not recorded (they cannot be what was filed).
  *  - A readable ciphertext in another base64 form than the column CHECK
  *    accepts is encrypted again, never a failed insert.
+ *  - Adding an employee and its audit row commit together.
+ *  - A filing date after today (company time zone) is refused.
+ *  - The page says what to fix when an SSN or the EIN cannot be read (the web
+ *    app has no test runner: the pure text module plus a source check).
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { ROOT } from "./annual-w2-corrected-harness.js";
 import type { Env } from "./pay-223-harness.js";
-import type { FxEmp } from "./pay-236-harness.js";
+import { errorCode, failOn, type FxEmp, insertFiling, openFiling } from "./pay-236-harness.js";
 import {
   AT,
   boot291,
@@ -17,7 +24,10 @@ import {
   giveRuns,
   idOf,
   moveClock,
+  NOT_RECORDED,
   open,
+  postFiledOn,
+  recorded,
   reset291,
   sealed,
   SSN_A,
@@ -41,10 +51,8 @@ beforeEach(async () => {
   await reset291(env);
 });
 
-/** POST /api/admin/employees at `at`, then give the new employee a 2026 run. */
-async function hire(at: string): Promise<{ id: number }> {
-  await moveClock(env, at);
-  const res = await env.t.app.inject({
+function create() {
+  return env.t.app.inject({
     method: "POST",
     url: "/api/admin/employees",
     headers: env.admin,
@@ -55,6 +63,12 @@ async function hire(at: string): Promise<{ id: number }> {
       taxId: SSN_B,
     },
   });
+}
+
+/** POST /api/admin/employees at `at`, then give the new employee a 2026 run. */
+async function hire(at: string): Promise<{ id: number }> {
+  await moveClock(env, at);
+  const res = await create();
   expect(res.statusCode, res.body).toBe(201);
   const { id } = (res.json() as { employee: { id: number } }).employee;
   await giveRuns(env, { id } as FxEmp, runs);
@@ -91,4 +105,43 @@ it("a readable ciphertext with base64 padding is encrypted again and the filing 
   expect(row.ssn_status).toBe("recorded");
   expect(row.ssn_ciphertext).not.toBe(padded);
   expect(open(row.ssn_ciphertext, env.t.config.encryptionKey)).toBe(SSN_A);
+});
+
+it("the audit insert of a new employee fails: no employee is added", async () => {
+  const count = async () =>
+    (await env.t.pglite.query<{ n: number }>("SELECT count(*)::int AS n FROM employees")).rows[0]
+      ?.n;
+  const before = await count();
+  const heal = await failOn(env, "audit_events", "INSERT", "NEW.action = 'employee.create'");
+  const res = await create().finally(heal);
+  expect(res.statusCode).toBe(500);
+  expect(await count()).toBe(before);
+});
+
+it("a filing date after today in the company's time zone is refused; today is accepted", async () => {
+  await staff(env, { label: "Dated", ssn: SSN_A, runs });
+  // January 21 in UTC, still January 20 in Chicago.
+  await moveClock(env, AT.lastMinute);
+  const id = await insertFiling(env, { year: 2026 });
+  const hash = await openFiling(env, id);
+  const late = await postFiledOn(env, id, hash, "2027-01-21");
+  expect([late.statusCode, errorCode(late)]).toEqual([400, "invalid_input"]);
+  expect(await recorded(env, id)).toEqual(NOT_RECORDED);
+  expect((await postFiledOn(env, id, hash, "2027-01-20")).statusCode).toBe(200);
+});
+
+it("web: a refusal names the number to fix, and the dialog shows it", async () => {
+  const { markFiledRefusalText } = (await import(
+    resolve(ROOT, "apps/web/src/lib/w2-issues.ts")
+  )) as { markFiledRefusalText: (issues: unknown) => string | null };
+  expect(markFiledRefusalText(["ssn_unreadable"])).toContain("Social Security number");
+  expect(markFiledRefusalText(["ein_unreadable"])).toContain("EIN saved for your company");
+  expect(markFiledRefusalText(["negative_amount"])).toBeNull();
+  expect(markFiledRefusalText(undefined)).toBeNull();
+  const view = readFileSync(
+    resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue"),
+    "utf8",
+  );
+  expect(view).toContain('fileRefusal.value = markFiledRefusalText(err.body?.["issues"])');
+  expect(view).toContain("{{ fileRefusal }}");
 });

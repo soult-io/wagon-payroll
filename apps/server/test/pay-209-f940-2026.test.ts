@@ -781,7 +781,7 @@ describe.each([
       method: "POST",
       url: `/api/admin/tax-filings/${s.filingId}/file`,
       headers: s.admin,
-      payload: { filedOn: "2027-01-05", filingMethod: "mail", filingReference: "TEST-940" },
+      payload: { filedOn: "2026-12-01", filingMethod: "mail", filingReference: "TEST-940" },
     });
     expect(filed.statusCode, filed.body).toBe(200);
     await putCredit2026(s.t, s.admin, other);

@@ -124,6 +124,21 @@ export function w2IssueText(issue: W2Issue, ctx: W2IssueContext): string {
   });
 }
 
+/**
+ * PAY-291: why marking the W-2/W-3 filed was refused, from the codes of a 409
+ * w2_not_ready. The codes name no employee. null when no code has its own text.
+ */
+export function markFiledRefusalText(issues: unknown): string | null {
+  if (!Array.isArray(issues)) return null;
+  if (issues.includes("ssn_unreadable")) {
+    return "Not marked as filed. We can't read the Social Security number saved for one of your employees. Compare each employee's number with your records: go to Employees, open the employee's Profile, select Correct next to Tax ID, and type the number again. Then mark the form as filed. If this message comes back, contact support.";
+  }
+  if (issues.includes("ein_unreadable")) {
+    return "Not marked as filed. We can't read the EIN saved for your company. Go to Config → Company → Company profile, type the EIN in the EIN field, and select Save company profile. Then mark the form as filed. If this message comes back, contact support.";
+  }
+  return null;
+}
+
 /** Stable list key for an issue (per-state issues repeat a code). */
 export function w2IssueKey(issue: W2Issue): string {
   return `${issue.code}:${issue.state ?? ""}:${issue.date ?? ""}`;

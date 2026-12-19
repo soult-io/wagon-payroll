@@ -271,7 +271,8 @@ describe("in-year 940 row (PAY-22)", () => {
     const filed = await markFiled(
       { db: t.db, config: t.config },
       row2032.id,
-      { filedOn: "2032-12-20", filingMethod: "IRS e-file", filingReference: "EF-2032" },
+      // PAY-291: a filing date after today is refused; the year filed is 2032.
+      { filedOn: "2026-01-15", filingMethod: "IRS e-file", filingReference: "EF-2032" },
       adminUserId,
     );
     expect(filed.status).toBe("filed");
