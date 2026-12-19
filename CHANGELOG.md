@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.35.0] - 2026-12-19
+
 ### Added
 
 - **Each employee's W-2 amounts are kept when you mark your W-2/W-3 as filed
@@ -20,8 +22,8 @@ All notable changes to this project will be documented here. Format follows
 - **The name, Social Security number and EIN are kept as filed too (PAY-291)**
   — when you mark your W-2/W-3 as filed, the app also saves each employee's
   name and Social Security number and your company's EIN. The forms for
-  correcting a W-2 (Forms W-2c and W-3c) can ask for the ones you first
-  reported. Changes you make after that don't affect the saved copy. Before
+  correcting a W-2 (Forms W-2c and W-3c) can ask for the ones you reported
+  before. Changes you make after that don't affect the saved copy. Before
   you mark it as filed, check that they match what you sent to Social Security,
   and enter the date you actually filed. If a name or number was changed in the
   app after that date but before you marked it as filed, the app saves it as not
