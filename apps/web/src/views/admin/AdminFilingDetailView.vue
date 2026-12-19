@@ -584,6 +584,11 @@ const methodOptions = [
   { label: "Other", value: "other" },
 ];
 
+function openFileDialog() {
+  fileRefusal.value = null;
+  fileDialog.value = true;
+}
+
 function onFiledAttachmentPick(event: Event) {
   filedAttachment.value = (event.target as HTMLInputElement).files?.[0] ?? null;
 }
@@ -773,7 +778,7 @@ onMounted(async () => {
           icon="pi pi-check"
           size="small"
           :disabled="markFiledHeld"
-          @click="fileDialog = true"
+          @click="openFileDialog"
         />
       </PageHeader>
 
@@ -1264,7 +1269,7 @@ onMounted(async () => {
             </Column>
           </DataTable>
           <p class="muted small" style="margin: 0">
-            PDFs render on demand — SSNs and addresses are decrypted at render time and never stored.
+            PDFs are made when you open them and aren't stored. Social Security numbers are stored encrypted.
             Print the packet (Copies B/C/2 + instructions) for employees on paper delivery; employees
             who get W-2s online download their own.
           </p>
@@ -1475,15 +1480,7 @@ onMounted(async () => {
             :closable="false"
             data-testid="mark-filed-identity-note"
           >
-            Check that each name, each Social Security number, and your EIN in the app match what you sent. The app keeps a copy of them as filed.
-          </Message>
-          <Message
-            v-if="fileRefusal"
-            severity="error"
-            :closable="false"
-            data-testid="mark-filed-refusal"
-          >
-            {{ fileRefusal }}
+            Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.
           </Message>
           <div class="field">
             <label for="filingMethod">Method</label>
@@ -1504,6 +1501,14 @@ onMounted(async () => {
             />
             <small class="muted">e.g. the SSA BSO receipt or the e-file acknowledgment.</small>
           </div>
+          <Message
+            v-if="fileRefusal"
+            severity="error"
+            :closable="false"
+            data-testid="mark-filed-refusal"
+          >
+            {{ fileRefusal }}
+          </Message>
           <div class="row dialog-actions">
             <Button label="Cancel" text severity="secondary" @click="fileDialog = false" />
             <Button
@@ -1577,8 +1582,8 @@ onMounted(async () => {
             <li>Come back and choose <strong>Mark as filed</strong> with the date and BSO confirmation.</li>
           </ol>
           <p class="muted small">
-            W-2s are due to employees and the SSA by January 31. PDFs render on demand — nothing
-            with SSNs is stored in this app.
+            W-2s are due to employees and the SSA by January 31. PDFs are made when you
+            open them and aren't stored. Social Security numbers are stored encrypted.
           </p>
         </div>
       </Dialog>

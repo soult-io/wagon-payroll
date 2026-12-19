@@ -130,6 +130,15 @@ it("a filing date after today in the company's time zone is refused; today is ac
   expect((await postFiledOn(env, id, hash, "2027-01-20")).statusCode).toBe(200);
 });
 
+it("a filing date after today is refused for Form 941 too", async () => {
+  await staff(env, { label: "Quarter", ssn: SSN_A, runs });
+  const id = await insertFiling(env, { year: 2026, formType: "941", quarter: 2 });
+  const hash = await openFiling(env, id);
+  const late = await postFiledOn(env, id, hash, "2028-01-20");
+  expect([late.statusCode, errorCode(late)]).toEqual([400, "invalid_input"]);
+  expect(await recorded(env, id)).toEqual(NOT_RECORDED);
+});
+
 it("web: a refusal names the number to fix, and the dialog shows it", async () => {
   const { markFiledRefusalText } = (await import(
     resolve(ROOT, "apps/web/src/lib/w2-issues.ts")
@@ -144,4 +153,9 @@ it("web: a refusal names the number to fix, and the dialog shows it", async () =
   );
   expect(view).toContain('fileRefusal.value = markFiledRefusalText(err.body?.["issues"])');
   expect(view).toContain("{{ fileRefusal }}");
+  // Opening the dialog again starts without the last attempt's message.
+  expect(view).toMatch(/function openFileDialog\(\) \{\s*fileRefusal\.value = null;/);
+  expect(view).toContain('@click="openFileDialog"');
+  // The page no longer says that no SSN is stored.
+  expect(view).not.toMatch(/never stored|nothing\s+with SSNs/);
 });
