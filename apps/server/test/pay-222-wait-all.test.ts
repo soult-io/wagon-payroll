@@ -6,6 +6,7 @@
  * the same thing with mustWaitForAll.
  */
 
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -62,4 +63,13 @@ it("the filing page waits for support when the form is missing, a state does not
   for (const code of ["internal_mismatch", "negative_amount"]) {
     expect(mustWaitForAll({ ...ok, w2s: [held, { issues: [block(code)] }] })).toBe(true);
   }
+});
+
+it("the filing page gives mustWaitForAll its W-2s, year issues and form state, and passes the result to the banner", () => {
+  const view = resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue");
+  const src = readFileSync(view, "utf8").replace(/\s+/g, " ");
+  expect(src).toContain(
+    "const waitAll = computed(() => mustWaitForAll({ w2s: w2Rows.value, yearIssues: w2YearIssues.value, formAvailable: w2FormAvailable.value, }), );",
+  );
+  expect(src).toMatch(/w2BlockedText\([^}]*\bwaitAll \}/);
 });

@@ -324,10 +324,12 @@ export async function stagesSent(env: Env): Promise<string[]> {
 
 /** What a reader sees of an HTML body: no comments or tags, entities decoded, single spaces. */
 export function visible(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, " ")
+  // Cut at every "<" and drop up to the next ">", so no part of a tag can remain.
+  const [first = "", ...rest] = html
     .replace(/<\/(?:p|li|ul|ol|h\d|div)>|<br\s*\/?>/gi, " ")
-    .replace(/<[^>]*>/g, "")
+    .split("<");
+  return [first, ...rest.map((part) => part.slice(part.indexOf(">") + 1))]
+    .join("")
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
     .replaceAll("&lt;", "<")

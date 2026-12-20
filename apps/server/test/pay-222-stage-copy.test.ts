@@ -195,7 +195,7 @@ describe("template w2HoldWarning", () => {
 
   it("links to the year's W-2/W-3 row (&amp; in the href); no other query string", () => {
     const r = render();
-    const href = LINK.replace("&", "&amp;");
+    const href = LINK.replaceAll("&", "&amp;");
     const links = hrefs(r.html);
     expect(links).toContain(href);
     expect(links.filter((h) => h.includes("?") && h !== href)).toEqual([]);
@@ -206,7 +206,8 @@ describe("template w2HoldWarning", () => {
     const name = `Zoë <b>O"Neil</b> & <script>x()</script>`;
     const reason = `Fix ${name} now.`;
     const r = render({ yearReasons: [`Year ${name}`], employees: [{ name, reasons: [reason] }] });
-    expect(r.html).not.toMatch(/<script>|<b>O/);
+    expect(r.html.toLowerCase()).not.toContain("<script");
+    expect(r.html).not.toContain("<b>O");
     expect(r.html).toContain("&lt;script&gt;x()&lt;/script&gt;");
     expect(visible(r.html)).toContain(reason);
     expect(visible(r.html)).toContain(`Year ${name}`);
