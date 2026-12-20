@@ -6,6 +6,24 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **An email when a W-2 is on hold and the due date is coming (PAY-222)** — if
+  the app can't make a W-2 yet and someone still has to get theirs, admins get a
+  reminder in early January, again at 14, 7, 3 and 1 days before the due date
+  and on the day, then weekly for up to 30 days. It names each W-2 on hold, says
+  how to fix it, and gives an earlier date to aim for because a few states word
+  their deadline earlier. The app counts a W-2 as given once you print it, so
+  hand over the ones you print. You can turn the email off in your notification
+  settings.
+
+### Fixed
+
+- **The W-2 page no longer tells you to keep back every W-2 when only some are
+  on hold (PAY-222)** — W-2s that aren't on hold are still due to employees on
+  time, so the page now says you can print and hand them out. If the app can't
+  confirm the other W-2s are right, it says to contact support first.
+
 ## [1.35.0] - 2026-12-19
 
 ### Added

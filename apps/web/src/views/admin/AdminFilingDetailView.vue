@@ -71,6 +71,7 @@ import { useNotify } from "../../composables/useNotify";
 import {
   formNotAvailableText,
   hasUnreadableTotals,
+  mustWaitForAll,
   RECONCILIATION_POINTER_TEXT,
   markFiledRefusalText,
   STALE_TOTALS_TEXT,
@@ -201,6 +202,14 @@ const yearAttention = computed(() =>
   w2YearIssues.value.filter((i) => i.severity === "block" || i.severity === "warn"),
 );
 const anyUnreadableTotals = computed(() => w2Rows.value.some(hasUnreadableTotals));
+/** PAY-222: the W-2s that are not on hold must wait too. */
+const waitAll = computed(() =>
+  mustWaitForAll({
+    w2s: w2Rows.value,
+    yearIssues: w2YearIssues.value,
+    formAvailable: w2FormAvailable.value,
+  }),
+);
 /** Spec 24 (PAY-116): the year has W-2 state lines (boxes 15–17). */
 const hasStateBoxes = computed(() => (filing.value?.year ?? 0) >= STATE_ID_MIN_YEAR);
 /** PR-4 (carry-over e): the one box 15 state printed without an account number. */
@@ -912,6 +921,7 @@ onMounted(async () => {
                 filing.year,
                 w2Notified,
                 yearOnly ? yearIssueStatesText(yearBlockIssues) : undefined,
+                { dueDate: filing.dueDate, today: toIso(new Date()) ?? "", waitAll },
               )
             }}</span>
             <span v-if="anyUnreadableTotals">{{ STALE_TOTALS_TEXT }}</span>

@@ -13,7 +13,9 @@
  * and no FICA-exempt wages.
  */
 
-import { parseCents } from "@payroll/shared";
+import { parseCents, type W2IssueCode } from "@payroll/shared";
+
+export type { W2IssueCode };
 
 /** One employee-year's summed issued-run entries, as SQL numeric text. */
 export interface W2Sums {
@@ -45,37 +47,6 @@ export interface FicaParams {
   /** medicare_additional_threshold in cents ("200000.00" → 20000000). */
   addlMedicareThresholdCents: number;
 }
-
-export type W2IssueCode =
-  | "internal_mismatch"
-  | "negative_amount"
-  | "box4_over_max"
-  | "box4_without_box3"
-  | "box6_without_box5"
-  | "box4_off_rate"
-  | "box6_off_rate"
-  // Spec 24 (PAY-116): state lines (boxes 15–17).
-  | "legacy_state_runs"
-  | "missing_state_id"
-  | "reconciliation_mismatch"
-  | "local_boxes_pending"
-  | "missing_state_id_zero_tax"
-  | "legacy_runs_without_state"
-  | "local_tax_md"
-  | "local_tax_ny"
-  | "exempt_reciprocity"
-  | "ny_all_wages"
-  | "period_spans_move"
-  // Spec 24 (PAY-116) PR-3 (blocks): the box 15 state ID does not decrypt
-  // (state), the company EIN does not decrypt, the box 15 state ID does not
-  // fit the form even at 6 pt (state).
-  | "state_id_unreadable"
-  | "ein_unreadable"
-  | "state_id_too_long"
-  // Spec 24 (PAY-116) PR-4 (blocks): the employee's SSN or box f address
-  // does not decrypt (no state).
-  | "ssn_unreadable"
-  | "address_unreadable";
 
 /**
  * A W-2 check result: code and severity, plus (Spec 24) the state line it

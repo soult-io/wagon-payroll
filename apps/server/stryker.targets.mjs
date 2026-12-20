@@ -52,6 +52,9 @@ export const TARGETS = {
       "test/pay-275-approve-issues.test.ts",
       // PAY-275 B2: dailyTick's auto-issue before syncDeposits (mock + D1 row).
       "test/pay-275-auto-issue*.test.ts",
+      // PAY-222: mock stateWithholdingByYear for a year-level tax mismatch.
+      "test/pay-222-status.test.ts",
+      "test/pay-222-email-copy.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,
@@ -78,6 +81,8 @@ export const TARGETS = {
       "test/pay-236-*.test.ts",
       // PAY-291: name, SSN and EIN as filed.
       "test/pay-291-*.test.ts",
+      // PAY-222: the W-2 hold warning to admins.
+      "test/pay-222-*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",

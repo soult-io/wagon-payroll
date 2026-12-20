@@ -39,6 +39,7 @@ import {
   sweepW2FurnishedFigures,
 } from "../filings/w2-furnish.js";
 import { backfillFiledW2Figures } from "../filings/w2-filed.js";
+import { sendW2HoldWarnings } from "../filings/w2-hold-warning.js";
 import { sendW2TermsUpdateNotices } from "../filings/w2-consent.js";
 import { errorClass } from "../filings/shared.js";
 
@@ -135,9 +136,13 @@ function annualStep<T>(name: string, step: () => Promise<T>): Promise<T | null> 
  * PAY-11: annual forms (940 + W-2/W-3) fold into the daily deposit tick —
  * year-end row sync, the PAY-206 W-2 furnishing backfill and corrections,
  * then the once-per-year W-2 availability notices. All idempotent. PAY-206
- * review round D5: no step's failure blocks the year notice.
+ * review round D5: no step's failure blocks the year notice. Last (PAY-222):
+ * the W-2 hold warning to admins, for the company-local date `today`.
  */
-export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<void> {
+export async function annualTick(
+  deps: { db: Db; config: AppConfig },
+  opts: { today?: string } = {},
+): Promise<void> {
   const { db, config } = deps;
   const annualSync = await annualStep("annual sync", () => syncAnnualFilings({ db, config }));
   if (annualSync && annualSync.created + annualSync.refreshed > 0) {
@@ -177,6 +182,14 @@ export async function annualTick(deps: { db: Db; config: AppConfig }): Promise<v
   const w2Notices = await annualStep("W-2 notices", () => sendW2AvailableNotices({ db, config }));
   if (w2Notices && w2Notices.sent > 0) {
     console.log(`[filings] W-2 notices: ${JSON.stringify(w2Notices)}`);
+  }
+  // PAY-222: after the notices, so a notice sent today is not reported as held.
+  const today = opts.today ?? localDate(new Date(), config.appTz);
+  const holds = await annualStep("W-2 hold warnings", () =>
+    sendW2HoldWarnings({ db, config }, { today }),
+  );
+  if (holds && holds.sent > 0) {
+    console.log(`[filings] W-2 hold warnings: ${JSON.stringify(holds)}`);
   }
 }
 
@@ -254,7 +267,7 @@ export async function dailyTick(
   if (filingReminders.sent > 0) {
     console.log(`[filings] reminders: ${JSON.stringify(filingReminders)}`);
   }
-  await annualTick({ db, config });
+  await annualTick({ db, config }, { today });
 }
 
 export async function startScheduler(deps: {
