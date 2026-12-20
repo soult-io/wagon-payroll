@@ -39,6 +39,14 @@ export type W2IssueCode =
   | "ssn_unreadable"
   | "address_unreadable";
 
+/**
+ * The W-2's boxes are withheld (totals unreadable or negative). The year's
+ * state tax check is skipped then, so its other W-2s are unproven too.
+ */
+export function hidesW2Totals(code: W2IssueCode): boolean {
+  return code === "internal_mismatch" || code === "negative_amount";
+}
+
 /** What an issue sentence may name: the employee and the tax year. */
 export interface W2IssueContext {
   /** The W-2 row's legal name (year-level issues: none). */

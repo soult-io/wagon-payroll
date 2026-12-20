@@ -11,6 +11,7 @@ import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifica
 import {
   figuresUnreadableText,
   formNotAvailableText,
+  hidesW2Totals,
   missingTaxConfigText,
   w2IssueText,
 } from "@payroll/shared";
@@ -26,7 +27,7 @@ import {
   type W2Figures,
   w2FiguresWithYearIssues,
 } from "./annual.js";
-import { AnnualFiguresDefectError, type W2Issue, type W2IssueCode } from "./w2-boxes.js";
+import { AnnualFiguresDefectError, type W2IssueCode } from "./w2-boxes.js";
 
 const W2_HOLD_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('w2_hold_warning'))`;
 const DAY_MS = 86_400_000;
@@ -121,11 +122,6 @@ async function yearFigures(
   }
 }
 
-/** Its boxes are withheld, so the state tax check of the whole year is skipped. */
-function hidesStateCheck(issue: W2Issue): boolean {
-  return issue.code === "internal_mismatch" || issue.code === "negative_amount";
-}
-
 /** The status plus `waitAll`: no W-2 of the year may be handed out yet. */
 async function holdDetails(
   db: Db,
@@ -154,7 +150,7 @@ async function holdDetails(
       owed: owed.size,
       notified,
     },
-    waitAll: reasons.length > 0 || figures.some((f) => f.issues.some(hidesStateCheck)),
+    waitAll: reasons.length > 0 || figures.some((f) => f.issues.some((i) => hidesW2Totals(i.code))),
   };
 }
 

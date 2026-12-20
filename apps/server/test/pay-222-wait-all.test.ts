@@ -2,9 +2,11 @@
  * PAY-222 part 1 — Product Lead ruling 2026-12-20: after the year notice, an
  * employee who already has the W-2 is not listed, but unreadable or negative
  * totals on that W-2 still skip the year's state tax check, so the email says
- * to contact support before any W-2 is handed out.
+ * to contact support before any W-2 is handed out. The filing page decides
+ * the same thing with mustWaitForAll.
  */
 
+import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   blockedEmployee,
@@ -15,6 +17,7 @@ import {
   mailToA,
   markNotified,
   reset,
+  ROOT,
   run,
   TX,
   visible,
@@ -40,4 +43,23 @@ it("notified, negative totals on a W-2 already given, another W-2 on hold: conta
   expect(body).not.toContain("Given Worker");
   expect(body).toContain("Contact support before you hand out any 2026 W-2s.");
   expect(body).not.toContain("You can print any W-2");
+});
+
+it("the filing page waits for support when the form is missing, a state does not match or totals are withheld", async () => {
+  const { mustWaitForAll } = (await import(resolve(ROOT, "apps/web/src/lib/w2-issues.ts"))) as {
+    mustWaitForAll(list: {
+      w2s: { issues: { code: string; severity: string }[] }[];
+      yearIssues: { code: string; severity: string }[];
+      formAvailable: boolean;
+    }): boolean;
+  };
+  const block = (code: string) => ({ code, severity: "block" });
+  const held = { issues: [block("missing_state_id")] };
+  const ok = { w2s: [held, { issues: [] }], yearIssues: [], formAvailable: true };
+  expect(mustWaitForAll(ok)).toBe(false);
+  expect(mustWaitForAll({ ...ok, formAvailable: false })).toBe(true);
+  expect(mustWaitForAll({ ...ok, yearIssues: [block("reconciliation_mismatch")] })).toBe(true);
+  for (const code of ["internal_mismatch", "negative_amount"]) {
+    expect(mustWaitForAll({ ...ok, w2s: [held, { issues: [block(code)] }] })).toBe(true);
+  }
 });

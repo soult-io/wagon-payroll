@@ -10,8 +10,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, eq, gte, inArray, lt, lte, ne, type SQL, sql } from "drizzle-orm";
-import { auditEvents, emailOutbox, employees, payrollRuns } from "@payroll/db";
+import { and, eq, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
+import { auditEvents, employees, payrollRuns } from "@payroll/db";
 import {
   AUTO_ISSUE_REFUSAL_CODES,
   type AutoIssueRefusalCode,
@@ -20,7 +20,6 @@ import {
   payrollAutoIssued as tplPayrollAutoIssued,
   payrollAutoIssueRefused as tplPayrollAutoIssueRefused,
   payrollIssuePending as tplPayrollIssuePending,
-  type RenderedEmail,
 } from "@payroll/notifications";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";

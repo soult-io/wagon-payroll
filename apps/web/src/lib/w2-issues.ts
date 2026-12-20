@@ -4,7 +4,7 @@
  * never with an amount.
  */
 
-import { longIsoDate, stateName } from "@payroll/shared";
+import { hidesW2Totals, longIsoDate, stateName } from "@payroll/shared";
 import type { W2FiguresRow, W2Issue, W2IssueCode } from "./api";
 
 // The sentences are shared with the W-2 hold warning email (PAY-222).
@@ -68,7 +68,24 @@ export function w2IssueKey(issue: W2Issue): string {
 
 /** A row whose totals cannot be read or are negative (its boxes are withheld). */
 export function hasUnreadableTotals(row: Pick<W2FiguresRow, "issues">): boolean {
-  return row.issues.some((i) => i.code === "internal_mismatch" || i.code === "negative_amount");
+  return row.issues.some((i) => hidesW2Totals(i.code));
+}
+
+/**
+ * PAY-222: no W-2 of the year may be handed out before support is asked, the
+ * ones not on hold included: the form is missing, a state's tax does not
+ * match, or a W-2's totals are withheld.
+ */
+export function mustWaitForAll(list: {
+  w2s: readonly Pick<W2FiguresRow, "issues">[];
+  yearIssues: readonly Pick<W2Issue, "severity">[];
+  formAvailable: boolean;
+}): boolean {
+  return (
+    !list.formAvailable ||
+    list.w2s.some(hasUnreadableTotals) ||
+    list.yearIssues.some((i) => i.severity === "block")
+  );
 }
 
 /**
