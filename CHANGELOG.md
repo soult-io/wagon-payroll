@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.36.0] - 2026-12-20
+
 ### Added
 
 - **An email when a W-2 is on hold and the due date is coming (PAY-222)** — if
