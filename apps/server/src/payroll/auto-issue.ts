@@ -31,7 +31,7 @@ import {
   parseClosingFilingCode,
 } from "../filings/closing-filings.js";
 import { errorClass } from "../filings/shared.js";
-import { adminUserIds } from "../notify/admins.js";
+import { sendAdminEmailOnce } from "../notify/admins.js";
 import { templateContext } from "../notify/outbox.js";
 import { PayrollServiceError } from "./errors.js";
 import { lateTrigger, type LateTrigger } from "./late-issue.js";
@@ -146,46 +146,6 @@ async function employeeNames(
     );
   const names = new Map(rows.map((e) => [e.id, e.legalName]));
   return (employeeId) => names.get(employeeId) ?? `Employee #${employeeId}`;
-}
-
-/**
- * One row per admin of `rendered`, unless a row of `eventType` already ends
- * with the `<!-- marker -->` comment. Check-then-insert under one advisory
- * lock, so two concurrent ticks never both send. The marker is matched only
- * on this event type and as the exact trailing comment, so no other email's
- * text (e.g. a name) can block it. Returns the number of rows written.
- */
-async function sendAdminEmailOnce(
-  db: Db,
-  opts: { lock: SQL; eventType: string; marker: string; rendered: RenderedEmail },
-): Promise<number> {
-  const marker = `<!-- ${opts.marker} -->`;
-  return db.transaction(async (tx) => {
-    await tx.execute(opts.lock);
-    const existing = await tx
-      .select({ id: emailOutbox.id })
-      .from(emailOutbox)
-      .where(
-        and(
-          eq(emailOutbox.eventType, opts.eventType),
-          // Exact trailing match: LIKE would read a "_" or "%" in the marker as a wildcard.
-          sql`right(${emailOutbox.bodyHtml}, ${marker.length}) = ${marker}`,
-        ),
-      )
-      .limit(1);
-    if (existing[0]) return 0;
-    const admins = await adminUserIds(tx);
-    if (admins.length === 0) return 0;
-    await tx.insert(emailOutbox).values(
-      admins.map((userId) => ({
-        userId,
-        eventType: opts.eventType,
-        subject: opts.rendered.subject,
-        bodyHtml: `${opts.rendered.html}${marker}`,
-      })),
-    );
-    return admins.length;
-  });
 }
 
 // ---------------------------------------------------------------------------

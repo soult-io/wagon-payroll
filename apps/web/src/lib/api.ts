@@ -7,6 +7,8 @@
  * non-2xx so views can toast uniformly.
  */
 
+import type { W2IssueCode } from "@payroll/shared";
+
 // ---------------------------------------------------------------------------
 // DTO types (mirror server responses)
 // ---------------------------------------------------------------------------
@@ -1461,33 +1463,7 @@ export interface WorksheetW3 {
 export type FilingWorksheet = Worksheet941 | Worksheet940 | WorksheetW3;
 
 /** PAY-162 — W-2 check codes (never amounts). */
-export type W2IssueCode =
-  | "internal_mismatch"
-  | "negative_amount"
-  | "box4_over_max"
-  | "box4_without_box3"
-  | "box6_without_box5"
-  | "box4_off_rate"
-  | "box6_off_rate"
-  // Spec 24 (PAY-116): W-2 state lines.
-  | "legacy_state_runs"
-  | "missing_state_id"
-  | "reconciliation_mismatch"
-  | "local_boxes_pending"
-  | "missing_state_id_zero_tax"
-  | "legacy_runs_without_state"
-  | "local_tax_md"
-  | "local_tax_ny"
-  | "exempt_reciprocity"
-  | "ny_all_wages"
-  | "period_spans_move"
-  // Spec 24 (PAY-116) PR-3: box 15 / EIN cannot be printed (blocks).
-  | "state_id_unreadable"
-  | "ein_unreadable"
-  | "state_id_too_long"
-  // Spec 24 (PAY-116) PR-4: the SSN or box f address cannot be read (blocks).
-  | "ssn_unreadable"
-  | "address_unreadable";
+export type { W2IssueCode };
 
 export interface W2Issue {
   code: W2IssueCode;

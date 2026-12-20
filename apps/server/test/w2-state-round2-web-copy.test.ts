@@ -51,12 +51,10 @@ function unionMembers(path: string): string[] {
 
 describe("web W2IssueCode union and copy cover the round-2 codes", () => {
   it("server union includes state_id_unreadable, ein_unreadable, state_id_too_long; the web union equals the server union", () => {
-    const server = unionMembers("apps/server/src/filings/w2-boxes.ts");
-    const web = unionMembers("apps/web/src/lib/api.ts");
-    expect({
-      serverHasNew: NEW_CODES.filter((c) => !server.includes(c)),
-      webEqualsServer: web,
-    }).toEqual({ serverHasNew: [], webEqualsServer: server });
+    // PAY-222: one union in packages/shared; w2-state-pr4-web.test.ts checks
+    // that server and web both re-export it.
+    const shared = unionMembers("packages/shared/src/w2-issues.ts");
+    expect(NEW_CODES.filter((c) => !shared.includes(c))).toEqual([]);
   });
 
   it("w2IssueLabel / w2IssueText: non-empty, no amount, no digits except W-2/W-3; Config -> Company -> section pointer; state_id_too_long label pinned", async () => {
@@ -126,7 +124,7 @@ describe("web W2IssueCode union and copy cover the round-2 codes", () => {
       ): string;
     };
     const offenders: string[] = [];
-    for (const code of unionMembers("apps/web/src/lib/api.ts")) {
+    for (const code of unionMembers("packages/shared/src/w2-issues.ts")) {
       for (const severity of ["block", "warn", "info"]) {
         const issue = { code, severity, state: "CA", date: "2026-06-10" };
         const text = `${mod.w2IssueLabel(issue)} ${mod.w2IssueText(issue, {

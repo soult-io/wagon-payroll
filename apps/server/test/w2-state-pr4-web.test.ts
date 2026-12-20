@@ -121,12 +121,16 @@ function unionMembers(path: string): string[] {
 
 describe("C-b6 ssn_unreadable / address_unreadable in both W2IssueCode unions, with copy", () => {
   it("server and web unions both carry the two codes and stay equal", () => {
-    const server = unionMembers("apps/server/src/filings/w2-boxes.ts");
-    const web = unionMembers("apps/web/src/lib/api.ts");
+    // PAY-222: one union in packages/shared; server and web re-export it.
+    const shared = unionMembers("packages/shared/src/w2-issues.ts");
+    const reExports = (path: string) =>
+      /import [^;]*\bW2IssueCode\b[^;]* from "@payroll\/shared";/.test(src(path)) &&
+      src(path).includes("export type { W2IssueCode };");
     expect({
-      server: ["ssn_unreadable", "address_unreadable"].filter((c) => !server.includes(c)),
-      equal: web,
-    }).toEqual({ server: [], equal: server });
+      missing: ["ssn_unreadable", "address_unreadable"].filter((c) => !shared.includes(c)),
+      server: reExports("apps/server/src/filings/w2-boxes.ts"),
+      web: reExports("apps/web/src/lib/api.ts"),
+    }).toEqual({ missing: [], server: true, web: true });
   });
 
   it("labels and texts: non-empty, no amount; SSN text points to Employees and Tax ID; address text says contact support", async () => {

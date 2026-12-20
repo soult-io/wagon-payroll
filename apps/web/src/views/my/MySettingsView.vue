@@ -68,6 +68,10 @@ const EVENT_LABELS: Record<string, { label: string; blurb: string }> = {
     label: "Tax filing due",
     blurb: "Reminder before a quarterly filing due date, e.g. Form 941 (admins)",
   },
+  w2_hold_warning: {
+    label: "W-2s on hold",
+    blurb: "Reminders before and after the W-2 due date while a W-2 is on hold (admins)",
+  },
   tax_tables_missing: {
     label: "Tax tables not installed",
     blurb: "When the tax tables for a payroll year aren't installed yet (admins)",

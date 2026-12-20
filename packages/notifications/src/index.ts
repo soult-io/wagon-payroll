@@ -77,6 +77,11 @@ export const EVENT_TYPE = {
    */
   taxTablesMissing: "tax_tables_missing",
   /**
+   * PAY-222 — a W-2 is on hold and someone still has to get theirs: reminders
+   * before and after the W-2 due date (admin; toggleable, default on).
+   */
+  w2HoldWarning: "w2_hold_warning",
+  /**
    * PAY-11 — the year notice of an employee's W-2. PAY-208 (OD6, 26 CFR
    * 31.6051-1(j)(5)(i)): always on — for a consenter it is the legal notice
    * of the online W-2, so it is not in WORKFLOW_EVENTS.
@@ -120,6 +125,7 @@ export const WORKFLOW_EVENTS: readonly EventType[] = [
   EVENT_TYPE.taxDepositDue,
   EVENT_TYPE.taxFilingDue,
   EVENT_TYPE.taxTablesMissing,
+  EVENT_TYPE.w2HoldWarning,
 ];
 
 /**
@@ -140,6 +146,7 @@ export const EVENT_AUDIENCE: Partial<Record<EventType, EventAudience>> = {
   [EVENT_TYPE.taxDepositDue]: "admin",
   [EVENT_TYPE.taxFilingDue]: "admin",
   [EVENT_TYPE.taxTablesMissing]: "admin",
+  [EVENT_TYPE.w2HoldWarning]: "admin",
   [EVENT_TYPE.payslipIssued]: "w2",
   [EVENT_TYPE.contractorInvoiceReviewed]: "contractor",
   [EVENT_TYPE.contractorInvoicePaid]: "contractor",
@@ -1119,6 +1126,143 @@ export function w2Available(
       : []),
   ];
   return paragraphEmail(ctx, `Your ${year} W-2 will be given to you on paper`, parts);
+}
+
+// ---------------------------------------------------------------------------
+// PAY-222 — W-2s on hold near the due date (admin)
+// ---------------------------------------------------------------------------
+
+export interface W2HoldWarningData {
+  taxYear: number;
+  /** ISO date the W-2s are due to employees. */
+  dueDate: string;
+  /** Earlier ISO date to aim for; null once it has passed. */
+  targetDate: string | null;
+  /** Calendar days until dueDate; negative when late. */
+  daysLeft: number;
+  /** Employees who still have to get their W-2. */
+  owed: number;
+  /** The "your W-2 is ready" email of the year already went out. */
+  notified: boolean;
+  /** No W-2 of the year can be trusted yet: nothing may be handed out. */
+  waitAll: boolean;
+  /** Sentences for what holds every W-2. */
+  yearReasons: readonly string[];
+  employees: readonly { name: string; reasons: readonly string[] }[];
+}
+
+/** The subject's ending: "due in 6 days", "due today", "3 days late". */
+function dueIn(daysLeft: number): string {
+  if (daysLeft > 1) return `due in ${daysLeft} days`;
+  if (daysLeft === 1) return "due tomorrow";
+  if (daysLeft === 0) return "due today";
+  return daysLeft === -1 ? "1 day late" : `${-daysLeft} days late`;
+}
+
+/** First paragraph: what is held, by when the W-2s are due, the earlier target. */
+function w2HoldLead(d: W2HoldWarningData): string {
+  const year = d.taxYear;
+  const due = longIsoDate(d.dueDate);
+  const [only] = d.employees;
+  let held = `${d.employees.length} of your ${year} W-2s are on hold, so they can't go out yet.`;
+  if (d.yearReasons.length > 0) held = `Your ${year} W-2s can't go out yet.`;
+  else if (only && d.employees.length === 1) {
+    held = `${only.name}'s ${year} W-2 is on hold, so it can't go out yet.`;
+  }
+  if (d.daysLeft < 0) {
+    const ago = d.daysLeft === -1 ? "1 day ago" : `${-d.daysLeft} days ago`;
+    return `${held} ${year} W-2s were due to employees by ${due}, ${ago}. Anyone who hasn't been given theirs still needs it, so please fix this as soon as you can.`;
+  }
+  const must = `You must give or mail employees their ${year} W-2 by`;
+  let when = `${must} ${due}. That's ${d.daysLeft} days away.`;
+  if (d.daysLeft === 1) when = `${must} ${due}. That's tomorrow.`;
+  if (d.daysLeft === 0) when = `${must} today, ${due}.`;
+  const aim = d.targetDate
+    ? ` Aim for ${weekday(d.targetDate)}, ${longIsoDate(d.targetDate)}: a few states word their deadline a little earlier.`
+    : "";
+  return `${held} ${when}${aim}`;
+}
+
+/** "2027-01-29" → "Friday". */
+function weekday(iso: string): string {
+  return new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(
+    new Date(`${iso}T00:00:00Z`),
+  );
+}
+
+/** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */
+function w2HoldSteps(d: W2HoldWarningData): string[] {
+  const year = d.taxYear;
+  const due = longIsoDate(d.dueDate);
+  const late = d.daysLeft < 0;
+  const steps: string[] = [];
+  if (d.notified && d.yearReasons.length === 0) {
+    steps.push(
+      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we won't send another email.`,
+    );
+  }
+  if (d.waitAll) {
+    steps.push(`We don't mail paper W-2s. Contact support before you hand out any ${year} W-2s.`);
+  } else {
+    const print =
+      "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
+    const paper = late
+      ? "give paper copies now to employees who chose online too."
+      : `if the hold isn't cleared by ${due}, give paper copies to employees who chose online too.`;
+    steps.push(
+      d.notified
+        ? print
+        : `${print} We won't send the online notice while any W-2 is on hold, so ${paper}`,
+    );
+  }
+  if (!late) {
+    steps.push(
+      `If you can't get every W-2 out by ${due}, you can ask the IRS for more time with Form 15397. Send it by that date. Approval isn't automatic.`,
+    );
+  }
+  return steps;
+}
+
+/**
+ * Admin: W-2s are on hold and someone still has to get theirs. Names and the
+ * filing page's own sentences only — never an amount, SSN, EIN, address or
+ * state account number. The link carries the year and the form, nothing else.
+ */
+export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): RenderedEmail {
+  const year = d.taxYear;
+  const n = d.employees.length;
+  let what = n === 1 ? `1 W-2 for ${year} is on hold` : `${n} W-2s for ${year} are on hold`;
+  if (d.yearReasons.length > 0) what = `your ${year} W-2s can't go out yet`;
+  const before = [
+    w2HoldLead(d),
+    `${ctx.brandName} shows ${d.owed === 1 ? "1 employee" : `${d.owed} employees`} still waiting for a W-2.`,
+    "What to fix:",
+  ];
+  const after = ["If a step above says to contact support, do it today.", ...w2HoldSteps(d)];
+  const url = `${ctx.appUrl}/admin/filings?year=${year}&form=w2_w3`;
+  const open = `and select the W-2/W-3 row for ${year} to see what's on hold`;
+  const items = [
+    ...d.yearReasons.map((r) => escapeHtml(r)),
+    ...d.employees.map(
+      (e) => `<strong>${escapeHtml(e.name)}</strong>: ${e.reasons.map(escapeHtml).join("<br>")}`,
+    ),
+  ];
+  const html = [
+    paragraphs(before),
+    `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`,
+    paragraphs(after),
+    `<p><a href="${escapeHtml(url)}">Open Tax filings</a> ${open}.</p>`,
+  ].join("");
+  const text = [
+    ...before,
+    [
+      ...d.yearReasons.map((r) => `- ${r}`),
+      ...d.employees.map((e) => `- ${e.name}: ${e.reasons.join("\n  ")}`),
+    ].join("\n"),
+    ...after,
+    `Open Tax filings ${open}: ${url}`,
+  ].join("\n\n");
+  return email(ctx, `${what}, ${dueIn(d.daysLeft)}`, html, text);
 }
 
 // ---------------------------------------------------------------------------
