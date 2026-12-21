@@ -4,6 +4,9 @@
  * totals on that W-2 still skip the year's state tax check, so the email says
  * to contact support before any W-2 is handed out. The filing page decides
  * the same thing with mustWaitForAll.
+ * PAY-222 part 2 (R3, Product Lead ruling 2026-12-21): the state tax check
+ * now always runs over the readable W-2s, so withheld totals on one W-2 hold
+ * only that W-2 and no longer make everyone wait for support.
  */
 
 import { readFileSync } from "node:fs";
@@ -32,7 +35,7 @@ beforeAll(async () => {
 }, 180_000);
 afterAll(async () => env.close());
 
-it("notified, negative totals on a W-2 already given, another W-2 on hold: contact support first", async () => {
+it("notified, negative totals on a W-2 already given, another W-2 on hold: no contact-support-first (PAY-222 part 2)", async () => {
   const given = await createEmployee(env, "Given Worker");
   await insertRuns(env, given, [run("2026-03", TX, 0, { grossCents: -100 })]);
   await furnish(env, given);
@@ -42,11 +45,11 @@ it("notified, negative totals on a W-2 already given, another W-2 on hold: conta
   const body = visible((await mailToA(env)).bodyHtml);
   expect(body).toContain("Ann Held");
   expect(body).not.toContain("Given Worker");
-  expect(body).toContain("Contact support before you hand out any 2026 W-2s.");
-  expect(body).not.toContain("You can print any W-2");
+  expect(body).not.toContain("Contact support before you hand out any 2026 W-2s.");
+  expect(body).toContain("You can print any W-2");
 });
 
-it("the filing page waits for support when the form is missing, a state does not match or totals are withheld", async () => {
+it("the filing page waits for support when the form is missing or a state does not match, not for withheld totals (PAY-222 part 2)", async () => {
   const { mustWaitForAll } = (await import(resolve(ROOT, "apps/web/src/lib/w2-issues.ts"))) as {
     mustWaitForAll(list: {
       w2s: { issues: { code: string; severity: string }[] }[];
@@ -61,7 +64,7 @@ it("the filing page waits for support when the form is missing, a state does not
   expect(mustWaitForAll({ ...ok, formAvailable: false })).toBe(true);
   expect(mustWaitForAll({ ...ok, yearIssues: [block("reconciliation_mismatch")] })).toBe(true);
   for (const code of ["internal_mismatch", "negative_amount"]) {
-    expect(mustWaitForAll({ ...ok, w2s: [held, { issues: [block(code)] }] })).toBe(true);
+    expect(mustWaitForAll({ ...ok, w2s: [held, { issues: [block(code)] }] })).toBe(false);
   }
 });
 

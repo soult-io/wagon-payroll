@@ -198,16 +198,11 @@ describe("blocked W-2s", () => {
     });
   });
 
-  it("(d) not notified: a blocked W-2 already handed over still holds the year notice for the others", async () => {
+  it("(d) not notified: a blocked W-2 already handed over holds nobody (PAY-222 part 2, R1)", async () => {
     const held = await blockedEmployee(env, "Held Worker");
     await furnish(env, held);
     await cleanEmployee(env, "Clean Worker");
-    expect(await status()).toEqual({
-      yearReasons: [],
-      employees: [{ employeeId: held, legalName: "Held Worker", issues: missingCa }],
-      owed: 1,
-      notified: false,
-    });
+    expect(await status()).toBeNull();
   });
 
   it("(d) notified: a correction that blocks a handed-over W-2 holds nobody", async () => {
@@ -235,8 +230,10 @@ describe("blocked W-2s", () => {
   it("another year's notice changes nothing", async () => {
     await furnish(env, await blockedEmployee(env, "Held Worker"));
     await cleanEmployee(env, "Clean Worker");
+    // PAY-222 part 2 (R1): the handed-over W-2 holds nobody, so one still owed is held.
+    await blockedEmployee(env, "Owed Held");
     await markNotified(env, [2025]);
-    expect(await status()).toMatchObject({ owed: 1, notified: false });
+    expect(await status()).toMatchObject({ owed: 2, notified: false });
   });
 
   it("(g) one employee with two blocked states: one entry, both issues; warnings left out", async () => {

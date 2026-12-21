@@ -290,7 +290,10 @@ describe("the filing page banner w2BlockedText", () => {
   const OK_TO_PRINT = `${ON_HOLD} Until every one is fixed, you can't download the W-3 or record this filing, so don't file yet. You can still print and hand out any 2026 W-2 that isn't on hold.`;
   const WAIT = `${ON_HOLD} Until every one is fixed, you can't download the W-3 or record this filing. Don't file yet, and contact support before you hand out any 2026 W-2s.`;
   const NOTICE = {
-    no: `Employees haven't been told their 2026 W-2s are ready. We'll email the employees who get their W-2 online once every W-2 is off hold.`,
+    // PAY-222 part 2: with the year waiting for support, nobody has been emailed yet.
+    no: `Employees haven't been told their 2026 W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`,
+    // PAY-222 part 2 (R1): otherwise only the held employees wait for the email.
+    held: "Employees whose W-2 is on hold get the email once the hold is fixed. Everyone else has been emailed.",
     yes: `Employees already got the "your W-2 is ready" email for 2026. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`,
   };
   const banner = async (notified: boolean, today: string, waitAll: boolean) =>
@@ -307,7 +310,7 @@ describe("the filing page banner w2BlockedText", () => {
     ["2027-02-01", "They're due to employees by DUE."],
     ["2027-02-02", "They were due to employees by DUE."],
   ])("a W-2 is held, on %s: the others can go out; %s", async (today, due) => {
-    expect(await banner(false, today, false)).toBe(`${OK_TO_PRINT} ${due} ${NOTICE.no}`);
+    expect(await banner(false, today, false)).toBe(`${OK_TO_PRINT} ${due} ${NOTICE.held}`);
     expect(await banner(true, today, false)).toBe(`${OK_TO_PRINT} ${due} ${NOTICE.yes}`);
   });
 

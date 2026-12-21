@@ -1190,6 +1190,28 @@ function weekday(iso: string): string {
   );
 }
 
+/** "A", "A and B", "A, B and C". */
+function nameList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** PAY-222 part 2: before the year notice, only the held employees wait for it. */
+function w2HeldWaitText(d: W2HoldWarningData): string {
+  const names = d.employees.map((e) => e.name);
+  const get = names.length === 1 ? "gets" : "get";
+  return `We've emailed everyone whose W-2 is ready. ${nameList(names)} ${get} the email once the hold is fixed.`;
+}
+
+/** PAY-222 part 2: the held employees need paper if the hold outlasts the due date. */
+function w2HeldPaperText(d: W2HoldWarningData): string {
+  const names = nameList(d.employees.map((e) => e.name));
+  const copy = d.employees.length === 1 ? "a paper copy" : "paper copies";
+  return d.daysLeft < 0
+    ? `Give ${names} ${copy} now, even if they chose online.`
+    : `If the hold isn't cleared by ${longIsoDate(d.dueDate)}, give ${names} ${copy}, even if they chose online.`;
+}
+
 /** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */
 function w2HoldSteps(d: W2HoldWarningData): string[] {
   const year = d.taxYear;
@@ -1206,14 +1228,7 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   } else {
     const print =
       "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
-    const paper = late
-      ? "give paper copies now to employees who chose online too."
-      : `if the hold isn't cleared by ${due}, give paper copies to employees who chose online too.`;
-    steps.push(
-      d.notified
-        ? print
-        : `${print} We won't send the online notice while any W-2 is on hold, so ${paper}`,
-    );
+    steps.push(d.notified ? print : `${w2HeldWaitText(d)} ${print} ${w2HeldPaperText(d)}`);
   }
   if (!late) {
     steps.push(

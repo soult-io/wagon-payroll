@@ -219,7 +219,7 @@ async function onlineEmployee(name: string) {
 const clearMail = () => env.t.pglite.exec("DELETE FROM email_outbox");
 
 describe("guard: who gets the year notice does not change", () => {
-  it("one held W-2 holds everyone's notice and the W-3; once it clears, each employee gets one", async () => {
+  it("one held W-2 holds only its own notice and the W-3; once it clears, each employee gets one (PAY-222 part 2, R1)", async () => {
     const online = await onlineEmployee("Online Worker");
     const paper = await paperEmployee("Paper Worker");
     const held = await paperEmployee("Held Worker");
@@ -229,8 +229,12 @@ describe("guard: who gets the year notice does not change", () => {
     await clearMail();
 
     await tickAnnual(env.deps);
-    expect(await mailOf(env, "w2_available")).toEqual([]);
-    expect(await env.t.db.select().from(w2Furnishings)).toEqual([]);
+    expect((await mailOf(env, "w2_available")).map((m) => m.userId).sort()).toEqual(
+      [online.userId, paper.userId].sort(),
+    );
+    expect(
+      (await env.t.db.select().from(w2Furnishings)).map((f) => [f.employeeId, f.method]),
+    ).toEqual([[online.employeeId, "portal_notice"]]);
     const w3 = await get(env, "/api/admin/annual-forms/w3/pdf?year=2026");
     expect([w3.statusCode, w3.json()]).toEqual([
       409,

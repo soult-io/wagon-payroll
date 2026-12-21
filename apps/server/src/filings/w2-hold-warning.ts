@@ -11,7 +11,6 @@ import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifica
 import {
   figuresUnreadableText,
   formNotAvailableText,
-  hidesW2Totals,
   missingTaxConfigText,
   w2IssueText,
 } from "@payroll/shared";
@@ -131,9 +130,9 @@ async function holdDetails(
   if (owed.size === 0) return null;
   const notified = (await notifiedYears(db)).includes(year);
   const { figures, reasons } = await yearFigures(db, year);
-  // Before the year notice any blocked W-2 holds it for everyone; after it, a
-  // blocked employee who already has the W-2 holds nobody.
-  const held = figures.filter((f) => isW2Blocked(f) && (!notified || owed.has(f.employeeId)));
+  // PAY-222 part 2 (R1): a blocked W-2 holds only its own employee, so one
+  // who already has the W-2 holds nobody, before or after the year notice.
+  const held = figures.filter((f) => isW2Blocked(f) && owed.has(f.employeeId));
   if (reasons.length === 0 && held.length === 0) return null;
   return {
     status: {
@@ -150,7 +149,9 @@ async function holdDetails(
       owed: owed.size,
       notified,
     },
-    waitAll: reasons.length > 0 || figures.some((f) => f.issues.some((i) => hidesW2Totals(i.code))),
+    // R3 reconciles the readable W-2s even while one has withheld totals, so
+    // only a year-level reason leaves every W-2 unproven.
+    waitAll: reasons.length > 0,
   };
 }
 

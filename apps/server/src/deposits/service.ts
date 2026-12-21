@@ -854,7 +854,9 @@ function toLiveRow(row: TaxDepositRow): LiveDepositRow {
  */
 async function loadStateLiability(
   db: Pick<Db, "select">,
-  filter?: { state: string; year: number; quarter: number } | { year: number },
+  filter?:
+    | { state: string; year: number; quarter: number }
+    | { year: number; employeeIds?: readonly number[] },
 ): Promise<{ state: string; month: string; cents: number }[]> {
   const workState = sql<string>`(${payrollRuns.runSnapshot}#>>'{inputs,state,workState}')`;
   const month = sql<string>`to_char(date_trunc('month', ${payrollRuns.payDate})::date, 'YYYY-MM-DD')`;
@@ -870,6 +872,10 @@ async function loadStateLiability(
   } else if (filter) {
     conditions.push(sql`${payrollRuns.payDate} >= ${`${filter.year}-01-01`}`);
     conditions.push(sql`${payrollRuns.payDate} <= ${`${filter.year}-12-31`}`);
+    if (filter.employeeIds !== undefined) {
+      if (filter.employeeIds.length === 0) return [];
+      conditions.push(inArray(payrollRuns.employeeId, [...filter.employeeIds]));
+    }
   }
   const rows = await db
     .select({
@@ -888,14 +894,17 @@ async function loadStateLiability(
  * Spec 24 (PAY-116) S24-D10: issued-run state withholding per work state for
  * pay-date year `year`, in cents — the R9 reconciliation source for the W-3
  * worksheet. Category state_withholding only; runs without a work state are
- * not counted. Deposit status never enters it.
+ * not counted. Deposit status never enters it. PAY-222 part 2 (R3):
+ * `employeeIds` limits it to those employees' runs (none given: every run).
  */
 export async function stateWithholdingByYear(
   db: Pick<Db, "select">,
   year: number,
+  employeeIds?: readonly number[],
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const l of await loadStateLiability(db, { year })) {
+  const filter = employeeIds === undefined ? { year } : { year, employeeIds };
+  for (const l of await loadStateLiability(db, filter)) {
     out.set(l.state, (out.get(l.state) ?? 0) + l.cents);
   }
   return out;

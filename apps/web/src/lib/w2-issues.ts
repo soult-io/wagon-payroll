@@ -73,19 +73,16 @@ export function hasUnreadableTotals(row: Pick<W2FiguresRow, "issues">): boolean 
 
 /**
  * PAY-222: no W-2 of the year may be handed out before support is asked, the
- * ones not on hold included: the form is missing, a state's tax does not
- * match, or a W-2's totals are withheld.
+ * ones not on hold included: the form is missing or a state's tax does not
+ * match. PAY-222 part 2 (R3): a W-2 with withheld totals holds only itself;
+ * the state tax check still covers the others.
  */
 export function mustWaitForAll(list: {
   w2s: readonly Pick<W2FiguresRow, "issues">[];
   yearIssues: readonly Pick<W2Issue, "severity">[];
   formAvailable: boolean;
 }): boolean {
-  return (
-    !list.formAvailable ||
-    list.w2s.some(hasUnreadableTotals) ||
-    list.yearIssues.some((i) => i.severity === "block")
-  );
+  return !list.formAvailable || list.yearIssues.some((i) => i.severity === "block");
 }
 
 /**
@@ -137,9 +134,15 @@ export function w2BlockedText(
     next = `, so don't file yet. You can still print and hand out any ${year} W-2 that isn't on hold. ${due} to employees by ${longIsoDate(opts.dueDate)}.`;
   }
   const body = `${held}${next}`;
-  const notice = notified
-    ? `Employees already got the "your W-2 is ready" email for ${year}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`
-    : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once every W-2 is off hold.`;
+  let notice = `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+  // PAY-222 part 2 (R1): only the held employees wait for the email.
+  if (opts && !opts.waitAll) {
+    notice =
+      "Employees whose W-2 is on hold get the email once the hold is fixed. Everyone else has been emailed.";
+  }
+  if (notified) {
+    notice = `Employees already got the "your W-2 is ready" email for ${year}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`;
+  }
   return `${body} ${notice}`;
 }
 

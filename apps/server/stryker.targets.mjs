@@ -55,6 +55,9 @@ export const TARGETS = {
       // PAY-222: mock stateWithholdingByYear for a year-level tax mismatch.
       "test/pay-222-status.test.ts",
       "test/pay-222-email-copy.test.ts",
+      // PAY-222 part 2: the same mock; R3 filters it by employee.
+      "test/pay-222-p2-pr1-hold-warning.test.ts",
+      "test/pay-222-p2-pr1-reconcile.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,
