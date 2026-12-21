@@ -112,6 +112,17 @@ export function yearIssueStatesText(issues: readonly W2Issue[], capital = false)
 }
 
 /**
+ * The year notice is not recorded as sent. From STATE_ID_MIN_YEAR the notice
+ * goes out per employee (PAY-222 part 2, R1), so some employees may already
+ * have it; before that year nobody was emailed while any W-2 was held.
+ */
+function notToldText(year: number): string {
+  return year >= STATE_ID_MIN_YEAR
+    ? `Not every employee has been told their ${year} W-2 is ready. We'll email the rest who get their W-2 online once this is fixed.`
+    : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+}
+
+/**
  * Banner when any W-2 of the year is blocked (the W-3, filing and notices are
  * held). Spec 24 (PAY-116) PR-4 (I4): the last sentence depends on whether
  * the year's "your W-2 is ready" email already went out (`notified`).
@@ -131,7 +142,7 @@ export function w2BlockedText(
     const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet. You'll find the details under "W-2s that need attention" below.`;
     const notice = notified
       ? `Employees already got the "your W-2 is ready" email for ${year} and can still download their W-2s, so contact support soon.`
-      : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+      : notToldText(year);
     return `${body} ${notice}`;
   }
   const held = `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing`;
@@ -141,7 +152,7 @@ export function w2BlockedText(
     next = `, so don't file yet. You can still print and hand out any ${year} W-2 that isn't on hold. ${due} to employees by ${longIsoDate(opts.dueDate)}.`;
   }
   const body = `${held}${next}`;
-  let notice = `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+  let notice = notToldText(year);
   // PAY-222 part 2 (R1): only the held employees wait for the email.
   if (opts && !opts.waitAll) {
     notice =

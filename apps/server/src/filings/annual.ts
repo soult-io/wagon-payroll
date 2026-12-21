@@ -1779,20 +1779,7 @@ async function sendOneW2AvailableNotice(
     const consented = (await electronicW2Channel(tx, [recipient.employeeId], year)).has(
       recipient.employeeId,
     );
-    if (consented) {
-      const { inserted } = await furnishCurrent(tx, {
-        employeeId: recipient.employeeId,
-        taxYear: year,
-        figures,
-        method: "portal_notice",
-        actorId: null,
-      });
-      if (!inserted) return "skipped";
-    } else if (await yearNoticeQueued(tx, recipient.userId, year)) {
-      // Round 3 R2: no furnishing row to dedupe on — the outbox marker is
-      // the record that this recipient already got the year's notice.
-      return "skipped";
-    }
+    if (!(await recordNotice(tx, recipient, year, figures, consented))) return "skipped";
     const rendered = tplW2Available(notice.ctx, {
       taxYear: year,
       consented,
@@ -1807,6 +1794,31 @@ async function sendOneW2AvailableNotice(
     });
     return "sent";
   });
+}
+
+/**
+ * Records that this recipient is being told, or false when they already
+ * were. A consented recipient is furnished the current figures
+ * (portal_notice; false when the latest row already carries them). Round 3
+ * R2: a paper recipient has no furnishing row to dedupe on, so the outbox
+ * marker is the record that they already got the year's notice.
+ */
+async function recordNotice(
+  tx: Db,
+  recipient: NoticeRecipient,
+  year: number,
+  figures: ReadableW2Figures,
+  consented: boolean,
+): Promise<boolean> {
+  if (!consented) return !(await yearNoticeQueued(tx, recipient.userId, year));
+  const { inserted } = await furnishCurrent(tx, {
+    employeeId: recipient.employeeId,
+    taxYear: year,
+    figures,
+    method: "portal_notice",
+    actorId: null,
+  });
+  return inserted;
 }
 
 /**

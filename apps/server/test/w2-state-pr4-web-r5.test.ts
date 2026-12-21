@@ -39,7 +39,7 @@ describe("R5-1 w2BlockedText, year-level hold only (UX round 4, exact)", () => {
   it("notified false", async () => {
     const m = await issues();
     expect(m.w2BlockedText(2026, false, "Illinois and New York")).toBe(
-      `${BODY} Employees haven't been told their 2026 W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`,
+      `${BODY} Not every employee has been told their 2026 W-2 is ready. We'll email the rest who get their W-2 online once this is fixed.`,
     );
   });
 
