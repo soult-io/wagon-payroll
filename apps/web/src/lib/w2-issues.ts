@@ -118,7 +118,7 @@ export function yearIssueStatesText(issues: readonly W2Issue[], capital = false)
  */
 function notToldText(year: number): string {
   return year >= STATE_ID_MIN_YEAR
-    ? `Not every employee has been told their ${year} W-2 is ready. We'll email the rest who get their W-2 online once this is fixed.`
+    ? `Not every employee has been told their ${year} W-2 is ready. We'll email the rest who have a login once this is fixed.`
     : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
 }
 
@@ -156,7 +156,7 @@ export function w2BlockedText(
   // PAY-222 part 2 (R1): only the held employees wait for the email.
   if (opts && !opts.waitAll) {
     notice =
-      "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone who didn't choose online W-2s, or has no login, needs a printed copy from you.";
+      "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone whose Delivery shows paper needs a printed copy from you.";
   }
   if (notified) {
     notice = `Employees already got the "your W-2 is ready" email for ${year}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`;

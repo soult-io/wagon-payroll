@@ -246,11 +246,11 @@ function heldParagraph(daysLeft: number, people: [string, boolean][]): string {
 }
 
 const BEFORE =
-  "We email each employee whose W-2 is ready and who has a login. Those who chose online W-2s can download it; the others get a notice that a paper W-2 is coming. We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself by February 1, 2027.";
+  "We email each employee whose W-2 is ready and who has a login. Employees whose Delivery shows electronic can download it; the others get a notice that a paper W-2 is coming. We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself by February 1, 2027.";
 const BEFORE_END = (each: boolean) =>
-  `A W-2 on hold can't be printed, so fix the hold first. If it's fixed only on February 1, 2027, print it and give it to ${each ? "each of them" : "them"} that day, even if they chose online. If it can't be fixed in time, contact support.`;
+  `A W-2 on hold can't be printed, so fix the hold first. If it's fixed only on February 1, 2027, print it and give it to ${each ? "each of them" : "them"} that day, even if their Delivery shows electronic. If it can't be fixed in time, contact support.`;
 const LATE =
-  "We email each employee whose W-2 is ready and who has a login. We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself now.";
+  "We email each employee whose W-2 is ready and who has a login. We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself now.";
 const LATE_END = "If it can't be fixed, contact support.";
 
 describe("4. hold warning paragraph, year not notified, not waiting for all", () => {
@@ -328,7 +328,7 @@ describe("4. hold warning paragraph, year not notified, not waiting for all", ()
     [
       "1 held, login",
       [["Ann Held", true]],
-      "Ann Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if they chose online, and you print the others' copies.",
+      "Ann Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if their Delivery shows electronic; print the others' copies.",
     ],
     [
       "3 held, logins",
@@ -337,7 +337,7 @@ describe("4. hold warning paragraph, year not notified, not waiting for all", ()
         ["Bob Held", true],
         ["Cy Held", true],
       ],
-      "Ann Held, Bob Held and Cy Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if they chose online, and you print the others' copies.",
+      "Ann Held, Bob Held and Cy Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if their Delivery shows electronic; print the others' copies.",
     ],
     [
       "1 held, no login",
@@ -350,7 +350,7 @@ describe("4. hold warning paragraph, year not notified, not waiting for all", ()
         ["Ann Held", true],
         ["Bob Held", false],
       ],
-      "Ann Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if they chose online, and you print the others' copies. Bob Held has no login and should already have a W-2. Fix the hold today, then print it and give it to them.",
+      "Ann Held should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if their Delivery shows electronic; print the others' copies. Bob Held has no login and should already have a W-2. Fix the hold today, then print it and give it to them.",
     ],
     [
       "2 held, none with a login",
@@ -399,7 +399,7 @@ const web = async () =>
 
 describe("4. filing page banner", () => {
   const HELD_NOTICE =
-    "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone who didn't choose online W-2s, or has no login, needs a printed copy from you.";
+    "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone whose Delivery shows paper needs a printed copy from you.";
 
   it("year not notified, not waiting for all: ends with the held-employee notice", async () => {
     const { w2BlockedText } = await web();

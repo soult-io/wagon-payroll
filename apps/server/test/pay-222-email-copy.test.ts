@@ -112,15 +112,15 @@ const PRINT =
 // and a held employee without a login (every fixture here) is never emailed.
 const NOT_YET = "We email each employee whose W-2 is ready and who has a login.";
 const PRINT_BY = (when: string) =>
-  `We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself ${when}.`;
+  `We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself ${when}.`;
 const PAPER_BEFORE = (names: string, plural: boolean) =>
-  `${NOT_YET} Those who chose online W-2s can download it; the others get a notice that a paper W-2 is coming. ${PRINT_BY("by DUE")} ${
+  `${NOT_YET} Employees whose Delivery shows electronic can download it; the others get a notice that a paper W-2 is coming. ${PRINT_BY("by DUE")} ${
     plural
       ? `${names} have no login, so we won't email them. Fix the hold, then print the W-2s and give or mail them by DUE.`
       : `${names} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by DUE.`
   } A W-2 on hold can't be printed, so fix the hold first. If it's fixed only on DUE, print it and give it to ${
     plural ? "each of them" : "them"
-  } that day, even if they chose online. If it can't be fixed in time, contact support.`;
+  } that day, even if their Delivery shows electronic. If it can't be fixed in time, contact support.`;
 const PAPER_LATE = (names: string, plural: boolean) =>
   `${NOT_YET} ${PRINT_BY("now")} ${
     plural

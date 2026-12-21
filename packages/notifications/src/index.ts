@@ -1191,17 +1191,11 @@ function weekday(iso: string): string {
   );
 }
 
-/** "A", "A and B", "A, B and C". */
-function nameList(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
 /**
  * PAY-222 part 2: before the year notice, only the held employees wait for
  * it. The year notice goes to employees with a login only, and we never mail
- * paper, so the owner prints for everyone who didn't choose online or has no
- * login. A held employee without a login never gets our email.
+ * paper, so the owner prints for everyone whose Delivery is paper (anyone
+ * without a login included). A held employee without a login never gets our email.
  */
 function w2HeldText(d: W2HoldWarningData): string {
   const due = longIsoDate(d.dueDate);
@@ -1211,43 +1205,43 @@ function w2HeldText(d: W2HoldWarningData): string {
   const parts = ["We email each employee whose W-2 is ready and who has a login."];
   if (d.daysLeft < 0) {
     parts.push(
-      "We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself now.",
+      "We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself now.",
     );
     if (withLogin.length > 0) {
       parts.push(
-        `${nameList(withLogin)} should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if they chose online, and you print the others' copies.`,
+        `${joinLabels(withLogin)} should already have a W-2. A W-2 on hold can't be printed, so fix the hold today: we then email them if their Delivery shows electronic; print the others' copies.`,
       );
     }
     if (noLogin.length > 0) {
       parts.push(
         noLogin.length === 1
-          ? `${nameList(noLogin)} has no login and should already have a W-2. Fix the hold today, then print it and give it to them.`
-          : `${nameList(noLogin)} have no login and should already have a W-2. Fix the hold today, then print each W-2 and give it to them.`,
+          ? `${joinLabels(noLogin)} has no login and should already have a W-2. Fix the hold today, then print it and give it to them.`
+          : `${joinLabels(noLogin)} have no login and should already have a W-2. Fix the hold today, then print each W-2 and give it to them.`,
       );
     }
     parts.push("If it can't be fixed, contact support.");
     return parts.join(" ");
   }
   parts.push(
-    "Those who chose online W-2s can download it; the others get a notice that a paper W-2 is coming.",
-    `We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself by ${due}.`,
+    "Employees whose Delivery shows electronic can download it; the others get a notice that a paper W-2 is coming.",
+    `We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself by ${due}.`,
   );
   if (withLogin.length > 0) {
     const get = withLogin.length === 1 ? "gets" : "get";
     parts.push(
-      `${nameList(withLogin)} ${get} the email once the hold is fixed, but must still get a W-2 by ${due}.`,
+      `${joinLabels(withLogin)} ${get} the email once the hold is fixed, but must still get a W-2 by ${due}.`,
     );
   }
   if (noLogin.length > 0) {
     parts.push(
       noLogin.length === 1
-        ? `${nameList(noLogin)} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by ${due}.`
-        : `${nameList(noLogin)} have no login, so we won't email them. Fix the hold, then print the W-2s and give or mail them by ${due}.`,
+        ? `${joinLabels(noLogin)} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by ${due}.`
+        : `${joinLabels(noLogin)} have no login, so we won't email them. Fix the hold, then print the W-2s and give or mail them by ${due}.`,
     );
   }
   parts.push(
     "A W-2 on hold can't be printed, so fix the hold first.",
-    `If it's fixed only on ${due}, print it and give it to ${many ? "each of them" : "them"} that day, even if they chose online.`,
+    `If it's fixed only on ${due}, print it and give it to ${many ? "each of them" : "them"} that day, even if their Delivery shows electronic.`,
     "If it can't be fixed in time, contact support.",
   );
   return parts.join(" ");
