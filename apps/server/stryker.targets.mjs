@@ -58,6 +58,7 @@ export const TARGETS = {
       // PAY-222 part 2: the same mock; R3 filters it by employee.
       "test/pay-222-p2-pr1-hold-warning.test.ts",
       "test/pay-222-p2-pr1-reconcile.test.ts",
+      "test/pay-222-p2-pr1-round2.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,

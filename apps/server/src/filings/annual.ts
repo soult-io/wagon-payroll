@@ -867,12 +867,15 @@ async function w3StateSection(
   db: Pick<Db, "select">,
   year: number,
   figures: readonly ReadableW2Figures[],
-  employeeIds?: readonly number[],
+  excludeEmployeeIds?: readonly number[],
 ): Promise<W3StateSection> {
   const sums = sumStateLines(figures);
   const boxes = w3StateBoxes(sums);
   const { per } = sums;
-  const runs = await stateWithholdingByYear(db, year, employeeIds);
+  const runs =
+    excludeEmployeeIds === undefined
+      ? await stateWithholdingByYear(db, year)
+      : await stateWithholdingByYear(db, year, excludeEmployeeIds);
   for (const [state, cents] of runs) {
     if (cents !== 0 && !per.has(state)) per.set(state, { lines: 0, b16: 0, b17: 0 });
   }
@@ -903,9 +906,10 @@ async function w3StateSection(
  * issues (Spec 24 §5, one per unreconciled state). Both empty before
  * STATE_BOXES_FROM_YEAR or with no W-2s. PAY-222 part 2 (R3): the check
  * always runs — while some W-2s have withheld boxes, over the readable W-2s
- * against the issued-run state withholding of those employees only; the
- * section shown is then null (the W-3 totals are not known). With every W-2
- * readable it is the whole-year check, unchanged.
+ * against the issued-run state withholding of every employee but the
+ * withheld ones (runs of an employee with no W-2 figure still count:
+ * fail-closed, S24-D12); the section shown is then null (the W-3 totals are
+ * not known). With every W-2 readable it is the whole-year check, unchanged.
  */
 async function yearStateCheck(
   db: Pick<Db, "select">,
@@ -920,8 +924,8 @@ async function yearStateCheck(
     const stateSection = await w3StateSection(db, year, readable);
     return { stateSection, yearIssues: yearIssuesOf(stateSection) };
   }
-  const ids = readable.map((f) => f.employeeId);
-  const partial = await w3StateSection(db, year, readable, ids);
+  const withheld = figures.filter((f) => f.box1Cents === null).map((f) => f.employeeId);
+  const partial = await w3StateSection(db, year, readable, withheld);
   return { stateSection: null, yearIssues: yearIssuesOf(partial) };
 }
 
@@ -1769,7 +1773,8 @@ async function sendOneW2AvailableNotice(
   return db.transaction(async (tx) => {
     await lockEmployee(tx, recipient.employeeId);
     if (opts.yearRun && (await yearNoticeQueued(tx, recipient.userId, year))) return "skipped";
-    const figures = await employeeW2Figures(tx, recipient.employeeId, year);
+    const figures = await recipientFigures(tx, recipient.employeeId, year);
+    if (figures === null) return "skipped";
     if (figures.box1Cents === null || isW2Blocked(figures)) return "held";
     const consented = (await electronicW2Channel(tx, [recipient.employeeId], year)).has(
       recipient.employeeId,
@@ -1802,6 +1807,22 @@ async function sendOneW2AvailableNotice(
     });
     return "sent";
   });
+}
+
+/**
+ * A recipient's W-2 of the year with the render checks, or null when they
+ * have none: a recipient is anyone with an issued W-2 run in the year, and
+ * one whose runs carry no W-2 entries has no W-2 to tell them about (not a
+ * failure, so it does not stop the year from being notified).
+ */
+async function recipientFigures(
+  db: ReadDb,
+  employeeId: number,
+  year: number,
+): Promise<W2Figures | null> {
+  const own = (await w2FiguresForYear(db, year)).find((f) => f.employeeId === employeeId);
+  if (own === undefined) return null;
+  return (await withRenderChecks(db, year, [own]))[0] ?? null;
 }
 
 /** What one recipient's year notice did. */

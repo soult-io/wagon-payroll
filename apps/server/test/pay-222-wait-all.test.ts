@@ -72,7 +72,7 @@ it("the filing page gives mustWaitForAll its W-2s, year issues and form state, a
   const view = resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue");
   const src = readFileSync(view, "utf8").replace(/\s+/g, " ");
   expect(src).toContain(
-    "const waitAll = computed(() => mustWaitForAll({ w2s: w2Rows.value, yearIssues: w2YearIssues.value, formAvailable: w2FormAvailable.value, }), );",
+    "const waitAll = computed(() => mustWaitForAll({ w2s: w2Rows.value, yearIssues: w2YearIssues.value, formAvailable: w2FormAvailable.value, year: filing.value?.year, notified: w2Notified.value, }), );",
   );
   expect(src).toMatch(/w2BlockedText\([^}]*\bwaitAll \}/);
 });

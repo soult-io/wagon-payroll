@@ -293,7 +293,7 @@ describe("the filing page banner w2BlockedText", () => {
     // PAY-222 part 2: with the year waiting for support, nobody has been emailed yet.
     no: `Employees haven't been told their 2026 W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`,
     // PAY-222 part 2 (R1): otherwise only the held employees wait for the email.
-    held: "Employees whose W-2 is on hold get the email once the hold is fixed. Everyone else has been emailed.",
+    held: "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone who didn't choose online W-2s, or has no login, needs a printed copy from you.",
     yes: `Employees already got the "your W-2 is ready" email for 2026. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`,
   };
   const banner = async (notified: boolean, today: string, waitAll: boolean) =>

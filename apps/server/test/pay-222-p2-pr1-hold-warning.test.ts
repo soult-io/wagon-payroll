@@ -56,8 +56,10 @@ beforeEach(async () => {
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const NO_ONLINE = "We won't send the online notice while any W-2 is on hold";
 const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we won't send another email.`;
+// Review round (copy change): the fixtures here have no login, so the held
+// employee is never emailed; the sentence says so.
 const emailed = (name: string) =>
-  `We've emailed everyone whose W-2 is ready. ${name} gets the email once the hold is fixed.`;
+  `${name} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by February 1, 2027.`;
 
 async function body(today = "2027-01-20"): Promise<string> {
   await env.t.pglite.exec("DELETE FROM email_outbox");
@@ -142,6 +144,6 @@ describe("R6 paragraph 6 copy", () => {
     await markNotified(env, [2026]);
     const text = await body();
     expect(text).toContain(TELL_THEM);
-    expect(text).not.toContain("We've emailed everyone whose W-2 is ready.");
+    expect(text).not.toContain("We email each employee whose W-2 is ready and who has a login.");
   });
 });

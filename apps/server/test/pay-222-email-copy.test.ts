@@ -107,16 +107,26 @@ const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so t
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const PRINT =
   "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
-// PAY-222 part 2 (R1): before the year notice only the held employees wait,
-// and only they need paper if the hold outlasts the due date.
-const NOT_YET = "We've emailed everyone whose W-2 is ready.";
-const waiting = (names: string, plural: boolean) =>
-  `${NOT_YET} ${names} ${plural ? "get" : "gets"} the email once the hold is fixed. ${PRINT}`;
-const copies = (plural: boolean) => (plural ? "paper copies" : "a paper copy");
+// PAY-222 part 2 (R1): before the year notice only the held employees wait.
+// The review round's copy: the notice needs a login, we never mail paper,
+// and a held employee without a login (every fixture here) is never emailed.
+const NOT_YET = "We email each employee whose W-2 is ready and who has a login.";
+const PRINT_BY = (when: string) =>
+  `We don't mail paper W-2s, so print the W-2 of everyone who didn't choose online, or has no login, and give or mail it yourself ${when}.`;
 const PAPER_BEFORE = (names: string, plural: boolean) =>
-  `${waiting(names, plural)} If the hold isn't cleared by DUE, give ${names} ${copies(plural)}, even if they chose online.`;
+  `${NOT_YET} Those who chose online W-2s can download it; the others get a notice that a paper W-2 is coming. ${PRINT_BY("by DUE")} ${
+    plural
+      ? `${names} have no login, so we won't email them. Fix the hold, then print the W-2s and give or mail them by DUE.`
+      : `${names} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by DUE.`
+  } A W-2 on hold can't be printed, so fix the hold first. If it's fixed only on DUE, print it and give it to ${
+    plural ? "each of them" : "them"
+  } that day, even if they chose online. If it can't be fixed in time, contact support.`;
 const PAPER_LATE = (names: string, plural: boolean) =>
-  `${waiting(names, plural)} Give ${names} ${copies(plural)} now, even if they chose online.`;
+  `${NOT_YET} ${PRINT_BY("now")} ${
+    plural
+      ? `${names} have no login and should already have a W-2. Fix the hold today, then print each W-2 and give it to them.`
+      : `${names} has no login and should already have a W-2. Fix the hold today, then print it and give it to them.`
+  } If it can't be fixed, contact support.`;
 const EXTENSION =
   "If you can't get every W-2 out by DUE, you can ask the IRS for more time with Form 15397. Send it by that date. Approval isn't automatic.";
 const OPEN = "Open Tax filings and select the W-2/W-3 row for 2026 to see what's on hold.";

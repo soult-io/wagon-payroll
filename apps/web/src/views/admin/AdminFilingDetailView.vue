@@ -208,6 +208,8 @@ const waitAll = computed(() =>
     w2s: w2Rows.value,
     yearIssues: w2YearIssues.value,
     formAvailable: w2FormAvailable.value,
+    year: filing.value?.year,
+    notified: w2Notified.value,
   }),
 );
 /** Spec 24 (PAY-116): the year has W-2 state lines (boxes 15–17). */
