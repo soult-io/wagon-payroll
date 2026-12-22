@@ -49,7 +49,12 @@ import {
   type TemplateContext,
   w2Available as tplW2Available,
 } from "@payroll/notifications";
-import { electronicW2AccessThrough, formatCents, type W2Contact } from "@payroll/shared";
+import {
+  electronicW2AccessThrough,
+  formatCents,
+  type StateIdBlockCode,
+  type W2Contact,
+} from "@payroll/shared";
 import type { Db } from "../db.js";
 import { stateDepositedByYear, stateWithholdingByYear } from "../deposits/service.js";
 import {
@@ -67,7 +72,13 @@ import { AddressUnreadableError, w2EmployeeAddressAt } from "../change-requests/
 import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
-import { furnishCurrent } from "./w2-furnish-core.js";
+import {
+  furnishCurrent,
+  furnishingRows,
+  givenCopyCheck,
+  type InForceCopy,
+  latestGivenCopies,
+} from "./w2-furnish-core.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
 import {
   type Deps,
@@ -100,6 +111,7 @@ import {
   type W2StateRun,
 } from "./w2-state.js";
 import { loadW2StateRuns, loadWorkStateMoves } from "./w2-state-load.js";
+import { activeReleases, statesEverReleased } from "./w2-state-release-core.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -485,6 +497,8 @@ export interface W2FigureLine extends W2StateLine {
    * only; never in an API body), null for the EIN default or no ID.
    */
   stateIdDigest: string | null;
+  /** PAY-222 part 2: the owner chose to leave this state's number blank. */
+  released?: true;
 }
 
 /**
@@ -513,6 +527,12 @@ export type W2Figures = {
   /** Distinct issued runs in the year (box 4/6 check tolerance). */
   runCount: number;
   issues: W2Issue[];
+  /**
+   * PAY-222 part 2: the W-2 this employee was given shows a number that is
+   * blank here, and nothing else changed: it stays their W-2 (CopyFigures).
+   * The figures themselves are those of the filing.
+   */
+  inForce?: InForceCopy;
 } & (W2BoxesCents | W2BoxesWithheld) &
   W2StateFields;
 
@@ -584,6 +604,8 @@ interface StatePlanContext {
   stateIds: Record<string, StateIdSource | null>;
   /** PR-3 R3: per state, the digest of the entered ID's ciphertext (or null). */
   stateIdDigests: Record<string, string | null>;
+  /** PAY-222 part 2: the states whose number is left blank, with why; their source and digest are null. */
+  released: Map<string, StateIdBlockCode>;
 }
 
 /** Load the planner inputs of a year ≥ STATE_BOXES_FROM_YEAR; null before it. */
@@ -600,9 +622,10 @@ async function statePlanContext(
   const facts = await stateIdFacts(db, year, [...states]);
   const stateIds: Record<string, StateIdSource | null> = {};
   const stateIdDigests: Record<string, string | null> = {};
+  const released = await activeReleases(db, year, facts);
   for (const [state, fact] of Object.entries(facts)) {
-    stateIds[state] = fact.source;
-    stateIdDigests[state] = fact.digest;
+    stateIds[state] = released.has(state) ? null : fact.source;
+    stateIdDigests[state] = released.has(state) ? null : fact.digest;
   }
   return {
     year,
@@ -610,6 +633,7 @@ async function statePlanContext(
     moves: await loadWorkStateMoves(db, [...runs.keys()]),
     stateIds,
     stateIdDigests,
+    released,
   };
 }
 
@@ -632,7 +656,23 @@ function figureLine(ctx: StatePlanContext, line: W2StateLine): W2FigureLine {
     ...line,
     stateIdSource: ctx.stateIds[line.state] ?? null,
     stateIdDigest: ctx.stateIdDigests[line.state] ?? null,
+    ...(ctx.released.has(line.state) ? { released: true as const } : {}),
   };
+}
+
+/**
+ * PAY-222 part 2: a released state's missing number is a warning, not a hold.
+ * A W-2 with no tax withheld in the state is held only for a saved number that
+ * can't be printed, so its own warning is replaced only then. Any other issue
+ * of the state stays.
+ */
+function releasedIssue(issue: W2Issue, released: StatePlanContext["released"]): W2Issue {
+  const reason = issue.state === undefined ? undefined : released.get(issue.state);
+  if (issue.state === undefined || reason === undefined) return issue;
+  const cleared =
+    issue.code === "missing_state_id" ||
+    (issue.code === "missing_state_id_zero_tax" && reason !== "missing_state_id");
+  return cleared ? { code: "state_id_released", severity: "warn", state: issue.state } : issue;
 }
 
 /**
@@ -656,7 +696,7 @@ function withStateLines(
   }
   return {
     ...boxed,
-    issues: [...boxed.issues, ...plan.issues],
+    issues: [...boxed.issues, ...plan.issues.map((i) => releasedIssue(i, ctx.released))],
     stateLines: plan.lines.map((l) => figureLine(ctx, l)),
     localLines: plan.locals,
     formCount: plan.formCount,
@@ -744,9 +784,44 @@ async function figuresIn(db: ReadDb, year: number): Promise<W2Figures[]> {
     });
   }
   // Deterministic code-point sort (localeCompare is host-dependent).
-  return figures.sort((a, b) =>
+  return (await withCopiesInForce(db, year, figures)).sort((a, b) =>
     a.legalName < b.legalName ? -1 : a.legalName > b.legalName ? 1 : 0,
   );
+}
+
+/** The states whose box 15 number is blank now: released, or none on file. [] before STATE_BOXES_FROM_YEAR. */
+export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
+  return f.stateLines.filter((l) => l.stateIdSource === null).map((l) => l.state);
+}
+
+/**
+ * PAY-222 part 2: mark each W-2 whose given copy shows a number that is blank
+ * now and is otherwise the same: a corrected copy is never issued only to
+ * blank a number (federal SME ruling 2026-12-22).
+ */
+async function withCopiesInForce(
+  db: ReadDb,
+  year: number,
+  figures: W2Figures[],
+): Promise<W2Figures[]> {
+  const affected = figures.filter((f) => blankNumberStates(f).length > 0).map((f) => f.employeeId);
+  if (affected.length === 0) return figures;
+  const given = await latestGivenCopies(db, year, affected);
+  return figures.map((f) => {
+    const copy = given.get(f.employeeId);
+    if (copy === undefined || f.box1Cents === null) return f;
+    const check = givenCopyCheck(f.employeeId, year, copy, f, new Set(blankNumberStates(f)));
+    const { boxesHash } = copy;
+    if (check === "unverified") return { ...f, inForce: { boxesHash, unverified: true } };
+    return check === "kept" ? { ...f, inForce: { boxesHash } } : f;
+  });
+}
+
+/** The states whose box 15 number prints: a released number is never decrypted. */
+function numberedStates(
+  lines: readonly { state: string; stateIdSource: StateIdSource | null }[],
+): string[] {
+  return [...new Set(lines.filter((l) => l.stateIdSource !== null).map((l) => l.state))];
 }
 
 /** The six W-2 boxes as printed ("8000.00"), via formatCents only. */
@@ -1031,7 +1106,7 @@ async function withRenderChecks(
   const key = fieldKey();
   const [row] = await db.select({ ein: company.ein }).from(company).limit(1);
   const einOk = einReadable(row?.ein, key);
-  const states = [...new Set(figures.flatMap((f) => f.stateLines.map((l) => l.state)))];
+  const states = numberedStates(figures.flatMap((f) => f.stateLines));
   // A year without a bundled form prints nothing (form_not_available): only
   // readability is checked then.
   const fits = (id: string) => !hasTemplate(year, "fw2") || stateIdFitsForm(year, id);
@@ -1442,8 +1517,8 @@ export async function w2InputWithBoxes(
   );
   if (opts.requireBundledForm && !hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
   const boxes = readableBoxes((await withRenderChecks(db, year, [figures]))[0] as W2Figures);
-  const input = await w2InputFromFigures(deps, employeeId, year, boxes, (states) =>
-    resolveStateIds(db, config.encryptionKey, year, states),
+  const input = await w2InputFromFigures(deps, employeeId, year, boxes, () =>
+    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines)),
   );
   return { input, boxes };
 }
@@ -1547,12 +1622,9 @@ async function w3StateInput(
       ...local,
     };
   }
-  const id =
-    state === "X"
-      ? null
-      : ((await resolveStateIds(deps.db, deps.config.encryptionKey, year, [state])).get(state) ??
-        null);
-  return { ...boxes, box15StateId: id, ...local };
+  const numbered = state === "X" ? [] : numberedStates(figures.flatMap((f) => f.stateLines));
+  const ids = await resolveStateIds(deps.db, deps.config.encryptionKey, year, numbered);
+  return { ...boxes, box15StateId: ids.get(state) ?? null, ...local };
 }
 
 /** Assemble the W-3 transmittal PDF input (admin-only; company PII only). */
@@ -1762,23 +1834,34 @@ async function noticeContext(db: Db, config: AppConfig): Promise<NoticeContext> 
  * mail (R1). In the year run (`yearRun`) any recipient whose year notice is
  * already queued is skipped, consented ones too, so a figure change after
  * that notice goes through the w2_changed path, not a second "ready" mail.
+ * The exception: an electronic recipient with no furnishing row had only the
+ * paper courtesy notice (they agreed while their W-2 was on hold), so the
+ * legal notice is still due; its portal_notice row then stops a repeat.
+ * `onlyNew` (a year already notified) also skips anyone already given a W-2.
  */
 async function sendOneW2AvailableNotice(
   db: Db,
   recipient: NoticeRecipient,
   year: number,
   notice: NoticeContext,
-  opts: { yearRun: boolean },
+  opts: { yearRun: boolean; onlyNew?: boolean },
 ): Promise<NoticeOutcome> {
   return db.transaction(async (tx) => {
     await lockEmployee(tx, recipient.employeeId);
-    if (opts.yearRun && (await yearNoticeQueued(tx, recipient.userId, year))) return "skipped";
-    const figures = await recipientFigures(tx, recipient.employeeId, year);
-    if (figures === null) return "skipped";
-    if (figures.box1Cents === null || isW2Blocked(figures)) return "held";
     const consented = (await electronicW2Channel(tx, [recipient.employeeId], year)).has(
       recipient.employeeId,
     );
+    const given = (await furnishingRows(tx, recipient.employeeId, year)).length > 0;
+    if (opts.onlyNew && given) return "skipped";
+    const legalNoticeDue = consented && !given;
+    if (opts.yearRun && !legalNoticeDue && (await yearNoticeQueued(tx, recipient.userId, year))) {
+      return "skipped";
+    }
+    const figures = await recipientFigures(tx, recipient.employeeId, year);
+    if (figures === null) return "skipped";
+    if (figures.box1Cents === null || isW2Blocked(figures) || figures.inForce?.unverified) {
+      return "held";
+    }
     if (!(await recordNotice(tx, recipient, year, figures, consented))) return "skipped";
     const rendered = tplW2Available(notice.ctx, {
       taxYear: year,
@@ -1852,12 +1935,14 @@ async function sendYearNotices(
   db: Db,
   year: number,
   notice: NoticeContext,
+  onlyNew: boolean,
 ): Promise<{ sent: number; failed: number; held: number }> {
   const out = { sent: 0, failed: 0, held: 0 };
   for (const recipient of await w2RecipientsForYear(db, year)) {
     try {
       const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, {
         yearRun: true,
+        onlyNew,
       });
       if (outcome === "sent") out.sent += 1;
       if (outcome === "held") out.held += 1;
@@ -2006,7 +2091,9 @@ export async function myW2FormCount(
   if (!hasTemplate(year, "fw2")) return null;
   try {
     const figures = await employeeW2Figures(db, employeeId, year);
-    return figures.box1Cents !== null && !isW2Blocked(figures) ? figures.formCount : null;
+    const ready =
+      figures.box1Cents !== null && !isW2Blocked(figures) && !figures.inForce?.unverified;
+    return ready ? figures.formCount : null;
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||
@@ -2028,6 +2115,9 @@ export async function myW2FormCount(
  * furnishing in the same transaction (sendOneW2AvailableNotice). PAY-208:
  * the consented notice carries the (j)(5)(i) IMPORTANT subject; everyone
  * else gets the paper courtesy notice. Always on (not a workflow toggle).
+ * PAY-222 part 2: a notified year with a state-number release runs again, for
+ * employees who have neither a W-2 nor the notice: theirs was on hold when the
+ * year was notified, and they must still get the legal notice.
  */
 export async function sendW2AvailableNotices(
   deps: Deps,
@@ -2047,13 +2137,16 @@ export async function sendW2AvailableNotices(
 
   let sent = 0;
   for (const { year } of years) {
-    if (!isW2Available(year, today) || notified.includes(year)) continue;
+    if (!isW2Available(year, today)) continue;
+    const alreadyNotified = notified.includes(year);
+    if (alreadyNotified && (await statesEverReleased(db, year)).size === 0) continue;
     // PAY-162 / PAY-222 part 2: a year-level reason holds everyone's notice
     // (before STATE_BOXES_FROM_YEAR, any blocked W-2 still does); otherwise
     // only a blocked employee waits (R1). A later tick sends once resolved.
     if (await yearNoticeHeld(db, year)) continue;
-    const out = await sendYearNotices(db, year, notice);
+    const out = await sendYearNotices(db, year, notice, alreadyNotified);
     sent += out.sent;
+    if (alreadyNotified) continue;
     // R4: the year is notified once every W-2 of it went out — no failure,
     // no held recipient, and no blocked W-2 left (an employee without a
     // login is never a recipient, but their W-2 still holds the year).

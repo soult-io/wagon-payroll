@@ -22,38 +22,35 @@
  *   no audit row. The hash and the frozen figures never leave the server.
  */
 
-import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import { hasTemplate, renderW2AdminCopyD, renderW2EmployeePacket } from "@payroll/documents";
-import { currentEinDefaultId, decryptFrozenStateId } from "../company/state-ids.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import {
-  type Box15Resolver,
   FormNotAvailableError,
   isW2Available,
   isW2Blocked,
-  type ReadableW2Figures,
   type W2Figures,
   w2AvailableOn,
   w2InputFromFigures,
 } from "./annual.js";
-import { errorClass, FilingServiceError } from "./shared.js";
+import { FilingServiceError } from "./shared.js";
 import { onlineW2Windows } from "./w2-consent.js";
+import { frozenBox15, loadVerified, VersionNotAvailableError } from "./w2-frozen.js";
 import {
-  type FrozenFigures,
+  type CopyFigures,
+  copyHash,
   type FurnishingRow,
-  frozenFigures,
   furnishingRows,
   furnishingRowsByEmployee,
   hashVersionFor,
-  type W2HashFigures,
-  w2FiguresHash,
 } from "./w2-furnish-core.js";
 import { currentHash, type FurnishedVia } from "./w2-furnish.js";
+
+export { VersionNotAvailableError, VersionUnreadableError } from "./w2-frozen.js";
 
 interface Deps {
   db: Db;
@@ -239,7 +236,7 @@ export async function adminW2Versions(
     const current =
       isW2Blocked(f) || f.box1Cents === null
         ? null
-        : w2FiguresHash(f.employeeId, year, f as ReadableW2Figures);
+        : copyHash(f.employeeId, year, f as CopyFigures);
     const versions = versionsOf(
       rows.get(f.employeeId) ?? [],
       frozen.get(f.employeeId) ?? new Set(),
@@ -263,164 +260,6 @@ export async function adminW2Versions(
 // ---------------------------------------------------------------------------
 // Render one version
 // ---------------------------------------------------------------------------
-
-/**
- * The version is not offered: unknown n, never posted (or furnished), not
- * frozen, or outside the window (employee). Fixed message; one body per
- * audience (employee 409 w2_not_available, admin 404 not_found).
- */
-export class VersionNotAvailableError extends Error {
-  constructor() {
-    super("W-2 version not available");
-    this.name = "VersionNotAvailableError";
-  }
-}
-
-/**
- * The frozen figures failed the read-time integrity check (or a v1 row
- * carries a state line, S24-D5). Fixed message; employee 409
- * w2_not_available, admin 409 w2_version_unreadable.
- */
-export class VersionUnreadableError extends Error {
-  constructor() {
-    super("W-2 version could not be read");
-    this.name = "VersionUnreadableError";
-  }
-}
-
-/** The internal cause of an integrity failure (its class is the only thing logged). */
-class IntegrityCheckError extends Error {
-  constructor() {
-    super("integrity check failed");
-    this.name = "IntegrityCheckError";
-  }
-}
-
-/** A frozen version proven equal to its key: the figures and the entered-ID ciphertexts. */
-interface VerifiedVersion {
-  figures: FrozenFigures;
-  box15: Readonly<Record<string, string>>;
-}
-
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-/**
- * Rebuild the canonical hash input from the stored figures: jsonb keeps no
- * key order, so frozenFigures copies the allowlist and type-checks every
- * amount. Throws on a malformed value, local lines (Spec 24 emits none), or
- * a v1 (2025) row with a state line or a second form (S24-D5).
- */
-function storedFigures(stored: unknown, hashVersion: number): FrozenFigures {
-  const f = stored as Partial<Record<keyof FrozenFigures, unknown>> | null;
-  if (f === null || typeof f !== "object") throw new IntegrityCheckError();
-  if (!Array.isArray(f.stateLines) || !Array.isArray(f.localLines) || f.localLines.length > 0) {
-    throw new IntegrityCheckError();
-  }
-  const figures = frozenFigures(f as unknown as W2HashFigures);
-  if (hashVersion === 1 && (figures.stateLines.length > 0 || figures.formCount !== 1)) {
-    throw new IntegrityCheckError();
-  }
-  return figures;
-}
-
-/** The ciphertext of each entered line, each proven equal to its digest. */
-function verifiedBox15(figures: FrozenFigures, stored: unknown): Record<string, string> {
-  if (stored !== null && (typeof stored !== "object" || Array.isArray(stored))) {
-    throw new IntegrityCheckError();
-  }
-  const cts = (stored ?? {}) as Record<string, unknown>;
-  const out: Record<string, string> = {};
-  for (const l of figures.stateLines) {
-    if (l.stateIdSource !== "entered") continue;
-    const ct = cts[l.state];
-    if (typeof ct !== "string" || l.stateIdDigest === null || sha256Hex(ct) !== l.stateIdDigest) {
-      throw new IntegrityCheckError();
-    }
-    out[l.state] = ct;
-  }
-  return out;
-}
-
-/**
- * The read-time integrity check: the stored figures re-hash to the row's key
- * under the year's hash version, and every entered ID's ciphertext matches
- * its digest. Throws on any mismatch or malformed value.
- */
-function verifyFrozen(
-  row: { hashVersion: number; boxesHash: string; figures: unknown; box15Ciphertexts: unknown },
-  employeeId: number,
-  year: number,
-): VerifiedVersion {
-  if (row.hashVersion !== hashVersionFor(year)) throw new IntegrityCheckError();
-  const figures = storedFigures(row.figures, row.hashVersion);
-  if (w2FiguresHash(employeeId, year, figures) !== row.boxesHash) throw new IntegrityCheckError();
-  return { figures, box15: verifiedBox15(figures, row.box15Ciphertexts) };
-}
-
-/** Load and verify the frozen row of `v`; VersionUnreadableError (logged) on failure. */
-async function loadVerified(
-  db: ReadDb,
-  employeeId: number,
-  year: number,
-  v: W2Version,
-): Promise<VerifiedVersion> {
-  const rows = await db
-    .select({
-      hashVersion: w2FurnishedFigures.hashVersion,
-      boxesHash: w2FurnishedFigures.boxesHash,
-      figures: w2FurnishedFigures.figures,
-      box15Ciphertexts: w2FurnishedFigures.box15Ciphertexts,
-    })
-    .from(w2FurnishedFigures)
-    .where(
-      and(
-        eq(w2FurnishedFigures.employeeId, employeeId),
-        eq(w2FurnishedFigures.taxYear, year),
-        eq(w2FurnishedFigures.hashVersion, v.hashVersion),
-        eq(w2FurnishedFigures.boxesHash, v.boxesHash),
-      ),
-    )
-    .limit(1);
-  const row = rows[0];
-  if (!row) throw new VersionNotAvailableError();
-  try {
-    return verifyFrozen(row, employeeId, year);
-  } catch (err) {
-    // Fixed text + error class only: no figure, hash, ciphertext or id.
-    console.error(
-      `[filings] W-2 version: frozen figures failed the integrity check (${errorClass(err)})`,
-    );
-    throw new VersionUnreadableError();
-  }
-}
-
-/**
- * Box 15 of a frozen version: the entered ID as posted (frozen ciphertext,
- * decrypted here), the current EIN digits for the IL/NY default, else blank.
- */
-function frozenBox15(
-  deps: { db: ReadDb; config: AppConfig },
-  verified: VerifiedVersion,
-): Box15Resolver {
-  return async () => {
-    const key = deps.config.encryptionKey;
-    const out = new Map<string, string | null>();
-    let ein: string | null | undefined;
-    for (const l of verified.figures.stateLines) {
-      if (l.stateIdSource === "entered") {
-        out.set(l.state, decryptFrozenStateId(verified.box15[l.state] as string, key));
-      } else if (l.stateIdSource === "ein_default") {
-        if (ein === undefined) ein = await currentEinDefaultId(deps.db, key);
-        out.set(l.state, ein);
-      } else {
-        out.set(l.state, null);
-      }
-    }
-    return out;
-  };
-}
 
 /** January gate and bundled form, before any version or PII is read. */
 function assertRenderable(year: number, today: string): void {

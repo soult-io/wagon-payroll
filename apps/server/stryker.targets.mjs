@@ -130,7 +130,8 @@ export function strykerConfig(name) {
     // ubuntu-latest runners have 4 vCPUs.
     concurrency: 4,
     timeoutMS: 30_000,
-    dryRunTimeoutMinutes: 15,
+    // 6 of the 12 filings shards ran past 15 minutes (run 50795325117).
+    dryRunTimeoutMinutes: 40,
     tempDirName: `.stryker-tmp-${name}${suffix}`,
     cleanTempDir: "always",
     thresholds,

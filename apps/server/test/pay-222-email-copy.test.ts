@@ -103,7 +103,7 @@ async function negativeAmount(name: string): Promise<number> {
 // ------------------------------------------------------------------ the spec's sentences
 
 const SUPPORT = "If a step above says to contact support, do it today.";
-const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we won't send another email.`;
+const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`;
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const PRINT =
   "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";

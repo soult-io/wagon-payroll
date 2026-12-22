@@ -26,7 +26,7 @@ import {
   w2FurnishedFigures,
   w2Furnishings,
 } from "@payroll/db";
-import { hasTemplate, renderW2EmployeePacket } from "@payroll/documents";
+import { hasTemplate, renderW2EmployeePacket, type W2Input } from "@payroll/documents";
 import { EVENT_TYPE, w2Changed as tplW2Changed } from "@payroll/notifications";
 import { STATE_ID_MIN_YEAR } from "@payroll/shared";
 import type { Db } from "../db.js";
@@ -44,13 +44,17 @@ import {
   notifiedYears,
   readableBoxes,
   type ReadableW2Figures,
+  W2BlockedError,
   type W2Figures,
   w2AvailableOn,
   w2FiguresForYear,
+  w2InputFromFigures,
   w2InputWithBoxes,
   w2StateLinesByEmployee,
 } from "./annual.js";
 import {
+  type CopyFigures,
+  copyHash,
   electronicW2AccessThrough,
   type FurnishingRow,
   furnishingRows,
@@ -59,11 +63,18 @@ import {
   furnishingState,
   hashVersionFor,
   isCorrected,
+  latestGivenCopies,
   latestRow,
   recordFurnishing,
-  type W2HashFigures,
+  showsStateNumber,
   w2FiguresHash,
 } from "./w2-furnish-core.js";
+import {
+  frozenBox15,
+  loadVerified,
+  VersionNotAvailableError,
+  VersionUnreadableError,
+} from "./w2-frozen.js";
 import { errorClass, FilingServiceError } from "./shared.js";
 import {
   consentCoversYear,
@@ -191,7 +202,7 @@ export async function furnishAndRender(
       { requireBundledForm: true, today: localDate(new Date(), deps.config.appTz) },
     );
     if (furnishing.formerEmployee) {
-      const hash = w2FiguresHash(employeeId, year, boxes);
+      const hash = copyHash(employeeId, year, boxes);
       if (!figuresWentOnline(await furnishingRows(tx, employeeId, year), hash, year)) {
         throw new W2NotAvailableError();
       }
@@ -203,8 +214,37 @@ export async function furnishAndRender(
       method: furnishing.method,
       actorId: furnishing.actorId,
     });
-    return renderW2EmployeePacket(input, { corrected });
+    const copy = boxes.inForce
+      ? await inForceInput({ db: tx, config: deps.config }, employeeId, year, boxes.inForce)
+      : input;
+    return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/**
+ * PAY-222 part 2: the packet input of the given W-2 that stays in force, from
+ * its frozen figures and number. A copy that can't be read any more holds the
+ * W-2 (409 w2_not_ready), like any other W-2 that can't be printed.
+ */
+async function inForceInput(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  inForce: { boxesHash: string },
+): Promise<W2Input> {
+  try {
+    const verified = await loadVerified(deps.db, employeeId, year, {
+      hashVersion: hashVersionFor(year),
+      boxesHash: inForce.boxesHash,
+    });
+    const box15 = frozenBox15(deps, verified);
+    return await w2InputFromFigures(deps, employeeId, year, verified.figures, box15);
+  } catch (err) {
+    if (err instanceof VersionNotAvailableError || err instanceof VersionUnreadableError) {
+      throw new W2BlockedError([]);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -232,6 +272,7 @@ export async function markFurnishedOnPaper(
     }
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
+    if (figures.inForce?.unverified) throw new W2BlockedError([]);
     const { corrected, inserted } = await furnishCurrent(tx, {
       employeeId,
       taxYear: year,
@@ -276,7 +317,7 @@ export interface FurnishingView {
   furnishedOn: string | null;
 }
 
-/** R8 list fields for one W-2 (a blocked W-2 is never "corrected"). */
+/** R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected"). */
 function viewOf(
   f: W2Figures,
   year: number,
@@ -284,12 +325,12 @@ function viewOf(
   channel: { consented: boolean; electronicUntil: Date | null },
   appTz: string,
 ): FurnishingView {
-  const blocked = isW2Blocked(f) || f.box1Cents === null;
+  const blocked = isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
     ? furnishingState(rows, "", opts)
-    : furnishingState(rows, w2FiguresHash(f.employeeId, year, f as ReadableW2Figures), opts);
+    : furnishingState(rows, copyHash(f.employeeId, year, f as ReadableW2Figures), opts);
   const latest = state.latest;
   return {
     corrected: !blocked && state.corrected,
@@ -529,12 +570,13 @@ export async function currentHash(
   year: number,
 ): Promise<string | null> {
   const figures = await printableFigures(db, employeeId, year);
-  return figures === null ? null : w2FiguresHash(employeeId, year, figures);
+  return figures === null ? null : copyHash(employeeId, year, figures);
 }
 
 /**
  * The employee-year's figures when its W-2 can be furnished, else null (no
- * W-2, unreadable figures or config, or any block issue). Read through
+ * W-2, unreadable figures or config, any block issue, or a given copy that
+ * fails its integrity check). Read through
  * employeeW2Figures, so the PR-3 render checks (state_id_unreadable,
  * ein_unreadable, state_id_too_long) hold the correction and backfill paths
  * like every other furnishing path (round 3 H1).
@@ -554,7 +596,9 @@ async function printableFigures(
     if (err instanceof FilingServiceError && err.code === "not_found") return null;
     throw err;
   }
-  if (isW2Blocked(figures) || figures.box1Cents === null) return null;
+  if (isW2Blocked(figures) || figures.box1Cents === null || figures.inForce?.unverified) {
+    return null;
+  }
   return figures as ReadableW2Figures;
 }
 
@@ -565,20 +609,8 @@ async function printableFigures(
 export type CorrectionFollowUp = "w2_changed_notice_sent" | "w2_paper_correction_needed";
 
 /** True when the year's W-2/W-3 was marked filed with SSA. */
-async function w2w3Filed(db: Pick<Db, "select">, year: number): Promise<boolean> {
-  const rows = await db
-    .select({ id: taxFilings.id })
-    .from(taxFilings)
-    .where(
-      and(
-        eq(taxFilings.formType, "w2_w3"),
-        eq(taxFilings.year, year),
-        eq(taxFilings.quarter, 0),
-        eq(taxFilings.status, "filed"),
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
+export async function w2w3Filed(db: Pick<Db, "select">, year: number): Promise<boolean> {
+  return (await filedW2Years(db)).has(year);
 }
 
 /**
@@ -669,7 +701,7 @@ async function postCorrectionOnline(
     former: boolean;
     paperToo: boolean;
     taxYear: number;
-    figures: W2HashFigures;
+    figures: CopyFigures;
     today: string;
   },
 ): Promise<boolean> {
@@ -724,7 +756,7 @@ export async function furnishCorrectionIfNeeded(
   if (rows.length === 0 || (await w2w3Filed(tx, taxYear))) return null;
   const figures = await printableFigures(tx, employeeId, taxYear);
   if (figures === null) return null;
-  const hash = w2FiguresHash(employeeId, taxYear, figures);
+  const hash = copyHash(employeeId, taxYear, figures);
   const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
   const employee = found[0];
   if (employee?.employmentType !== "w2") return null;
@@ -1067,39 +1099,56 @@ export interface FurnishedStateCount {
   employees: number;
 }
 
+/** Given W-2s with a state's line: all of them, and those with that state's number left blank. */
+export interface FurnishedStateCounts {
+  furnished: FurnishedStateCount[];
+  furnishedBlank: FurnishedStateCount[];
+}
+
 /**
- * Spec 24 (PAY-116) PR-4 (carry-over f): per unfiled w2_w3 tax year from
+ * Spec 24 (PAY-116) PR-4 (carry-over f): per w2_w3 tax year from
  * STATE_ID_MIN_YEAR with any furnishing row, and per state on those
  * employees' current W-2 lines, the number of distinct furnished employees
  * whose W-2 has a line for that state. Counts only — no names, no ids.
- * A filed year is left out (its state IDs can no longer change). A year
- * whose state lines cannot be planned is skipped with a fixed-message log
- * (the other years still count); a database error on the furnishing or
- * filing reads propagates. Sorted by state code (code-point), then year.
+ * A filed year is left out (its state IDs can no longer change), except that
+ * `furnishedBlank` keeps its released states (PAY-222 part 2: those employees
+ * need a Form W-2c once the number arrives). A year whose state lines cannot
+ * be planned is skipped with a fixed-message log (the other years still
+ * count); a database error on the furnishing or filing reads propagates.
+ * Sorted by state code (code-point), then year.
  */
 export async function furnishedStateCounts(
   db: Pick<Db, "select" | "selectDistinct">,
-): Promise<FurnishedStateCount[]> {
-  const out: FurnishedStateCount[] = [];
-  for (const [taxYear, ids] of await furnishedByOpenYear(db)) {
-    out.push(...(await stateCountsForYear(db, taxYear, ids)));
+): Promise<FurnishedStateCounts> {
+  const out: FurnishedStateCounts = { furnished: [], furnishedBlank: [] };
+  const filed = await filedW2Years(db);
+  for (const [taxYear, ids] of await furnishedByYear(db)) {
+    const counts = await stateCountsForYear(db, taxYear, ids, filed.has(taxYear));
+    out.furnished.push(...counts.furnished);
+    out.furnishedBlank.push(...counts.furnishedBlank);
   }
-  return out.sort(
-    (a, b) =>
-      (a.stateCode < b.stateCode ? -1 : a.stateCode > b.stateCode ? 1 : 0) || a.taxYear - b.taxYear,
-  );
+  const byStateThenYear = (a: FurnishedStateCount, b: FurnishedStateCount) =>
+    (a.stateCode < b.stateCode ? -1 : a.stateCode > b.stateCode ? 1 : 0) || a.taxYear - b.taxYear;
+  out.furnished.sort(byStateThenYear);
+  out.furnishedBlank.sort(byStateThenYear);
+  return out;
 }
 
-/** Furnished employee ids per unfiled tax year from STATE_ID_MIN_YEAR. */
-async function furnishedByOpenYear(
-  db: Pick<Db, "select" | "selectDistinct">,
-): Promise<Map<number, Set<number>>> {
+/** Furnished employee ids per tax year from STATE_ID_MIN_YEAR. */
+async function furnishedByYear(db: Pick<Db, "selectDistinct">): Promise<Map<number, Set<number>>> {
   const byYear = new Map<number, Set<number>>();
   const furnished = await db
     .selectDistinct({ employeeId: w2Furnishings.employeeId, taxYear: w2Furnishings.taxYear })
     .from(w2Furnishings)
     .where(gte(w2Furnishings.taxYear, STATE_ID_MIN_YEAR));
-  if (furnished.length === 0) return byYear;
+  for (const r of furnished) {
+    byYear.set(r.taxYear, (byYear.get(r.taxYear) ?? new Set()).add(r.employeeId));
+  }
+  return byYear;
+}
+
+/** The tax years whose W-2/W-3 is marked filed with SSA. */
+export async function filedW2Years(db: Pick<Db, "select">): Promise<Set<number>> {
   const filed = await db
     .select({ year: taxFilings.year })
     .from(taxFilings)
@@ -1110,34 +1159,41 @@ async function furnishedByOpenYear(
         eq(taxFilings.status, "filed"),
       ),
     );
-  const filedYears = new Set(filed.map((f) => f.year));
-  for (const r of furnished) {
-    if (filedYears.has(r.taxYear)) continue;
-    byYear.set(r.taxYear, (byYear.get(r.taxYear) ?? new Set()).add(r.employeeId));
-  }
-  return byYear;
+  return new Set(filed.map((f) => f.year));
 }
 
-/** Per state, how many of `ids` have a W-2 line for it in `taxYear`; [] when the year cannot be planned. */
+/** The counts of one year over `ids`; none when the year cannot be planned. */
 async function stateCountsForYear(
   db: Pick<Db, "select">,
   taxYear: number,
   ids: ReadonlySet<number>,
-): Promise<FurnishedStateCount[]> {
+  filed: boolean,
+): Promise<FurnishedStateCounts> {
   let lines: Awaited<ReturnType<typeof w2StateLinesByEmployee>>;
   try {
     lines = await w2StateLinesByEmployee(db, taxYear);
   } catch {
     console.warn("[state-ids] furnished: one year's W-2 state lines could not be planned");
-    return [];
+    return { furnished: [], furnishedBlank: [] };
   }
-  const perState = new Map<string, number>();
+  const given = await latestGivenCopies(db, taxYear, [...ids]);
+  const all = new Map<string, number>();
+  const blank = new Map<string, number>();
+  const add = (counts: Map<string, number>, state: string) =>
+    counts.set(state, (counts.get(state) ?? 0) + 1);
   for (const id of ids) {
-    for (const state of new Set((lines.get(id) ?? []).map((l) => l.state))) {
-      perState.set(state, (perState.get(state) ?? 0) + 1);
+    const copy = given.get(id);
+    // One line per state: the planner never repeats a state.
+    for (const { state, released } of lines.get(id) ?? []) {
+      if (!filed) add(all, state);
+      // A copy that was not frozen counts as having the number on it.
+      const isBlank = copy !== undefined && !showsStateNumber(copy, state);
+      if (isBlank && (!filed || released)) add(blank, state);
     }
   }
-  return [...perState].map(([stateCode, employees]) => ({ stateCode, taxYear, employees }));
+  const rows = (counts: Map<string, number>) =>
+    [...counts].map(([stateCode, employees]) => ({ stateCode, taxYear, employees }));
+  return { furnished: rows(all), furnishedBlank: rows(blank) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1231,7 +1287,7 @@ async function paperHandedOn(
   config: AppConfig,
 ): Promise<string | null> {
   if (figures === undefined || isW2Blocked(figures) || figures.box1Cents === null) return null;
-  const hash = w2FiguresHash(employeeId, year, figures as ReadableW2Figures);
+  const hash = copyHash(employeeId, year, figures as ReadableW2Figures);
   const version = hashVersionFor(year);
   const rows = (await furnishingRows(db, employeeId, year)).filter(
     (r) => r.method === "paper_handed" && r.boxesHash === hash && r.hashVersion === version,

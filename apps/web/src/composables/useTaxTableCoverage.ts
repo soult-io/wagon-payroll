@@ -7,7 +7,7 @@
  * as the dashboard's local-tax check). The email alert does not depend on it.
  */
 
-import { stateName } from "@payroll/shared";
+import { joinLabels, stateName } from "@payroll/shared";
 import { computed, ref } from "vue";
 import { adminPayrollApi, type TaxTableCoverageResponse } from "../lib/api";
 
@@ -18,12 +18,6 @@ export interface MissingTaxTablesLine {
   text: string;
   /** The year is the server's current year: payroll is on hold now. */
   onHold: boolean;
-}
-
-/** "A", "A and B", "A, B and C" (no serial comma), as the notification emails join lists. */
-function joinLabels(labels: readonly string[]): string {
-  if (labels.length <= 1) return labels[0] ?? "";
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
 }
 
 const RATES = "(the yearly rates used to work out paycheck taxes)";

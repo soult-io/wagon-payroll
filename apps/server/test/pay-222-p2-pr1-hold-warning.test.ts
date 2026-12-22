@@ -55,7 +55,7 @@ beforeEach(async () => {
 
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const NO_ONLINE = "We won't send the online notice while any W-2 is on hold";
-const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we won't send another email.`;
+const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`;
 // Review round (copy change): the fixtures here have no login, so the held
 // employee is never emailed; the sentence says so.
 const emailed = (name: string) =>

@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures, w2Furnishings } from "@payroll/db";
+import type { GivenCopy } from "@payroll/shared";
 import { storedEnteredStateIds } from "../company/state-ids.js";
 import type { Db } from "../db.js";
 import { worksheetHash } from "./shared.js";
@@ -158,6 +159,31 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
     // Spec 24 emits no local lines; PAY-171 extends the canonical object.
     localLines: [],
   });
+}
+
+/**
+ * PAY-222 part 2: the figures of the employee's copy. `inForce`: a box 15
+ * number is blank now (released, or no number on file and no tax withheld),
+ * but the W-2 this employee was given shows it and nothing else changed, so
+ * that given version (its hash) stays their W-2. The filing itself (W-3, figures as filed, Copy D) ignores it.
+ */
+export interface CopyFigures extends W2HashFigures {
+  inForce?: InForceCopy | undefined;
+}
+
+/**
+ * The given version that stays the employee's W-2. `unverified`: its frozen
+ * figures fail their hash, so nobody can tell whether a correction is due.
+ * It is then neither corrected, printed nor recorded as given (fail closed).
+ */
+export interface InForceCopy {
+  boxesHash: string;
+  unverified?: true;
+}
+
+/** The hash of the W-2 the employee should hold: the version in force, else the current figures. */
+export function copyHash(employeeId: number, taxYear: number, f: CopyFigures): string {
+  return f.inForce?.boxesHash ?? w2FiguresHash(employeeId, taxYear, f);
 }
 
 export interface FurnishingRef {
@@ -531,6 +557,107 @@ function boxesOf(f: W2BoxesCents): W2BoxesCents {
   };
 }
 
+/** The latest W-2 given to an employee, as frozen; `figures` null: they fail their hash. */
+export interface GivenW2 {
+  boxesHash: string;
+  figures: FrozenFigures | null;
+}
+
+/** The stored figures when they still re-hash to their key, else null. */
+function provenFigures(employeeId: number, taxYear: number, row: GivenRow): FrozenFigures | null {
+  try {
+    const figures = frozenFigures(row.figures as W2HashFigures);
+    return w2FiguresHash(employeeId, taxYear, figures) === row.boxesHash ? figures : null;
+  } catch {
+    return null;
+  }
+}
+
+interface GivenRow {
+  boxesHash: string;
+  figures: unknown;
+}
+
+/**
+ * PAY-222 part 2: per employee, the latest furnished W-2 of the year (highest
+ * id, any method) with its frozen figures. An employee is left out when none
+ * was given, or when it was not frozen under the year's hash version. Frozen
+ * figures that no longer match their key are null, and a fixed line is
+ * logged. Nothing is decrypted.
+ */
+export async function latestGivenCopies(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  employeeIds: readonly number[],
+): Promise<Map<number, GivenW2>> {
+  const out = new Map<number, GivenW2>();
+  const given = await furnishingRowsByEmployee(db, employeeIds, taxYear);
+  if (given.size === 0) return out;
+  const frozen = await db
+    .select({
+      employeeId: w2FurnishedFigures.employeeId,
+      boxesHash: w2FurnishedFigures.boxesHash,
+      figures: w2FurnishedFigures.figures,
+    })
+    .from(w2FurnishedFigures)
+    .where(
+      and(
+        inArray(w2FurnishedFigures.employeeId, [...given.keys()]),
+        eq(w2FurnishedFigures.taxYear, taxYear),
+        eq(w2FurnishedFigures.hashVersion, hashVersionFor(taxYear)),
+      ),
+    );
+  for (const [employeeId, rows] of given) {
+    const latest = latestRow(rows);
+    const row = frozen.find(
+      (f) => f.employeeId === employeeId && f.boxesHash === latest?.boxesHash,
+    );
+    if (row === undefined || latest?.hashVersion !== hashVersionFor(taxYear)) continue;
+    const figures = provenFigures(employeeId, taxYear, row);
+    if (figures === null) {
+      // Fixed text only: no figure, hash, year or id.
+      console.error("[filings] W-2 given copy: frozen figures failed the integrity check");
+    }
+    out.set(employeeId, { boxesHash: row.boxesHash, figures });
+  }
+  return out;
+}
+
+/** The given W-2 shows an account number for `state`; also true when it can't be checked. */
+export function showsStateNumber(given: GivenW2, state: string): boolean {
+  if (given.figures === null) return true;
+  return given.figures.stateLines.some((l) => l.state === state && l.stateIdSource !== null);
+}
+
+/** The figures with these states' box 15 numbers left out. */
+function withoutNumbers(f: W2HashFigures, states: ReadonlySet<string>): W2HashFigures {
+  return {
+    ...f,
+    stateLines: f.stateLines.map((l) =>
+      states.has(l.state) ? { ...l, stateIdSource: null, stateIdDigest: null } : l,
+    ),
+  };
+}
+
+/**
+ * What the employee's given W-2 is next to `current` with the numbers of
+ * `states` left out (GivenCopy). "unverified": its figures fail their hash and
+ * it is not provably the blank copy of `current`.
+ */
+export function givenCopyCheck(
+  employeeId: number,
+  taxYear: number,
+  given: GivenW2 | undefined,
+  current: W2HashFigures,
+  states: ReadonlySet<string>,
+): GivenCopy | "unverified" {
+  if (given === undefined) return "none";
+  const hash = (f: W2HashFigures) => w2FiguresHash(employeeId, taxYear, withoutNumbers(f, states));
+  if (given.figures === null) return given.boxesHash === hash(current) ? "blank" : "unverified";
+  if (![...states].some((s) => showsStateNumber(given, s))) return "blank";
+  return hash(given.figures) === hash(current) ? "kept" : "changed";
+}
+
 /**
  * Insert one furnishing event for `figures`. The hash is computed here, so
  * the row's hash and the frozen figures cannot disagree. PAY-223: the
@@ -542,27 +669,31 @@ function boxesOf(f: W2BoxesCents): W2BoxesCents {
  * Returns true when a furnishing row was written. The caller holds the
  * employee lock and read the figures in the same transaction (R10), so the
  * read-then-insert cannot race. FrozenFiguresRaceError when an entered
- * state ID changed since the figures were read.
+ * state ID changed since the figures were read. PAY-222 part 2: a version in
+ * force is already frozen (its number may be gone from the company's rows),
+ * so only the furnishing row is written, with that version's hash.
  */
 export async function recordFurnishing(
   tx: Pick<Db, "select" | "insert">,
   row: {
     employeeId: number;
     taxYear: number;
-    figures: W2HashFigures;
+    figures: CopyFigures;
     corrected: boolean;
     method: FurnishMethod;
     actorId: string | null;
   },
 ): Promise<boolean> {
-  const boxesHash = w2FiguresHash(row.employeeId, row.taxYear, row.figures);
-  await freezeFigures(tx, {
-    employeeId: row.employeeId,
-    taxYear: row.taxYear,
-    figures: row.figures,
-    boxesHash,
-    source: "furnishing",
-  });
+  const boxesHash = copyHash(row.employeeId, row.taxYear, row.figures);
+  if (row.figures.inForce === undefined) {
+    await freezeFigures(tx, {
+      employeeId: row.employeeId,
+      taxYear: row.taxYear,
+      figures: row.figures,
+      boxesHash,
+      source: "furnishing",
+    });
+  }
   const last = await tx
     .select({ boxesHash: w2Furnishings.boxesHash })
     .from(w2Furnishings)
@@ -600,12 +731,12 @@ export async function furnishCurrent(
   row: {
     employeeId: number;
     taxYear: number;
-    figures: W2HashFigures;
+    figures: CopyFigures;
     method: FurnishMethod;
     actorId: string | null;
   },
 ): Promise<{ corrected: boolean; inserted: boolean }> {
-  const hash = w2FiguresHash(row.employeeId, row.taxYear, row.figures);
+  const hash = copyHash(row.employeeId, row.taxYear, row.figures);
   const corrected = isCorrected(
     await furnishingRows(tx, row.employeeId, row.taxYear),
     hash,

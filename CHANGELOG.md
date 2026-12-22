@@ -6,6 +6,19 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Send W-2s without a state account number you don't have yet (PAY-222)** — a
+  W-2 on hold only because a state's account number is missing or can't be
+  printed no longer has to stay on hold. For tax year 2026 and later, you can
+  choose to send that year's W-2s with the state's number left blank in box 15.
+  The state's wages and tax still show, and you can then download the W-3 and
+  mark the W-2/W-3 as filed. W-2s you already gave out with the number on them
+  stay as they are. If you add the number before you file with SSA, the app
+  makes corrected W-2s. The app can't add the number after you mark the year as
+  filed. The W-2 reminder emails, which stop 30 days after the due date, also
+  tell admins when a number is still missing.
+
 ## [1.36.0] - 2026-12-20
 
 ### Added

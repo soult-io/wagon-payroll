@@ -53,10 +53,13 @@ export function w3WorksheetLines(w: WorksheetW3): WorksheetLine[] {
 type RowLines = { stateLines: readonly Pick<W2StateLineRow, "state" | "stateIdSource">[] };
 
 /** Distinct states of the rows' W-2 lines, in code-point order (localeCompare is banned). */
-function lineStates(rows: readonly RowLines[]): string[] {
+export function lineStates(rows: readonly RowLines[]): string[] {
   const states = new Set(rows.flatMap((r) => r.stateLines.map((l) => l.state)));
   return [...states].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
+
+/** For a state whose number is blank now but shows on a W-2 already given. */
+export const KEPT_W2S_STAY = "W-2s you already gave out with the number on them stay as they are.";
 
 /**
  * Carry-over e: the state W-3 box 15 prints without an account number — every
@@ -70,10 +73,14 @@ export function box15MissingIdState(rows: readonly RowLines[]): string | null {
   return missing ? (states[0] ?? null) : null;
 }
 
-/** Warning in the W-3 card and the Mark as filed dialog (carry-over e). */
-export function box15MissingIdText(state: string): string {
+/**
+ * Warning in the W-3 card and the Mark as filed dialog (carry-over e). `kept`:
+ * a W-2 already given still shows a number for the state.
+ */
+export function box15MissingIdText(state: string, kept = false): string {
   const name = stateName(state);
-  return `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file. That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+  const text = `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file. That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+  return kept ? `${text} ${KEPT_W2S_STAY}` : text;
 }
 
 /** A saved (or about to be saved) state ID row: its state and first tax year. */
@@ -144,12 +151,6 @@ export function stateIdChangeText(n: number, years: string, state: string): stri
     return `1 employee already has their ${years} W-2 with your ${name} account number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. ${same}`;
   }
   return `${n} employees already have their ${years} W-2 with your ${name} account number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. ${same}`;
-}
-
-/** Added to the remove confirm when W-2s with this number were given out (n ≥ 1). */
-export function stateIdRemoveText(n: number, years: string, state: string): string {
-  const who = n === 1 ? "1 employee already has their" : `${n} employees already have their`;
-  return `${who} ${years} W-2 with this number on it. If you remove it, those W-2s will need correcting, and any that show ${stateName(state)} tax withheld go on hold until you add a number again.`;
 }
 
 /** Toast body after a save that matched the stored number (`unchanged: true`). */

@@ -7,7 +7,7 @@
  * non-2xx so views can toast uniformly.
  */
 
-import type { W2IssueCode } from "@payroll/shared";
+import type { StateNumberGiven, W2IssueCode } from "@payroll/shared";
 
 // ---------------------------------------------------------------------------
 // DTO types (mirror server responses)
@@ -556,11 +556,17 @@ export interface StateIdDefault {
   source: "ein_default";
 }
 
-export interface StateIdNeeded {
-  stateCode: string;
-  taxYear: number;
-  reason: "tax_withheld" | "wages_only";
-}
+export type StateIdNeeded = { stateCode: string; taxYear: number } & (
+  | { reason: "tax_withheld" | "wages_only" }
+  | {
+      /** PAY-222 part 2: the owner sent the year's W-2s with this number left blank. */
+      reason: "released";
+      /** The year's W-2/W-3 is marked filed. */
+      filed: boolean;
+      /** Released employees with no W-2 on record (count only); null = could not be counted. */
+      releasedNoRecord: number | null;
+    }
+);
 
 /** Spec 24 (PAY-116) PR-4: employees already given a W-2 with a state's line (count only). */
 export interface StateIdFurnished {
@@ -575,6 +581,12 @@ export interface StateIdList {
   needed: StateIdNeeded[];
   /** PR-4: per unfiled tax year, how many employees already hold a W-2 with that state. */
   furnished: StateIdFurnished[];
+  /** PAY-222 part 2: the part of `furnished` whose latest given copy has the number blank. */
+  furnishedBlank: StateIdFurnished[];
+  /** PAY-222 part 2: saved numbers the server can't read. */
+  unreadable: { stateCode: string; fromTaxYear: number }[];
+  /** PAY-222 part 2: a company EIN is saved (the IL and NY default). */
+  hasEin: boolean;
 }
 
 export interface AuthEventRow {
@@ -1536,6 +1548,12 @@ export interface W2FiguresRow {
   furnishedOn: string | null;
 }
 
+/** PAY-222 part 2: W-2s taken off hold by a release, and W-2s of the year still on hold. */
+export interface W2ReleaseResult {
+  released: number;
+  stillHeld: number;
+}
+
 /** PAY-217 — one former employee who can still get the year's W-2 online (admin list). */
 export interface FormerEmployeeW2Access {
   employeeId: number;
@@ -1713,7 +1731,12 @@ export const adminFilingsApi = {
       undeliveredNotices: { employeeId: number; legalName: string; failedOn: string }[];
       /** PAY-217 — former employees who can still get this W-2 online. */
       formerEmployeeAccess: FormerEmployeeW2Access[];
+      /** PAY-222 part 2: W-2s with a blank or held number whose given copy shows it. */
+      stateNumberGiven: StateNumberGiven[];
     }>(`/api/admin/annual-forms/w2?year=${year}`),
+  // PAY-222 part 2: send the year's W-2s held only for this state's account number, number blank
+  w2ReleaseStateId: (year: number, state: string) =>
+    post<W2ReleaseResult>(`/api/admin/annual-forms/w2/${year}/state-id-releases`, { state }),
   w2PdfUrl: (employeeId: number, year: number) =>
     `/api/admin/annual-forms/w2/${employeeId}/pdf?year=${year}`,
   w2PrintPacketUrl: (employeeId: number, year: number) =>

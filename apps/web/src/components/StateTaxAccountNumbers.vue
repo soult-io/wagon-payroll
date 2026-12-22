@@ -34,23 +34,16 @@ import {
   STATE_NAMES,
   stateName,
 } from "@payroll/shared";
-import {
-  ApiError,
-  adminSettingsApi,
-  type StateIdList,
-  type StateIdNeeded,
-  type StateIdRow,
-} from "../lib/api";
+import { ApiError, adminSettingsApi, type StateIdList, type StateIdRow } from "../lib/api";
 import { useNotify } from "../composables/useNotify";
 import {
-  affectedEmployees,
-  affectedYearsText,
-  nextRowYear,
-  STATE_ID_CHANGE_HEADER,
-  stateIdChangeText,
-  stateIdRemoveText,
-  stateIdUnchangedText,
-} from "../lib/w2-filing";
+  earliestNeededYear,
+  releasedYearRefusedText,
+  stateIdRemoveParagraphs,
+  stateIdSaveConfirm,
+  stillNeeded,
+} from "../lib/state-id-copy";
+import { nextRowYear, type StateIdTarget, stateIdUnchangedText } from "../lib/w2-filing";
 
 const notify = useNotify();
 const confirm = useConfirm();
@@ -137,16 +130,24 @@ function usedFor(row: StateIdRow): string {
   return last === row.fromTaxYear ? `${row.fromTaxYear}` : `${row.fromTaxYear}–${last}`;
 }
 
-function errorText(err: unknown, action: "save" | "remove", state: string): string {
+/** 409 state_id_year_filed: the change would reach W-2s of a year marked filed. */
+function yearFiledText(err: ApiError, action: "save" | "remove", target: StateIdTarget): string {
+  const name = stateName(target.stateCode);
+  const year = err.body?.firstOpenYear;
+  const open = typeof year === "number" ? String(year) : "the first year you haven't filed yet";
+  if (action === "remove") {
+    return `This number is saved for a year you've already marked as filed, so it can't be removed. If ${name} gave you a new number, add it from ${open}.`;
+  }
+  const released = list.value ? releasedYearRefusedText(list.value, target, open) : null;
+  return (
+    released ??
+    `This number is already on W-2s you've marked as filed, so it can't change for those years. If ${name} gave you a new number, set "Use from tax year" to ${open} and save again.`
+  );
+}
+
+function errorText(err: unknown, action: "save" | "remove", target: StateIdTarget): string {
   if (err instanceof ApiError) {
-    if (err.code === "state_id_year_filed") {
-      const name = stateName(state);
-      const year = err.body?.firstOpenYear;
-      const open = typeof year === "number" ? String(year) : "the first year you haven't filed yet";
-      return action === "save"
-        ? `This number is already on W-2s you've marked as filed, so it can't change for those years. If ${name} gave you a new number, set "Use from tax year" to ${open} and save again.`
-        : `This number is on W-2s you've already marked as filed, so it can't be removed. If ${name} gave you a new number, add it from ${open}.`;
-    }
+    if (err.code === "state_id_year_filed") return yearFiledText(err, action, target);
     if (err.code === "invalid_body" && Array.isArray(err.details)) {
       const custom = (err.details as { code?: string; message?: string }[]).find(
         (d) => d.code === "custom" && d.message,
@@ -156,17 +157,6 @@ function errorText(err: unknown, action: "save" | "remove", state: string): stri
     }
   }
   return notify.errorMessage(err);
-}
-
-/** PR-4: employees (and years) whose given-out W-2 a change at state + year would correct. */
-function affected(state: string, year: number): { n: number; years: string } {
-  const furnished = list.value?.furnished ?? [];
-  const rows = list.value?.stateIds ?? [];
-  const target = { stateCode: state, fromTaxYear: year };
-  return {
-    n: affectedEmployees(furnished, rows, target),
-    years: affectedYearsText(furnished, rows, target),
-  };
 }
 
 function save() {
@@ -182,19 +172,31 @@ function save() {
     return;
   }
   fieldError.value = "";
-  const { n, years } = affected(state, year);
-  if (n === 0) {
+  const ask = list.value
+    ? stateIdSaveConfirm(list.value, { stateCode: state, fromTaxYear: year })
+    : null;
+  if (!ask) {
     void put(state, year);
     return;
   }
   confirm.require({
-    header: STATE_ID_CHANGE_HEADER,
-    message: stateIdChangeText(n, years, state),
+    header: ask.header,
+    message: ask.paragraphs.join("\n\n"),
     icon: "pi pi-exclamation-triangle",
-    rejectProps: { label: "Keep the current number", severity: "secondary", text: true },
+    rejectProps: { label: "Cancel", severity: "secondary", text: true },
     acceptProps: { label: "Save and correct W-2s", severity: "warn" },
     accept: () => put(state, year),
   });
+}
+
+/** The year was filed after the page loaded its list: the refusal text reads the new list. */
+async function refreshIfYearFiled(err: unknown): Promise<void> {
+  if (!(err instanceof ApiError) || err.code !== "state_id_year_filed") return;
+  try {
+    list.value = await adminSettingsApi.stateIds();
+  } catch {
+    // Keep the list we have; the refusal itself still shows.
+  }
 }
 
 async function put(state: string, year: number) {
@@ -215,7 +217,8 @@ async function put(state: string, year: number) {
     }
     await load();
   } catch (err) {
-    saveError.value = errorText(err, "save", state);
+    await refreshIfYearFiled(err);
+    saveError.value = errorText(err, "save", { stateCode: state, fromTaxYear: year });
   } finally {
     saving.value = false;
   }
@@ -223,11 +226,10 @@ async function put(state: string, year: number) {
 
 function askRemove(row: StateIdRow) {
   const name = stateName(row.stateCode);
-  const { n, years } = affected(row.stateCode, row.fromTaxYear);
-  const given = n > 0 ? ` ${stateIdRemoveText(n, years, row.stateCode)}` : "";
+  if (!list.value) return;
   confirm.require({
     header: `Remove ${name} account number?`,
-    message: `Remove ${name} number ${row.idMasked} (used from ${row.fromTaxYear})? You won't be able to see the full number again, so you'd need to type it in again to add it back. W-2s that show ${name} tax withheld can't be made without a number.${given}`,
+    message: stateIdRemoveParagraphs(list.value, row).join("\n\n"),
     icon: "pi pi-exclamation-triangle",
     rejectProps: { label: "Keep it", severity: "secondary", text: true },
     acceptProps: { label: "Remove number", severity: "danger" },
@@ -245,7 +247,7 @@ async function remove(row: StateIdRow) {
     );
     await load();
   } catch (err) {
-    notify.error(new Error(errorText(err, "remove", row.stateCode)), "Could not remove it");
+    notify.error(new Error(errorText(err, "remove", row)), "Could not remove it");
   } finally {
     removing.value = null;
   }
@@ -262,22 +264,23 @@ function useDifferent(state: string) {
   void focusNumber();
 }
 
-/** "Add number" on a still-needed notice: the earliest needed year of that state. */
-function addNeeded(n: StateIdNeeded) {
-  const years = (list.value?.needed ?? [])
-    .filter((x) => x.stateCode === n.stateCode)
-    .map((x) => x.taxYear);
-  stateCode.value = n.stateCode;
-  fromTaxYear.value = Math.min(...years);
+/** "Add number" on a still-needed notice: the state's earliest needed year still open. */
+function addNeeded(state: string) {
+  const year = earliestNeededYear(list.value?.needed ?? [], state);
+  if (year === null) return;
+  stateCode.value = state;
+  fromTaxYear.value = year;
   void focusNumber();
 }
 
-function neededText(n: StateIdNeeded): string {
-  const state = stateName(n.stateCode);
-  return n.reason === "tax_withheld"
-    ? `Add your ${state} account number. Your ${n.taxYear} W-2s show ${state} tax withheld, and we can't make those W-2s until the number is on file.`
-    : `Your ${n.taxYear} W-2s show ${state} wages but no ${state} tax withheld. They'll print without a ${state} account number unless you add one. If ${state} gave you a number, add it below.`;
-}
+/** The "Still needed" entries with their text. */
+const neededItems = computed(() =>
+  (list.value?.needed ?? []).map((n) => ({
+    key: `${n.stateCode}:${n.taxYear}`,
+    state: n.stateCode,
+    ...stillNeeded(n, list.value?.furnishedBlank ?? []),
+  })),
+);
 
 onMounted(load);
 onBeforeUnmount(() => {
@@ -300,16 +303,16 @@ onBeforeUnmount(() => {
       <Button label="Try again" text size="small" icon="pi pi-refresh" @click="load" />
     </Message>
     <template v-else-if="list">
-      <template v-if="list.needed.length">
+      <template v-if="neededItems.length">
         <h4>Still needed</h4>
         <Message
-          v-for="n in list.needed"
-          :key="`${n.stateCode}:${n.taxYear}`"
-          :severity="n.reason === 'tax_withheld' ? 'warn' : 'info'"
+          v-for="n in neededItems"
+          :key="n.key"
+          :severity="n.severity"
           :closable="false"
         >
-          {{ neededText(n) }}
-          <Button label="Add number" text size="small" @click="addNeeded(n)" />
+          {{ n.text }}
+          <Button v-if="n.canAdd" label="Add number" text size="small" @click="addNeeded(n.state)" />
         </Message>
       </template>
 

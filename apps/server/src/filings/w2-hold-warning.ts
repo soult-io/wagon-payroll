@@ -1,7 +1,9 @@
 /**
  * PAY-222 part 1: warn admins before and after the W-2 due date while a W-2
  * is on hold and someone still has to get theirs. It only reports: who gets
- * the year notice, the W-3 and "mark filed" are decided elsewhere.
+ * the year notice, the W-3 and "mark filed" are decided elsewhere. Part 2: it
+ * also says which held W-2s can go out without a state's account number, and
+ * keeps reporting a number that was left blank until it is on file.
  */
 
 import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
@@ -11,7 +13,12 @@ import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifica
 import {
   figuresUnreadableText,
   formNotAvailableText,
+  isStateIdBlockCode,
+  keptKey,
+  keptKeys,
   missingTaxConfigText,
+  stateIdHolds,
+  stateName,
   w2IssueText,
 } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
@@ -26,7 +33,11 @@ import {
   type W2Figures,
   w2FiguresWithYearIssues,
 } from "./annual.js";
-import { AnnualFiguresDefectError, type W2IssueCode } from "./w2-boxes.js";
+import { AnnualFiguresDefectError, type W2Issue, type W2IssueCode } from "./w2-boxes.js";
+import { type GivenW2, showsStateNumber } from "./w2-furnish-core.js";
+import { w2w3Filed } from "./w2-furnish.js";
+import { givenCopiesOf, stateNumbersGiven } from "./w2-state-release.js";
+import { statesEverReleased } from "./w2-state-release-core.js";
 
 const W2_HOLD_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('w2_hold_warning'))`;
 const DAY_MS = 86_400_000;
@@ -134,37 +145,87 @@ async function yearFigures(
   }
 }
 
+/** One state whose number is blank on W-2s: the employees, and those with no W-2 on record. */
+interface MissingNumber {
+  state: string;
+  names: string[];
+  owed: string[];
+}
+
 /**
- * The status plus `waitAll` (no W-2 of the year may be handed out yet) and
- * `loginIds` (the held employees who have a login).
+ * The state's number is blank on this employee's W-2: it was left blank and
+ * the W-2 they were given does not stay in force with the number on it, or a
+ * new number that can't be printed holds a W-2 they were given blank.
  */
-async function holdDetails(
+function numberIsBlank(
+  issue: W2Issue,
+  given: GivenW2 | undefined,
+  kept: boolean,
+  everReleased: ReadonlySet<string>,
+): boolean {
+  const { code, state } = issue;
+  if (state === undefined) return false;
+  if (code === "state_id_released") return !kept;
+  return (
+    isStateIdBlockCode(code) &&
+    everReleased.has(state) &&
+    given !== undefined &&
+    !showsStateNumber(given, state)
+  );
+}
+
+async function missingNumbers(
   db: Db,
   year: number,
-): Promise<{ status: W2HoldStatus; waitAll: boolean; loginIds: Set<number> } | null> {
+  figures: readonly W2Figures[],
+  owed: ReadonlySet<number>,
+): Promise<MissingNumber[]> {
+  const everReleased = await statesEverReleased(db, year);
+  if (everReleased.size === 0) return [];
+  const given = await givenCopiesOf(db, year, figures);
+  const kept = keptKeys(stateNumbersGiven(year, figures, given));
+  const byState = new Map<string, MissingNumber>();
+  for (const f of figures) {
+    const copy = given.get(f.employeeId);
+    for (const issue of f.issues) {
+      if (issue.state === undefined) continue;
+      const isKept = kept.has(keptKey(issue.state, f.employeeId));
+      if (!numberIsBlank(issue, copy, isKept, everReleased)) continue;
+      const entry = byState.get(issue.state) ?? { state: issue.state, names: [], owed: [] };
+      entry.names.push(f.legalName);
+      // A W-2 on hold can't be printed, and the held list already names it.
+      if (owed.has(f.employeeId) && !isW2Blocked(f)) entry.owed.push(f.legalName);
+      byState.set(issue.state, entry);
+    }
+  }
+  return [...byState.values()].sort((a, b) => (a.state < b.state ? -1 : 1));
+}
+
+interface HoldDetails {
+  /** null: nothing is on hold for anyone who still has to get a W-2. */
+  status: W2HoldStatus | null;
+  /** No W-2 of the year may be handed out yet. */
+  waitAll: boolean;
+  /** The held employees who have a login. */
+  loginIds: Set<number>;
+  /** Any W-2 of the year is on hold, owed or not. */
+  anyHeld: boolean;
+  missing: MissingNumber[];
+}
+
+async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
   const owed = await owedEmployeeIds(db, year);
-  if (owed.size === 0) return null;
-  const notified = (await notifiedYears(db)).includes(year);
+  if (owed.size === 0 && (await statesEverReleased(db, year)).size === 0) return null;
   const { figures, reasons } = await yearFigures(db, year);
   // PAY-222 part 2 (R1): a blocked W-2 holds only its own employee, so one
   // who already has the W-2 holds nobody, before or after the year notice.
   const held = figures.filter((f) => isW2Blocked(f) && owed.has(f.employeeId));
-  if (reasons.length === 0 && held.length === 0) return null;
+  const holds = owed.size > 0 && (reasons.length > 0 || held.length > 0);
+  // A hold on the whole year: none of them can be handed out yet.
+  const missing = await missingNumbers(db, year, figures, reasons.length > 0 ? new Set() : owed);
+  if (!holds && missing.length === 0) return null;
   return {
-    status: {
-      yearReasons: reasons,
-      employees: held
-        .map((f) => ({
-          employeeId: f.employeeId,
-          legalName: f.legalName,
-          issues: f.issues
-            .filter((i) => i.severity === "block")
-            .map(({ code, state }) => ({ code, ...(state ? { state } : {}) })),
-        }))
-        .sort((a, b) => a.employeeId - b.employeeId),
-      owed: owed.size,
-      notified,
-    },
+    status: holds ? await holdStatus(db, year, { reasons, held, owed: owed.size }) : null,
     // R3 reconciles the readable W-2s even while one has withheld totals, so
     // only a year-level reason leaves every W-2 unproven.
     waitAll: reasons.length > 0,
@@ -172,12 +233,51 @@ async function holdDetails(
       db,
       held.map((f) => f.employeeId),
     ),
+    anyHeld: reasons.length > 0 || figures.some(isW2Blocked),
+    missing,
+  };
+}
+
+async function holdStatus(
+  db: Db,
+  year: number,
+  h: { reasons: W2YearReason[]; held: readonly W2Figures[]; owed: number },
+): Promise<W2HoldStatus> {
+  return {
+    yearReasons: h.reasons,
+    employees: h.held
+      .map((f) => ({
+        employeeId: f.employeeId,
+        legalName: f.legalName,
+        issues: f.issues
+          .filter((i) => i.severity === "block")
+          .map(({ code, state }) => ({ code, ...(state ? { state } : {}) })),
+      }))
+      .sort((a, b) => a.employeeId - b.employeeId),
+    owed: h.owed,
+    notified: (await notifiedYears(db)).includes(year),
   };
 }
 
 /** What holds the year's W-2s, or null when nothing is held or nobody is owed one. */
 export async function w2HoldStatus(db: Db, year: number): Promise<W2HoldStatus | null> {
   return (await holdDetails(db, year))?.status ?? null;
+}
+
+/** The held W-2s of the email that can go out without a state's number, by state (names). */
+function releaseOffers(employees: W2HoldStatus["employees"]) {
+  const nameOf = new Map(employees.map((e) => [e.employeeId, e.legalName]));
+  const names = (ids: readonly number[]) => ids.map((id) => nameOf.get(id) ?? "");
+  const rows = employees.map((e) => ({
+    employeeId: e.employeeId,
+    issues: e.issues.map((i) => ({ ...i, severity: "block" })),
+  }));
+  // None of them has a W-2 on record, so none keeps a given one.
+  return stateIdHolds(rows, []).map((h) => ({
+    state: stateName(h.state),
+    ready: names(h.ready),
+    waiting: names(h.waiting),
+  }));
 }
 
 function yearReasonText({ code, state }: W2YearReason, year: number): string {
@@ -210,27 +310,35 @@ export async function sendW2HoldWarnings(
   const details = await holdDetails(db, year);
   if (details === null) return { sent: 0 };
 
-  const { status, waitAll, loginIds } = details;
+  const { status, waitAll, loginIds, anyHeld, missing } = details;
+  const held = status?.employees ?? [];
+  const filed = await w2w3Filed(db, year);
   const targetDate = w2TargetDate(year);
   const rendered = tplW2HoldWarning(await templateContext(db, config), {
     taxYear: year,
     dueDate,
     targetDate: opts.today <= targetDate ? targetDate : null,
     daysLeft,
-    owed: status.owed,
-    notified: status.notified,
+    owed: status?.owed ?? 0,
+    notified: status?.notified ?? false,
     waitAll,
-    yearReasons: status.yearReasons.map((r) => yearReasonText(r, year)),
-    employees: status.employees.map(({ employeeId, legalName, issues }) => ({
+    yearReasons: (status?.yearReasons ?? []).map((r) => yearReasonText(r, year)),
+    employees: held.map(({ employeeId, legalName, issues }) => ({
       name: legalName,
-      reasons: issues.map((i) => w2IssueText(i, { legalName, year })),
+      reasons: issues.map((i) => w2IssueText(i, { legalName, year, filed })),
       hasLogin: loginIds.has(employeeId),
     })),
+    offers: releaseOffers(held),
+    missing: missing.map((m) => ({ ...m, state: stateName(m.state) })),
+    filed,
+    anyHeld,
   });
   const sent = await sendAdminEmailOnce(db, {
     lock: W2_HOLD_LOCK,
     eventType: EVENT_TYPE.w2HoldWarning,
-    marker: `w2-hold:${year}:${stage}`,
+    // A reminder about blank numbers alone must not use up the stage: a W-2
+    // put on hold later in it is still reported.
+    marker: `w2-hold:${year}:${stage}${status === null ? "-number" : ""}`,
     rendered,
   });
   return { sent };
