@@ -22,6 +22,14 @@ export function isStateIdBlockCode(code: string): code is StateIdBlockCode {
   return (STATE_ID_BLOCK_CODES as readonly string[]).includes(code);
 }
 
+/** The issue holds the W-2 for `state`'s account number (a release of the state clears it). */
+export function isStateIdBlock(
+  issue: { code: string; severity: string; state?: string | undefined },
+  state: string,
+): boolean {
+  return issue.severity === "block" && issue.state === state && isStateIdBlockCode(issue.code);
+}
+
 /** Body of POST /api/admin/annual-forms/w2/:year/state-id-releases. */
 export const stateIdReleaseBody = z.strictObject({ state: z.string().regex(/^[A-Z]{2}$/) });
 
@@ -32,12 +40,22 @@ export const stateIdReleaseBody = z.strictObject({ state: z.string().regex(/^[A-
  */
 export type GivenCopy = "none" | "blank" | "kept" | "changed";
 
-/** A W-2 with a problem or a release for `state` whose latest given copy shows that state's number. */
+/** A W-2 with a problem, a release or a blank number for `state` whose latest given copy shows that state's number. */
 export interface StateNumberGiven {
   state: string;
   employeeId: number;
   /** Something besides the number changed since, so a corrected copy is due. */
   otherChange: boolean;
+}
+
+/** One W-2 and state in keptKeys. */
+export function keptKey(state: string, employeeId: number): string {
+  return `${state}:${employeeId}`;
+}
+
+/** The W-2s already given with the state's number on them that stay in force. */
+export function keptKeys(given: readonly StateNumberGiven[]): Set<string> {
+  return new Set(given.filter((g) => !g.otherChange).map((g) => keptKey(g.state, g.employeeId)));
 }
 
 /** The W-2s on hold for one state's account number, by what a release does to each. */
@@ -66,7 +84,7 @@ function holdGroup(
 ): "ready" | "waiting" | "kept" | "other" {
   const blocks = row.issues.filter((i) => i.severity === "block");
   if (!blocks.every((i) => isStateIdBlockCode(i.code))) return "other";
-  if (kept.has(`${state}:${row.employeeId}`)) return "kept";
+  if (kept.has(keptKey(state, row.employeeId))) return "kept";
   return blocks.every((i) => i.state === state) ? "ready" : "waiting";
 }
 
@@ -75,9 +93,7 @@ export function stateIdHolds(
   rows: readonly HoldRow[],
   given: readonly StateNumberGiven[],
 ): StateIdHold[] {
-  const kept = new Set(
-    given.filter((g) => !g.otherChange).map((g) => `${g.state}:${g.employeeId}`),
-  );
+  const kept = keptKeys(given);
   const byState = new Map<string, StateIdHold>();
   for (const row of rows) {
     const seen = new Set<string>();
@@ -98,6 +114,15 @@ export function stateIdHolds(
     }
   }
   return [...byState.values()].sort((a, b) => (a.state < b.state ? -1 : 1));
+}
+
+/** A state-only correction stays out of the SSA filing. */
+export const W2C_NOT_TO_SSA = "If the number is the only change, don't send it to SSA.";
+export const W2C_NOT_TO_SSA_OR_HERE = `${W2C_NOT_TO_SSA} This app doesn't make Form W-2c.`;
+
+/** What to do with the number once the year is filed; `state` = its name, or "that state". */
+export function w2cWhenNumberArrivesText(state: string): string {
+  return `give each employee affected a Form W-2c (a corrected W-2), and ask ${state} whether it wants one too. ${W2C_NOT_TO_SSA_OR_HERE}`;
 }
 
 /** Filing with SSA while a state's number is blank. `held`: a W-2 of the year is still on hold. */

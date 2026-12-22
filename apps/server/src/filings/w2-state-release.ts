@@ -9,6 +9,7 @@
 import { auditEvents, w2StateIdReleases } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import {
+  isStateIdBlock,
   isStateIdBlockCode,
   STATE_ID_MIN_YEAR,
   type StateIdBlockCode,
@@ -19,6 +20,7 @@ import { stateIdFacts } from "../company/state-ids.js";
 import type { Db } from "../db.js";
 import { localDate } from "../payroll/run-dates.js";
 import {
+  blankNumberStates,
   isW2Available,
   isW2Blocked,
   MissingTaxConfigError,
@@ -44,13 +46,12 @@ type ReadDb = Pick<Db, "select">;
 // Reads
 // ---------------------------------------------------------------------------
 
-/** The states whose number holds this W-2 or was left blank on it. */
-export function stateNumberStates(f: Pick<W2Figures, "issues">): Set<string> {
+/** The states whose number holds this W-2 or is blank on it. */
+function stateNumberStates(f: Pick<W2Figures, "issues">): Set<string> {
   const states = new Set<string>();
   for (const { code, state } of f.issues) {
-    if (state !== undefined && (isStateIdBlockCode(code) || code === "state_id_released")) {
-      states.add(state);
-    }
+    const blank = code === "state_id_released" || code === "missing_state_id_zero_tax";
+    if (state !== undefined && (blank || isStateIdBlockCode(code))) states.add(state);
   }
   return states;
 }
@@ -76,7 +77,11 @@ export function stateNumbersGiven(
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) continue;
     const states = stateNumberStates(f);
-    const otherChange = givenCopyCheck(f.employeeId, year, copy, f, states) === "changed";
+    // Every number that is blank now, as withCopiesInForce compares them.
+    const without = new Set([...states, ...blankNumberStates(f)]);
+    const check = givenCopyCheck(f.employeeId, year, copy, f, without);
+    if (check === "blank") continue;
+    const otherChange = check === "changed";
     for (const state of states) {
       if (showsStateNumber(copy, state)) out.push({ state, employeeId: f.employeeId, otherChange });
     }
@@ -103,7 +108,10 @@ export async function releasedWithoutRecord(
   const counts = new Map<string, number>();
   for (const f of released) {
     if (given.has(f.employeeId)) continue;
-    for (const state of stateNumberStates(f)) counts.set(state, (counts.get(state) ?? 0) + 1);
+    for (const { code, state } of f.issues) {
+      if (code !== "state_id_released" || state === undefined) continue;
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+    }
   }
   return counts;
 }
@@ -112,14 +120,14 @@ export async function releasedWithoutRecord(
 // The release
 // ---------------------------------------------------------------------------
 
-export type ReleaseRefusal =
+type ReleaseRefusal =
   | "w2_year_filed"
   | "w2_year_on_hold"
   | "state_id_not_held"
   | "w2_not_available";
 
 /** `released`: W-2s taken off hold. `stillHeld`: every W-2 of the year still on hold. */
-export interface ReleaseCounts {
+interface ReleaseCounts {
   released: number;
   stillHeld: number;
 }
@@ -151,11 +159,32 @@ async function releasePlan(
   const hold = stateIdHolds(figures, given).find((h) => h.state === state);
   if (hold === undefined) return null;
   const stillHeld = figures.filter((f) =>
-    f.issues.some(
-      (i) => i.severity === "block" && !(i.state === state && isStateIdBlockCode(i.code)),
-    ),
+    f.issues.some((i) => i.severity === "block" && !isStateIdBlock(i, state)),
   ).length;
   return { reason: hold.reason, counts: { released: hold.ready.length, stillHeld } };
+}
+
+/**
+ * The insert failed. Fixed message: a drizzle query error carries its
+ * parameters (the digest) in its message, which would reach the 500 body and
+ * the log.
+ */
+class ReleaseWriteError extends Error {
+  constructor() {
+    super("the choice to leave the number blank could not be saved");
+    this.name = "ReleaseWriteError";
+  }
+}
+
+async function insertRelease(
+  tx: Pick<Db, "insert">,
+  row: typeof w2StateIdReleases.$inferInsert,
+): Promise<void> {
+  try {
+    await tx.insert(w2StateIdReleases).values(row);
+  } catch {
+    throw new ReleaseWriteError();
+  }
 }
 
 /**
@@ -186,7 +215,7 @@ export async function releaseW2StateId(
     if (plan === null) return refuse("state_id_not_held");
     const { reason, counts } = plan;
     const facts = await stateIdFacts(tx, year, [state]);
-    await tx.insert(w2StateIdReleases).values({
+    await insertRelease(tx, {
       taxYear: year,
       stateCode: state,
       stateIdDigest: facts[state]?.digest ?? null,

@@ -16,8 +16,8 @@ All notable changes to this project will be documented here. Format follows
   mark the W-2/W-3 as filed. W-2s you already gave out with the number on them
   stay as they are. If you add the number before you file with SSA, the app
   makes corrected W-2s. The app can't add the number after you mark the year as
-  filed. Until the number is in, the W-2 reminder emails keep telling admins
-  it's missing.
+  filed. The W-2 reminder emails, which stop 30 days after the due date, also
+  tell admins when a number is still missing.
 
 ## [1.36.0] - 2026-12-20
 

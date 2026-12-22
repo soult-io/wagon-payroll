@@ -8,7 +8,7 @@
  *   how many employees already got a W-2 with that state on it (counts only).
  *   PAY-222 part 2: `needed` lists a state whose number the owner left blank
  *   as "released", with `filed` and `releasedNoRecord` (employees with such a
- *   W-2 and none on record, a count); `furnishedBlank` (the furnished W-2s
+ *   W-2 and none on record, a count; null = unknown); `furnishedBlank` (the furnished W-2s
  *   without the number; also kept for a released state once the year is
  *   filed); `unreadable` (saved rows that do not decrypt); `hasEin`.
  * - PUT    /api/admin/company/state-ids/:stateCode — body
@@ -67,13 +67,13 @@ export function registerAdminStateIdRoutes(app: FastifyInstance, deps: Deps): vo
     return rows[0] ?? null;
   }
 
-  /** releasedWithoutRecord, or no counts (logged) when the year's W-2s can't be computed. */
-  async function noRecordCounts(year: number): Promise<Map<string, number>> {
+  /** releasedWithoutRecord, or null = unknown (logged) when the year's W-2s can't be computed. */
+  async function noRecordCounts(year: number): Promise<Map<string, number> | null> {
     try {
       return await releasedWithoutRecord(db, year);
     } catch {
       app.log.warn("[state-ids] needed: one year's released W-2s could not be counted");
-      return new Map();
+      return null;
     }
   }
 
@@ -105,17 +105,17 @@ export function registerAdminStateIdRoutes(app: FastifyInstance, deps: Deps): vo
       }
     }
     const needed = neededStates(yearLines);
-    const counts = new Map<number, Map<string, number>>();
+    const counts = new Map<number, Map<string, number> | null>();
     for (const n of needed) {
       if (n.reason === "released" && !counts.has(n.taxYear)) {
         counts.set(n.taxYear, await noRecordCounts(n.taxYear));
       }
     }
-    return needed.map((n) =>
-      n.reason === "released"
-        ? { ...n, releasedNoRecord: counts.get(n.taxYear)?.get(n.stateCode) ?? 0 }
-        : n,
-    );
+    return needed.map((n) => {
+      if (n.reason !== "released") return n;
+      const count = counts.get(n.taxYear);
+      return { ...n, releasedNoRecord: count ? (count.get(n.stateCode) ?? 0) : null };
+    });
   }
 
   app.get("/api/admin/company/state-ids", { preHandler: admin }, async (_req, reply) => {

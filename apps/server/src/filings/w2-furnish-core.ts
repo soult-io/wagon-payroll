@@ -162,13 +162,23 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
 }
 
 /**
- * PAY-222 part 2: the figures of the employee's copy. `inForce`: the box 15
- * number was left blank by a release, but the W-2 this employee was given
- * shows it and nothing else changed, so that given version (its hash) stays
- * their W-2. The filing itself (W-3, figures as filed, Copy D) ignores it.
+ * PAY-222 part 2: the figures of the employee's copy. `inForce`: a box 15
+ * number is blank now (released, or no number on file and no tax withheld),
+ * but the W-2 this employee was given shows it and nothing else changed, so
+ * that given version (its hash) stays their W-2. The filing itself (W-3, figures as filed, Copy D) ignores it.
  */
 export interface CopyFigures extends W2HashFigures {
-  inForce?: { boxesHash: string } | undefined;
+  inForce?: InForceCopy | undefined;
+}
+
+/**
+ * The given version that stays the employee's W-2. `unverified`: its frozen
+ * figures fail their hash, so nobody can tell whether a correction is due.
+ * It is then neither corrected, printed nor recorded as given (fail closed).
+ */
+export interface InForceCopy {
+  boxesHash: string;
+  unverified?: true;
 }
 
 /** The hash of the W-2 the employee should hold: the version in force, else the current figures. */
@@ -547,10 +557,10 @@ function boxesOf(f: W2BoxesCents): W2BoxesCents {
   };
 }
 
-/** The latest W-2 given to an employee, as frozen. */
+/** The latest W-2 given to an employee, as frozen; `figures` null: they fail their hash. */
 export interface GivenW2 {
   boxesHash: string;
-  figures: FrozenFigures;
+  figures: FrozenFigures | null;
 }
 
 /** The stored figures when they still re-hash to their key, else null. */
@@ -571,8 +581,9 @@ interface GivenRow {
 /**
  * PAY-222 part 2: per employee, the latest furnished W-2 of the year (highest
  * id, any method) with its frozen figures. An employee is left out when none
- * was given, or when it cannot be checked: not frozen, of another hash
- * version, or figures that no longer match their key. Nothing is decrypted.
+ * was given, or when it was not frozen under the year's hash version. Frozen
+ * figures that no longer match their key are null, and a fixed line is
+ * logged. Nothing is decrypted.
  */
 export async function latestGivenCopies(
   db: Pick<Db, "select">,
@@ -603,13 +614,18 @@ export async function latestGivenCopies(
     );
     if (row === undefined || latest?.hashVersion !== hashVersionFor(taxYear)) continue;
     const figures = provenFigures(employeeId, taxYear, row);
-    if (figures !== null) out.set(employeeId, { boxesHash: row.boxesHash, figures });
+    if (figures === null) {
+      // Fixed text only: no figure, hash, year or id.
+      console.error("[filings] W-2 given copy: frozen figures failed the integrity check");
+    }
+    out.set(employeeId, { boxesHash: row.boxesHash, figures });
   }
   return out;
 }
 
-/** True when the given W-2 shows an account number for `state`. */
+/** The given W-2 shows an account number for `state`; also true when it can't be checked. */
 export function showsStateNumber(given: GivenW2, state: string): boolean {
+  if (given.figures === null) return true;
   return given.figures.stateLines.some((l) => l.state === state && l.stateIdSource !== null);
 }
 
@@ -623,17 +639,22 @@ function withoutNumbers(f: W2HashFigures, states: ReadonlySet<string>): W2HashFi
   };
 }
 
-/** What the employee's given W-2 is next to `current` with the numbers of `states` left out (GivenCopy). */
+/**
+ * What the employee's given W-2 is next to `current` with the numbers of
+ * `states` left out (GivenCopy). "unverified": its figures fail their hash and
+ * it is not provably the blank copy of `current`.
+ */
 export function givenCopyCheck(
   employeeId: number,
   taxYear: number,
   given: GivenW2 | undefined,
   current: W2HashFigures,
   states: ReadonlySet<string>,
-): GivenCopy {
+): GivenCopy | "unverified" {
   if (given === undefined) return "none";
-  if (![...states].some((s) => showsStateNumber(given, s))) return "blank";
   const hash = (f: W2HashFigures) => w2FiguresHash(employeeId, taxYear, withoutNumbers(f, states));
+  if (given.figures === null) return given.boxesHash === hash(current) ? "blank" : "unverified";
+  if (![...states].some((s) => showsStateNumber(given, s))) return "blank";
   return hash(given.figures) === hash(current) ? "kept" : "changed";
 }
 

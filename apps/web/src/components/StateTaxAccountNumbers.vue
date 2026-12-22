@@ -136,7 +136,7 @@ function yearFiledText(err: ApiError, action: "save" | "remove", target: StateId
   const year = err.body?.firstOpenYear;
   const open = typeof year === "number" ? String(year) : "the first year you haven't filed yet";
   if (action === "remove") {
-    return `This number is on W-2s you've already marked as filed, so it can't be removed. If ${name} gave you a new number, add it from ${open}.`;
+    return `This number is saved for a year you've already marked as filed, so it can't be removed. If ${name} gave you a new number, add it from ${open}.`;
   }
   const released = list.value ? releasedYearRefusedText(list.value, target, open) : null;
   return (

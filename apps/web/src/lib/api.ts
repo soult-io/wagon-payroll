@@ -563,8 +563,8 @@ export type StateIdNeeded = { stateCode: string; taxYear: number } & (
       reason: "released";
       /** The year's W-2/W-3 is marked filed. */
       filed: boolean;
-      /** Released employees with no W-2 on record (count only). */
-      releasedNoRecord: number;
+      /** Released employees with no W-2 on record (count only); null = could not be counted. */
+      releasedNoRecord: number | null;
     }
 );
 
@@ -1731,7 +1731,7 @@ export const adminFilingsApi = {
       undeliveredNotices: { employeeId: number; legalName: string; failedOn: string }[];
       /** PAY-217 — former employees who can still get this W-2 online. */
       formerEmployeeAccess: FormerEmployeeW2Access[];
-      /** PAY-222 part 2: held or released W-2s whose given copy shows the state's number. */
+      /** PAY-222 part 2: W-2s with a blank or held number whose given copy shows it. */
       stateNumberGiven: StateNumberGiven[];
     }>(`/api/admin/annual-forms/w2?year=${year}`),
   // PAY-222 part 2: send the year's W-2s held only for this state's account number, number blank

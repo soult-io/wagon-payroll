@@ -272,6 +272,7 @@ export async function markFurnishedOnPaper(
     }
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
+    if (figures.inForce?.unverified) throw new W2BlockedError([]);
     const { corrected, inserted } = await furnishCurrent(tx, {
       employeeId,
       taxYear: year,
@@ -316,7 +317,7 @@ export interface FurnishingView {
   furnishedOn: string | null;
 }
 
-/** R8 list fields for one W-2 (a blocked W-2 is never "corrected"). */
+/** R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected"). */
 function viewOf(
   f: W2Figures,
   year: number,
@@ -324,7 +325,7 @@ function viewOf(
   channel: { consented: boolean; electronicUntil: Date | null },
   appTz: string,
 ): FurnishingView {
-  const blocked = isW2Blocked(f) || f.box1Cents === null;
+  const blocked = isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
@@ -574,7 +575,8 @@ export async function currentHash(
 
 /**
  * The employee-year's figures when its W-2 can be furnished, else null (no
- * W-2, unreadable figures or config, or any block issue). Read through
+ * W-2, unreadable figures or config, any block issue, or a given copy that
+ * fails its integrity check). Read through
  * employeeW2Figures, so the PR-3 render checks (state_id_unreadable,
  * ein_unreadable, state_id_too_long) hold the correction and backfill paths
  * like every other furnishing path (round 3 H1).
@@ -594,7 +596,9 @@ async function printableFigures(
     if (err instanceof FilingServiceError && err.code === "not_found") return null;
     throw err;
   }
-  if (isW2Blocked(figures) || figures.box1Cents === null) return null;
+  if (isW2Blocked(figures) || figures.box1Cents === null || figures.inForce?.unverified) {
+    return null;
+  }
   return figures as ReadableW2Figures;
 }
 
@@ -606,19 +610,7 @@ export type CorrectionFollowUp = "w2_changed_notice_sent" | "w2_paper_correction
 
 /** True when the year's W-2/W-3 was marked filed with SSA. */
 export async function w2w3Filed(db: Pick<Db, "select">, year: number): Promise<boolean> {
-  const rows = await db
-    .select({ id: taxFilings.id })
-    .from(taxFilings)
-    .where(
-      and(
-        eq(taxFilings.formType, "w2_w3"),
-        eq(taxFilings.year, year),
-        eq(taxFilings.quarter, 0),
-        eq(taxFilings.status, "filed"),
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
+  return (await filedW2Years(db)).has(year);
 }
 
 /**

@@ -14,11 +14,13 @@
 import {
   addressLine,
   electronicW2AccessThrough,
+  joinLabels,
   longIsoDate,
   PAYSLIPS_NAV_LABEL,
   releasedSsaText,
   W2_CARD_HEADING,
   type W2Contact,
+  w2cWhenNumberArrivesText,
 } from "@payroll/shared";
 
 export const EVENT_TYPE = {
@@ -946,12 +948,6 @@ export function taxDepositShortfallCancelled(
   );
 }
 
-/** "A", "A and B", "A, B and C". */
-function joinLabels(labels: readonly string[]): string {
-  if (labels.length <= 1) return labels[0] ?? "";
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-}
-
 // ---------------------------------------------------------------------------
 // PAY-103 R18 — tax tables for a payroll year not installed (admin)
 // ---------------------------------------------------------------------------
@@ -1323,12 +1319,9 @@ function w2MissingNumberTexts(d: W2HoldWarningData): string[] {
       names.length === 1
         ? `${names[0]}'s ${d.taxYear} W-2`
         : `the ${d.taxYear} W-2s for ${joinLabels(names)}`;
-    const still = `Your ${state} account number is still missing. It's left blank on ${on}.`;
+    const still = `Your ${state} account number is still missing from ${on}.`;
     if (d.filed) {
-      return [
-        still,
-        `As soon as you have it, give each employee affected a Form W-2c (a corrected W-2), and ask ${state} whether it wants one too. If the number is the only change, don't send it to SSA. This app doesn't make Form W-2c.`,
-      ];
+      return [still, `As soon as you have it, ${w2cWhenNumberArrivesText(state)}`];
     }
     return [
       still,

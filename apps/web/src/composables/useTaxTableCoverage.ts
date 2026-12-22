@@ -7,10 +7,9 @@
  * as the dashboard's local-tax check). The email alert does not depend on it.
  */
 
-import { stateName } from "@payroll/shared";
+import { joinLabels, stateName } from "@payroll/shared";
 import { computed, ref } from "vue";
 import { adminPayrollApi, type TaxTableCoverageResponse } from "../lib/api";
-import { joinLabels } from "../lib/join-labels";
 
 export interface MissingTaxTablesLine {
   year: number;

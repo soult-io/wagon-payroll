@@ -57,7 +57,7 @@ export interface W2IssueContext {
   year: number;
   /** The year's W-2/W-3 is marked filed: a state number can't be added any more. */
   filed?: boolean;
-  /** The employee's given W-2 shows the released state's number and stays as it is. */
+  /** The employee's given W-2 shows the state's number, blank now, and stays as it is. */
   kept?: boolean;
 }
 
@@ -73,6 +73,11 @@ interface TextParts {
 /** A filed year refuses a state number, so its sentences never ask for one. */
 function filedStateIdText(p: TextParts): string {
   return `There's a problem with the ${p.state} account number for ${p.employee}'s ${p.year} W-2. This year is marked as filed, so contact support.`;
+}
+
+/** The number is blank now, but the W-2 they were given shows it and stays in force. */
+function keptGivenW2Text(p: TextParts): string {
+  return `${p.employee} already has a ${p.year} W-2 with the ${p.state} number on it, and that W-2 stays as it is. If you print it again, it still shows the number. Your own copy (Copy D) leaves it blank.`;
 }
 
 /**
@@ -110,7 +115,9 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
   local_boxes_pending: (p) =>
     `${p.employee}'s ${p.year} pay runs include local tax, and the app can't put local tax on a W-2 yet, so this W-2 is on hold. Don't fill in or hand out this W-2 by hand. Contact support.`,
   missing_state_id_zero_tax: (p) =>
-    `${p.employee} earned wages in ${p.state} with no ${p.state} tax withheld, so this W-2 can go out without a ${p.state} account number. It will show the ${p.state} wages with the number left blank.${p.filed ? "" : ` If ${p.state} gave you an account number, add it under Config → Company → State tax account numbers.`}`,
+    p.kept
+      ? keptGivenW2Text(p)
+      : `${p.employee} earned wages in ${p.state} with no ${p.state} tax withheld, so this W-2 can go out without a ${p.state} account number. It will show the ${p.state} wages with the number left blank.${p.filed ? "" : ` If ${p.state} gave you an account number, add it under Config → Company → State tax account numbers.`}`,
   legacy_runs_without_state: (p) =>
     `Some of ${p.employee}'s ${p.year} pay runs have no work state. They had no state tax withheld, so they are not on any state line. If ${p.employee} worked in a state with income tax during those pay periods, check the state lines before you hand out this W-2.`,
   local_tax_md: (p) =>
@@ -139,7 +146,7 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
     `We can't read ${p.employee}'s saved address for ${p.year}, so their W-2 is on hold. This is a problem in the app, not something you entered, and typing the address again won't fix it. Contact support, and don't fill in or hand out this W-2 by hand.`,
   state_id_released: (p) =>
     p.kept
-      ? `${p.employee} already has a ${p.year} W-2 with the ${p.state} number on it, and that W-2 stays as it is. If you print it again, it still shows the number. Your own copy (Copy D) leaves it blank.`
+      ? keptGivenW2Text(p)
       : `The ${p.state} account number is left blank in box 15 of ${p.employee}'s W-2. The ${p.state} wages and any tax withheld still show. ${p.state} may still need the number, so get it as soon as you can.`,
 };
 

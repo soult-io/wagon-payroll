@@ -4,7 +4,12 @@
  * filed years. Pure: no Vue, no I/O. Counts only, never a number.
  */
 
-import { EIN_DEFAULT_STATES, stateName } from "@payroll/shared";
+import {
+  EIN_DEFAULT_STATES,
+  stateName,
+  W2C_NOT_TO_SSA,
+  w2cWhenNumberArrivesText,
+} from "@payroll/shared";
 import type { StateIdFurnished, StateIdList, StateIdNeeded, StateIdRow } from "./api";
 import {
   affectedEmployees,
@@ -27,6 +32,13 @@ function furnishedWithNumber(list: Given): StateIdFurnished[] {
   });
 }
 
+/** `furnishedBlank` without the filed years it also keeps: their W-2s are never corrected here. */
+function blankOfFurnished(list: Given): StateIdFurnished[] {
+  return list.furnishedBlank.filter((b) =>
+    list.furnished.some((f) => f.stateCode === b.stateCode && f.taxYear === b.taxYear),
+  );
+}
+
 function covered(entries: readonly StateIdFurnished[], list: Given, target: StateIdTarget) {
   return {
     n: affectedEmployees(entries, list.stateIds, target),
@@ -41,10 +53,12 @@ function anyNumberCorrectsText(n: number, years: string, s: string): string {
     : `${n} employees already have their ${years} W-2 with a ${s} number on it. If you save a number, each of them gets a corrected W-2, even if it's the same number: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others.`;
 }
 
-function blankCorrectsText(n: number, years: string, s: string): string {
+/** `readable`: a readable number is saved there, so typing the same one again corrects nothing. */
+function blankCorrectsText(n: number, years: string, s: string, readable: boolean): string {
+  const save = readable ? "a different number" : "this number";
   return n === 1
-    ? `1 employee already has their ${years} W-2 with the ${s} number left blank. If you save this number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy.`
-    : `${n} employees already have their ${years} W-2 with the ${s} number left blank. If you save this number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others.`;
+    ? `1 employee already has their ${years} W-2 with the ${s} number left blank. If you save ${save}, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy.`
+    : `${n} employees already have their ${years} W-2 with the ${s} number left blank. If you save ${save}, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others.`;
 }
 
 const sameTarget = (a: StateIdTarget, b: StateIdTarget) =>
@@ -59,7 +73,7 @@ export function stateIdSaveConfirm(
   if (all.n === 0) return null;
   const s = stateName(target.stateCode);
   const numbered = covered(furnishedWithNumber(list), list, target);
-  const blank = covered(list.furnishedBlank, list, target);
+  const blank = covered(blankOfFurnished(list), list, target);
   const readable =
     list.stateIds.some((r) => sameTarget(r, target)) &&
     !list.unreadable.some((r) => sameTarget(r, target));
@@ -73,7 +87,7 @@ export function stateIdSaveConfirm(
         : anyNumberCorrectsText(numbered.n, numbered.years, s),
     );
   }
-  if (blank.n > 0) paragraphs.push(blankCorrectsText(blank.n, blank.years, s));
+  if (blank.n > 0) paragraphs.push(blankCorrectsText(blank.n, blank.years, s, readable));
   paragraphs.push(`If you already sent W-2s to ${s}, ask ${s} how to correct them.`);
   return {
     header: numbered.n > 0 ? STATE_ID_CHANGE_HEADER : "Add the number to W-2s already given out?",
@@ -94,7 +108,7 @@ function afterRemoveText(
   const einDefault =
     list.hasEin && (EIN_DEFAULT_STATES as readonly string[]).includes(row.stateCode);
   if (!earlier && !einDefault) {
-    return `If you remove it, W-2s that show ${s} tax withheld go on hold until you add a number again, including ones you already gave out.`;
+    return `If you remove it, W-2s that show ${s} tax withheld, including ones you already gave out, go on hold until you add a number again or choose to send them without it.`;
   }
   if (!givenOut) return null;
   const instead = earlier ? `your earlier ${s} number` : "your EIN";
@@ -126,6 +140,8 @@ type Released = Extract<StateIdNeeded, { reason: "released" }>;
 /** Some employee's W-2 of the filed year lacks the number, so a Form W-2c is due once it arrives. */
 function needsW2c(n: Released, furnishedBlank: readonly StateIdFurnished[]): boolean {
   return (
+    // null = could not be counted: say what to do rather than leave it out.
+    n.releasedNoRecord === null ||
     n.releasedNoRecord > 0 ||
     furnishedBlank.some(
       (f) => f.stateCode === n.stateCode && f.taxYear === n.taxYear && f.employees > 0,
@@ -156,7 +172,7 @@ function releasedStillNeeded(
   const filed = `Your ${y} W-2s are marked as filed with the ${s} number left blank.`;
   return needsW2c(n, furnishedBlank)
     ? {
-        text: `${filed} When you get the number, give each employee affected a Form W-2c (a corrected W-2), and ask ${s} whether it wants one too. If the number is the only change, don't send it to SSA. This app doesn't make Form W-2c.`,
+        text: `${filed} When you get the number, ${w2cWhenNumberArrivesText(s)}`,
         severity: "warn",
         canAdd: false,
       }
@@ -177,12 +193,12 @@ export function stillNeeded(
   const y = n.taxYear;
   return n.reason === "tax_withheld"
     ? {
-        text: `Add your ${s} account number. Your ${y} W-2s show ${s} tax withheld, and we can't make those W-2s until the number is on file.`,
+        text: `Add your ${s} account number. Your ${y} W-2s show ${s} tax withheld, so they stay on hold until you add the number or choose to send them without it.`,
         severity: "warn",
         canAdd: true,
       }
     : {
-        text: `Your ${y} W-2s show ${s} wages but no ${s} tax withheld. They'll print without a ${s} account number unless you add one. If ${s} gave you a number, add it below.`,
+        text: `Your ${y} W-2s show ${s} wages but no ${s} tax withheld. W-2s you haven't given out yet will print without a ${s} account number unless you add one. If ${s} gave you a number, add it below.`,
         severity: "info",
         canAdd: true,
       };
@@ -220,7 +236,7 @@ export function releasedYearRefusedText(
   const s = stateName(target.stateCode);
   const y = year.taxYear;
   const w2c = needsW2c(year, list.furnishedBlank)
-    ? " Give each employee affected a Form W-2c (a corrected W-2) instead. If the number is the only change, don't send it to SSA."
+    ? ` Give each employee affected a Form W-2c (a corrected W-2) instead. ${W2C_NOT_TO_SSA}`
     : "";
   return `Your ${y} W-2s are marked as filed with the ${s} number left blank, so the number can't be added for ${y}.${w2c} To use the number on later W-2s, set "Use from tax year" to ${firstOpenYear} and save again.`;
 }

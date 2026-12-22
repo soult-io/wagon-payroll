@@ -413,7 +413,11 @@ const thisFilingName = computed(() => {
   return f ? filingName(f.formType, f.year, f.quarter) : "";
 });
 
+/** The last load() read the filing and, for a W-2/W-3, its W-2 list. */
+let loadedAll = false;
+
 async function load() {
+  loadedAll = false;
   loading.value = true;
   missingConfigYear.value = null;
   w2Rows.value = [];
@@ -436,6 +440,7 @@ async function load() {
         w2LoadError.value = true;
       }
     }
+    loadedAll = !w2LoadError.value;
   } catch (err) {
     // PAY-162: a fixed 409 code → the block banner, built from the code + year.
     const year = err instanceof ApiError ? err.body?.year : undefined;
@@ -491,7 +496,7 @@ async function onReleased(result: W2ReleaseResult): Promise<void> {
   if (!hold) return;
   const toast = releaseToast({
     hold,
-    rows: w2LoadError.value ? before : w2Rows.value,
+    rows: loadedAll ? w2Rows.value : before,
     dueDate: filing.value?.dueDate ?? "",
     late: pastDue.value,
     stillHeld: result.stillHeld,

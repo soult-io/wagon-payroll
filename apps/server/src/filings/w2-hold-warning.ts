@@ -14,6 +14,8 @@ import {
   figuresUnreadableText,
   formNotAvailableText,
   isStateIdBlockCode,
+  keptKey,
+  keptKeys,
   missingTaxConfigText,
   stateIdHolds,
   stateName,
@@ -181,17 +183,14 @@ async function missingNumbers(
   const everReleased = await statesEverReleased(db, year);
   if (everReleased.size === 0) return [];
   const given = await givenCopiesOf(db, year, figures);
-  const kept = new Set(
-    stateNumbersGiven(year, figures, given)
-      .filter((g) => !g.otherChange)
-      .map((g) => `${g.state}:${g.employeeId}`),
-  );
+  const kept = keptKeys(stateNumbersGiven(year, figures, given));
   const byState = new Map<string, MissingNumber>();
   for (const f of figures) {
     const copy = given.get(f.employeeId);
     for (const issue of f.issues) {
-      const isKept = kept.has(`${issue.state}:${f.employeeId}`);
-      if (issue.state === undefined || !numberIsBlank(issue, copy, isKept, everReleased)) continue;
+      if (issue.state === undefined) continue;
+      const isKept = kept.has(keptKey(issue.state, f.employeeId));
+      if (!numberIsBlank(issue, copy, isKept, everReleased)) continue;
       const entry = byState.get(issue.state) ?? { state: issue.state, names: [], owed: [] };
       entry.names.push(f.legalName);
       // A W-2 on hold can't be printed, and the held list already names it.
@@ -222,7 +221,8 @@ async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
   // who already has the W-2 holds nobody, before or after the year notice.
   const held = figures.filter((f) => isW2Blocked(f) && owed.has(f.employeeId));
   const holds = owed.size > 0 && (reasons.length > 0 || held.length > 0);
-  const missing = await missingNumbers(db, year, figures, owed);
+  // A hold on the whole year: none of them can be handed out yet.
+  const missing = await missingNumbers(db, year, figures, reasons.length > 0 ? new Set() : owed);
   if (!holds && missing.length === 0) return null;
   return {
     status: holds ? await holdStatus(db, year, { reasons, held, owed: owed.size }) : null,

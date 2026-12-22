@@ -7,7 +7,11 @@
 
 import {
   EIN_DEFAULT_STATES,
+  isStateIdBlock,
   isStateIdBlockCode,
+  joinLabels,
+  keptKey,
+  keptKeys,
   longIsoDate,
   releasedSsaText,
   STATE_ID_MIN_YEAR,
@@ -15,9 +19,10 @@ import {
   type StateNumberGiven,
   stateIdHolds,
   stateName,
+  W2C_NOT_TO_SSA_OR_HERE,
+  w2cWhenNumberArrivesText,
 } from "@payroll/shared";
 import type { W2FiguresRow, W2Issue } from "./api";
-import { joinLabels } from "./join-labels";
 import { lineStates } from "./w2-filing";
 import { w2IssueLabel } from "./w2-issues";
 
@@ -36,8 +41,6 @@ export type ReleaseRow = Pick<
 >;
 
 const FIX_IN_CONFIG = "Config → Company → State tax account numbers";
-const W2C_NOT_FOR_SSA =
-  "If the number is the only change, don't send it to SSA. This app doesn't make Form W-2c.";
 
 /** Paper delivery: no online consent, or one on earlier terms. */
 function isPaper(row: ReleaseRow): boolean {
@@ -50,9 +53,8 @@ function givenKind(
   state: string | undefined,
   employeeId: number,
 ): "first" | "kept" | "changed" {
-  const entry = given.find((g) => g.state === state && g.employeeId === employeeId);
-  if (!entry) return "first";
-  return entry.otherChange ? "changed" : "kept";
+  if (keepsGivenW2(given, state, employeeId)) return "kept";
+  return given.some((g) => g.state === state && g.employeeId === employeeId) ? "changed" : "first";
 }
 
 /** The given W-2 with the state's number on it stays in force. */
@@ -61,11 +63,7 @@ export function keepsGivenW2(
   state: string | undefined,
   employeeId: number,
 ): boolean {
-  return givenKind(given, state, employeeId) === "kept";
-}
-
-function isStateIdBlock(issue: W2Issue, state: string): boolean {
-  return issue.severity === "block" && issue.state === state && isStateIdBlockCode(issue.code);
+  return state !== undefined && keptKeys(given).has(keptKey(state, employeeId));
 }
 
 /** The W-2s with a block for the state's account number. */
@@ -474,8 +472,8 @@ export function releasedCardTexts(input: {
   } else if (pairs.some((p) => !p.kept)) {
     texts.push(
       one
-        ? `When you get the number, give each employee affected a Form W-2c (a corrected W-2), and ask ${one} whether it wants one too. ${W2C_NOT_FOR_SSA}`
-        : `When you get a number, give each employee affected a Form W-2c (a corrected W-2), and ask that state whether it wants one too. ${W2C_NOT_FOR_SSA}`,
+        ? `When you get the number, ${w2cWhenNumberArrivesText(one)}`
+        : `When you get a number, ${w2cWhenNumberArrivesText("that state")}`,
     );
   }
   texts.push(
@@ -503,8 +501,8 @@ export function releasedMarkFiledTexts(
     const who = affected.size === 1 ? [...affected.values()][0] : `${affected.size} employees`;
     texts.push(
       states.length === 1
-        ? `If you get the number later, you'll need to give ${who} a Form W-2c (a corrected W-2) and ask ${s} whether it wants one too. ${W2C_NOT_FOR_SSA}`
-        : `If you get a number later, you'll need to give each employee affected a Form W-2c (a corrected W-2) and ask that state whether it wants one too. ${W2C_NOT_FOR_SSA}`,
+        ? `If you get the number later, you'll need to give ${who} a Form W-2c (a corrected W-2) and ask ${s} whether it wants one too. ${W2C_NOT_TO_SSA_OR_HERE}`
+        : `If you get a number later, you'll need to give each employee affected a Form W-2c (a corrected W-2) and ask that state whether it wants one too. ${W2C_NOT_TO_SSA_OR_HERE}`,
     );
   }
   texts.push(

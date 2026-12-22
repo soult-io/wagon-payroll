@@ -615,6 +615,31 @@ describe("8.1 save confirm", () => {
     );
   });
 
+  it("blank, and a readable number is saved (too long for box 15): only a different number corrects", () => {
+    const saved = { stateIds: [savedRow("CA", 2026)] };
+    expect(
+      ask({ ...saved, furnished: [count(1)], furnishedBlank: [count(1)] })?.paragraphs[1],
+    ).toBe(
+      "1 employee already has their 2026 W-2 with the California number left blank. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy.",
+    );
+    expect(
+      ask({ ...saved, furnished: [count(2)], furnishedBlank: [count(2)] })?.paragraphs[1],
+    ).toBe(
+      "2 employees already have their 2026 W-2 with the California number left blank. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others.",
+    );
+    const unreadable = { ...saved, unreadable: [CA26] };
+    expect(
+      ask({ ...unreadable, furnished: [count(1)], furnishedBlank: [count(1)] })?.paragraphs[1],
+    ).toContain("If you save this number, they get");
+  });
+
+  it("a filed year's blank W-2s are not promised a corrected one", () => {
+    const got = ask({ furnished: [count(2, 2027)], furnishedBlank: [count(3, 2026)] });
+    expect(got?.header).toBe("Change the number on W-2s already given out?");
+    expect(got?.paragraphs).toHaveLength(3);
+    expect(got?.paragraphs.join(" ")).not.toContain("2026");
+  });
+
   it("some on, some blank, over two years: each count and year on its own", () => {
     const got = ask({
       furnished: [count(3), count(2, 2027)],
@@ -632,7 +657,7 @@ describe("8.2 remove confirm", () => {
   const remove = (over: Partial<IdList>, target = savedRow("CA", 2026)) =>
     stateIds.stateIdRemoveParagraphs(idList({ stateIds: [target], ...over }), target);
   const HOLD =
-    "If you remove it, W-2s that show California tax withheld go on hold until you add a number again, including ones you already gave out.";
+    "If you remove it, W-2s that show California tax withheld, including ones you already gave out, go on hold until you add a number again or choose to send them without it.";
 
   it("nothing given out: the number, then the hold", () => {
     expect(remove({})).toEqual([
@@ -669,7 +694,7 @@ describe("8.2 remove confirm", () => {
 });
 
 describe('8.3 "Still needed" and 8.4 refused save', () => {
-  const rel = (filed: boolean, taxYear = 2026, releasedNoRecord = 0) => ({
+  const rel = (filed: boolean, taxYear = 2026, releasedNoRecord: number | null = 0) => ({
     stateCode: "CA",
     taxYear,
     reason: "released" as const,
@@ -689,6 +714,8 @@ describe('8.3 "Still needed" and 8.4 refused save', () => {
   it("released, filed: no button; Form W-2c with a blank copy or no copy on record", () => {
     expect(stateIds.stillNeeded(rel(true), [count(1)])).toMatchObject({ text: W2C, canAdd: false });
     expect(stateIds.stillNeeded(rel(true, 2026, 1), []).text).toBe(W2C);
+    // The count failed: say what to do rather than leave it out.
+    expect(stateIds.stillNeeded(rel(true, 2026, null), []).text).toBe(W2C);
     expect(stateIds.stillNeeded(rel(true), [count(1, 2027), count(1, 2026, "NC")])).toMatchObject({
       text: "Your 2026 W-2s are marked as filed with the California number left blank. W-2s you already gave out with the number on them stay as they are.",
       canAdd: false,
@@ -699,11 +726,16 @@ describe('8.3 "Still needed" and 8.4 refused save', () => {
     const need = (reason: "tax_withheld" | "wages_only") =>
       stateIds.stillNeeded({ stateCode: "NC", taxYear: 2026, reason }, []);
     expect(need("tax_withheld")).toEqual({
-      text: "Add your North Carolina account number. Your 2026 W-2s show North Carolina tax withheld, and we can't make those W-2s until the number is on file.",
+      text: "Add your North Carolina account number. Your 2026 W-2s show North Carolina tax withheld, so they stay on hold until you add the number or choose to send them without it.",
       severity: "warn",
       canAdd: true,
     });
-    expect(need("wages_only")).toMatchObject({ severity: "info", canAdd: true });
+    // A W-2 already given with the number on it stays as it is.
+    expect(need("wages_only")).toEqual({
+      text: "Your 2026 W-2s show North Carolina wages but no North Carolina tax withheld. W-2s you haven't given out yet will print without a North Carolina account number unless you add one. If North Carolina gave you a number, add it below.",
+      severity: "info",
+      canAdd: true,
+    });
   });
 
   it("Add number fills in the earliest year that isn't filed (addendum test 17)", () => {
@@ -745,6 +777,18 @@ describe("page wiring (source)", () => {
     expect(view).toContain('@released="onReleased"');
     expect(view).toContain('@closed-after-error="reloadAfterRelease"');
     expect(dialogSrc).not.toContain("load()");
+  });
+
+  it("after a failed reload the toast uses the rows from before the release", () => {
+    expect(view).toMatch(/async function load\(\) \{ loadedAll = false;/);
+    expect(view).toMatch(/loadedAll = !w2LoadError\.value; \} catch \(err\)/);
+    expect(view).toContain("rows: loadedAll ? w2Rows.value : before");
+  });
+
+  it("removing a number of a filed year is refused in words that hold for a blank W-2 too", () => {
+    expect(src("components/StateTaxAccountNumbers.vue")).toContain(
+      "`This number is saved for a year you've already marked as filed, so it can't be removed. If $",
+    );
   });
 
   it("the button shows only with an offer, and the old box 15 warning hides when filed", () => {
