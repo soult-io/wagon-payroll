@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.37.0] - 2026-12-22
+
 ### Added
 
 - **Send W-2s without a state account number you don't have yet (PAY-222)** — a
@@ -18,6 +20,27 @@ All notable changes to this project will be documented here. Format follows
   makes corrected W-2s. The app can't add the number after you mark the year as
   filed. The W-2 reminder emails, which stop 30 days after the due date, also
   tell admins when a number is still missing.
+
+### Changed
+
+- **One W-2 on hold no longer holds everyone's W-2 email (PAY-222)** — for tax
+  year 2026 and later, employees with a login whose W-2 is ready get the "your
+  W-2 is ready" email even while another W-2 is on hold. The employee whose W-2
+  is on hold gets the email after the hold is fixed. A problem that affects the
+  whole year still holds the email for everyone. The reminder email and the W-2
+  page now say which employees need a printed copy from you.
+
+### Fixed
+
+- **An employee keeps a W-2 that shows your state account number if you remove
+  that number (PAY-222)** — if the W-2 showed no tax withheld for that state,
+  the app made a corrected W-2 with the number left blank. It no longer does.
+
+### Security
+
+- **Stricter check of where a change comes from (PAY-297)** — the app refuses
+  changes requested by other websites, and some requests could get past that
+  check. If you run the app yourself, we recommend this update.
 
 ## [1.36.0] - 2026-12-20
 
