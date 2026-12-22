@@ -58,6 +58,9 @@ export function lineStates(rows: readonly RowLines[]): string[] {
   return [...states].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/** For a state whose number is blank now but shows on a W-2 already given. */
+export const KEPT_W2S_STAY = "W-2s you already gave out with the number on them stay as they are.";
+
 /**
  * Carry-over e: the state W-3 box 15 prints without an account number — every
  * W-2 line of the year has that one state, and some line of it has no ID.
@@ -70,10 +73,14 @@ export function box15MissingIdState(rows: readonly RowLines[]): string | null {
   return missing ? (states[0] ?? null) : null;
 }
 
-/** Warning in the W-3 card and the Mark as filed dialog (carry-over e). */
-export function box15MissingIdText(state: string): string {
+/**
+ * Warning in the W-3 card and the Mark as filed dialog (carry-over e). `kept`:
+ * a W-2 already given still shows a number for the state.
+ */
+export function box15MissingIdText(state: string, kept = false): string {
   const name = stateName(state);
-  return `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file. That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+  const text = `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file. That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+  return kept ? `${text} ${KEPT_W2S_STAY}` : text;
 }
 
 /** A saved (or about to be saved) state ID row: its state and first tax year. */

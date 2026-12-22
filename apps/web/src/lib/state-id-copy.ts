@@ -125,9 +125,13 @@ export function stateIdRemoveParagraphs(
     `Remove ${stateName(row.stateCode)} number ${row.idMasked} (used from ${row.fromTaxYear})? You won't be able to see the full number again, so you'd need to type it in again to add it back.`,
   ];
   if (n > 0) {
-    const who = n === 1 ? "1 employee already has their" : `${n} employees already have their`;
+    const s = stateName(row.stateCode);
+    const who =
+      n === 1
+        ? `1 employee already has their ${years} W-2 with a ${s} number on it.`
+        : `${n} employees already have their ${years} W-2 with a ${s} number on them.`;
     paragraphs.push(
-      `${who} ${years} W-2 with this number on it. If the number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.`,
+      `${who} If the saved number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.`,
     );
   }
   const after = afterRemoveText(list, row, n > 0);

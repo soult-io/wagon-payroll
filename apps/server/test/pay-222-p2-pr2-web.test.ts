@@ -458,6 +458,26 @@ describe("5. W-3 card", () => {
     ]);
   });
 
+  it("a zero-tax W-2 that keeps its number: the card and the dialog say so", () => {
+    const rows = [
+      ...ca,
+      row(2, [{ code: "missing_state_id_zero_tax", severity: "warn", state: "CA" }]),
+    ];
+    expect(card(rows, [given(2)])[0]).toBe(OPEN_ONLY + KEPT_STAY);
+    expect(release.releasedMarkFiledTexts(rows, [given(2)])[0]).toBe(OPEN_ONLY + KEPT_STAY);
+    // Another box changed, or the number is another state's: it doesn't stay.
+    expect(card(rows, [given(2, true)])[0]).toBe(OPEN_ONLY);
+    expect(card(rows, [{ ...given(2), state: "NC" }])[0]).toBe(OPEN_ONLY);
+  });
+
+  it("no number on file and nothing released: says when a given W-2 keeps its number", async () => {
+    const filing: typeof import("../../web/src/lib/w2-filing.js") = await load("w2-filing");
+    const text =
+      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. That's fine if California never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.";
+    expect(filing.box15MissingIdText("CA")).toBe(text);
+    expect(filing.box15MissingIdText("CA", true)).toBe(text + KEPT_STAY);
+  });
+
   it("SSA line: late, held, both; Mark as filed disabled", () => {
     expect(card(ca, [], { late: true })[1]).toBe(
       "Your SSA filing was due by February 1, 2027. File as soon as you can, even without the number. SSA doesn't use state account numbers. If SSA's online form won't take a blank box, don't make up a number. Contact SSA.",
@@ -668,11 +688,11 @@ describe("8.2 remove confirm", () => {
 
   it("given out with the number: one and several; blank copies don't count", () => {
     expect(remove({ furnished: [count(1)] }).slice(1)).toEqual([
-      "1 employee already has their 2026 W-2 with this number on it. If the number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
+      "1 employee already has their 2026 W-2 with a California number on it. If the saved number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
       HOLD,
     ]);
     expect(remove({ furnished: [count(5)], furnishedBlank: [count(3)] })[1]).toBe(
-      "2 employees already have their 2026 W-2 with this number on it. If the number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
+      "2 employees already have their 2026 W-2 with a California number on them. If the saved number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
     );
     expect(remove({ furnished: [count(2)], furnishedBlank: [count(2)] })).toHaveLength(2);
   });

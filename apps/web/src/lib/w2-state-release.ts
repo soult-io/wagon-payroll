@@ -23,7 +23,7 @@ import {
   w2cWhenNumberArrivesText,
 } from "@payroll/shared";
 import type { W2FiguresRow, W2Issue } from "./api";
-import { lineStates } from "./w2-filing";
+import { KEPT_W2S_STAY, lineStates } from "./w2-filing";
 import { w2IssueLabel } from "./w2-issues";
 
 /** The W-2 list fields this copy reads. */
@@ -419,7 +419,7 @@ function statesOf(pairs: readonly { state: string }[]): string[] {
 
 function openingText(
   rows: readonly ReleaseRow[],
-  pairs: ReturnType<typeof releasedPairs>,
+  given: readonly StateNumberGiven[],
   states: readonly string[],
 ): string {
   const joined = joinLabels(states.map(stateName));
@@ -430,9 +430,9 @@ function openingText(
         ? `Your W-2s and W-3 show ${joined} in box 15 with the account number left blank.`
         : `Your W-2s with ${joined} on them have the ${joined} account number left blank in box 15.`;
   }
-  return pairs.some((p) => p.kept)
-    ? `${text} W-2s you already gave out with the number on them stay as they are.`
-    : text;
+  // From `given`, not the released pairs: a zero-tax W-2 that keeps its number has no released issue.
+  const kept = given.some((g) => !g.otherChange && states.includes(g.state));
+  return kept ? `${text} ${KEPT_W2S_STAY}` : text;
 }
 
 /** When the number arrives, before filing: `one` = the only released state's name. */
@@ -460,7 +460,7 @@ export function releasedCardTexts(input: {
   if (states.length === 0) return [];
   const joined = joinLabels(states.map(stateName));
   const one = states.length === 1 ? joined : null;
-  const texts = [openingText(input.rows, pairs, states)];
+  const texts = [openingText(input.rows, input.given, states)];
   if (!input.filed) {
     texts.push(
       releasedSsaText({ dueDate: input.dueDate, late: input.late, held: input.held }),
@@ -495,7 +495,7 @@ export function releasedMarkFiledTexts(
   const affected = new Map(
     pairs.filter((p) => !p.kept).map((p) => [p.employeeId, p.legalName] as const),
   );
-  const texts = [openingText(rows, pairs, states), "You can still record this filing."];
+  const texts = [openingText(rows, given, states), "You can still record this filing."];
   if (affected.size > 0) {
     const s = stateName(states[0] ?? "");
     const who = affected.size === 1 ? [...affected.values()][0] : `${affected.size} employees`;

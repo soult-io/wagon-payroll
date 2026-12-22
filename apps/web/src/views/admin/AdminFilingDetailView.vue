@@ -251,6 +251,10 @@ const releasedTexts = computed(() =>
 const box15MissingState = computed(() =>
   filed.value || releasedTexts.value.length > 0 ? null : box15MissingIdState(w2Rows.value),
 );
+/** A W-2 already given still shows a number for that state. */
+const box15MissingKept = computed(() =>
+  stateNumberGiven.value.some((g) => g.state === box15MissingState.value && !g.otherChange),
+);
 /** PAY-222 part 2: the same in the "Mark as filed" dialog. */
 const releasedMarkFiled = computed(() =>
   releasedMarkFiledTexts(w2Rows.value, stateNumberGiven.value),
@@ -1178,7 +1182,7 @@ onMounted(async () => {
           :closable="false"
           data-testid="w3-box15-missing-id"
         >
-          {{ box15MissingIdText(box15MissingState) }}
+          {{ box15MissingIdText(box15MissingState, box15MissingKept) }}
         </Message>
 
         <DataTable
@@ -1650,7 +1654,7 @@ onMounted(async () => {
             severity="warn"
             :closable="false"
           >
-            {{ box15MissingIdText(box15MissingState) }}
+            {{ box15MissingIdText(box15MissingState, box15MissingKept) }}
           </Message>
           <!-- PAY-206: a warning only; the SSA filing uses the current figures. -->
           <Message
