@@ -24,17 +24,22 @@ All notable changes to this project will be documented here. Format follows
 ### Changed
 
 - **One W-2 on hold no longer holds everyone's W-2 email (PAY-222)** — for tax
-  year 2026 and later, employees with a login whose W-2 is ready get the "your
-  W-2 is ready" email even while another W-2 is on hold. The employee whose W-2
-  is on hold gets the email after the hold is fixed. A problem that affects the
-  whole year still holds the email for everyone. The reminder email and the W-2
-  page now say which employees need a printed copy from you.
+  year 2026 and later, employees with a login whose W-2 is ready get their W-2
+  email even while another W-2 is on hold. The email says the W-2 is ready to
+  download or, for employees who get theirs on paper, that you will give them a
+  paper copy. An employee whose W-2 is on hold gets the email after the hold is
+  fixed, if they have a login. A problem that affects the whole year still holds
+  the email for everyone. The reminder email and the W-2 page now say which
+  employees need a printed copy from you.
 
 ### Fixed
 
 - **An employee keeps a W-2 that shows your state account number if you remove
   that number (PAY-222)** — if the W-2 showed no tax withheld for that state,
-  the app made a corrected W-2 with the number left blank. It no longer does.
+  the app made a corrected W-2 with the number left blank. It no longer does
+  that when nothing else on the W-2 changed. If you type the number in again
+  before you mark the year as filed, the app still makes a corrected W-2, even
+  if the number is the same.
 
 ### Security
 
