@@ -53,7 +53,7 @@ export function w3WorksheetLines(w: WorksheetW3): WorksheetLine[] {
 type RowLines = { stateLines: readonly Pick<W2StateLineRow, "state" | "stateIdSource">[] };
 
 /** Distinct states of the rows' W-2 lines, in code-point order (localeCompare is banned). */
-function lineStates(rows: readonly RowLines[]): string[] {
+export function lineStates(rows: readonly RowLines[]): string[] {
   const states = new Set(rows.flatMap((r) => r.stateLines.map((l) => l.state)));
   return [...states].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -144,12 +144,6 @@ export function stateIdChangeText(n: number, years: string, state: string): stri
     return `1 employee already has their ${years} W-2 with your ${name} account number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. ${same}`;
   }
   return `${n} employees already have their ${years} W-2 with your ${name} account number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. ${same}`;
-}
-
-/** Added to the remove confirm when W-2s with this number were given out (n ≥ 1). */
-export function stateIdRemoveText(n: number, years: string, state: string): string {
-  const who = n === 1 ? "1 employee already has their" : `${n} employees already have their`;
-  return `${who} ${years} W-2 with this number on it. If you remove it, those W-2s will need correcting, and any that show ${stateName(state)} tax withheld go on hold until you add a number again.`;
 }
 
 /** Toast body after a save that matched the stored number (`unchanged: true`). */

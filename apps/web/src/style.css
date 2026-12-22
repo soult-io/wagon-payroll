@@ -68,6 +68,16 @@ body {
   font-size: 0.85em;
 }
 
+/* Confirm texts of several paragraphs are joined with blank lines (PAY-222). */
+.p-confirmdialog-message {
+  white-space: pre-line;
+}
+
+/* Centred, a text taller than the dialog loses its first lines above the scroll area. */
+body .p-confirmdialog .p-dialog-content {
+  align-items: flex-start;
+}
+
 /* --- form helpers ------------------------------------------------------- */
 
 .field {

@@ -39,6 +39,7 @@ const ISSUE_LABEL: Record<W2IssueCode, string> = {
   state_id_too_long: "State number too long",
   ssn_unreadable: "SSN unreadable",
   address_unreadable: "Address unreadable",
+  state_id_released: "State number left blank",
 };
 
 /** Short chip label for one issue. */
@@ -170,6 +171,9 @@ export const STALE_TOTALS_TEXT =
 
 /** Only warnings stand for the year (nothing on hold). */
 export function w2WarningsOnlyText(count: number, year: number): string {
+  if (count === 1) {
+    return `1 W-2 for ${year} has something worth a second look. It isn't on hold.`;
+  }
   return `${count} W-2s for ${year} have something worth a second look. None of them are on hold.`;
 }
 

@@ -47,6 +47,16 @@ export function maskStateId(stored: string, key: string): string {
   }
 }
 
+/** True when a stored value decrypts; the value is discarded. */
+export function decrypts(stored: string, key: string): boolean {
+  try {
+    decryptField(stored, key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Spec 24 (PAY-116) PR-3: an entered box 15 ID failed to decrypt (AES-GCM).
  * Fixed message; never carries the value.
@@ -274,13 +284,7 @@ export async function probeStateIds(
 /** True when the stored EIN is absent or decrypts; the value is discarded (R4 probe). */
 export function einReadable(einStored: string | null | undefined, key: string): boolean {
   const ein = storedEin(einStored);
-  if (ein === null) return true;
-  try {
-    decryptField(ein, key);
-    return true;
-  } catch {
-    return false;
-  }
+  return ein === null || decrypts(ein, key);
 }
 
 /** Box 15 identity of one state for the furnishing hash (R3). */
@@ -383,35 +387,44 @@ export function einDefaults(
   );
 }
 
-export interface NeededStateId {
-  stateCode: string;
-  taxYear: number;
-  reason: "tax_withheld" | "wages_only";
+export type NeededStateId =
+  | { stateCode: string; taxYear: number; reason: "tax_withheld" | "wages_only" }
+  | { stateCode: string; taxYear: number; reason: "released"; filed: boolean };
+
+interface NumberLine {
+  state: string;
+  box17Cents: number | null;
+  stateIdSource: StateIdSource | null;
+  released?: true;
+}
+
+const REASON_RANK = { wages_only: 0, tax_withheld: 1, released: 2 } as const;
+
+function neededEntry(line: NumberLine, taxYear: number, filed: boolean): NeededStateId {
+  const stateCode = line.state;
+  if (line.released) return { stateCode, taxYear, reason: "released", filed };
+  const reason = (line.box17Cents ?? 0) > 0 ? "tax_withheld" : "wages_only";
+  return { stateCode, taxYear, reason };
 }
 
 /**
  * The states on any W-2 line without a box 15 ID, one entry per (state,
- * year): tax_withheld when any such line shows box 17 > 0. Sorted by state
- * code (code-point), then year. Pure.
+ * year): released when the owner chose to leave the number blank (PAY-222
+ * part 2), else tax_withheld when any such line shows box 17 > 0. A filed
+ * year takes no number any more, so only its released states are listed.
+ * Sorted by state code (code-point), then year. Pure.
  */
 export function neededStates(
-  yearLines: readonly {
-    taxYear: number;
-    lines: readonly {
-      state: string;
-      box17Cents: number | null;
-      stateIdSource: StateIdSource | null;
-    }[];
-  }[],
+  yearLines: readonly { taxYear: number; filed?: boolean; lines: readonly NumberLine[] }[],
 ): NeededStateId[] {
   const byKey = new Map<string, NeededStateId>();
-  for (const { taxYear, lines } of yearLines) {
+  for (const { taxYear, filed = false, lines } of yearLines) {
     for (const line of lines) {
-      if (line.stateIdSource !== null) continue;
+      if (line.stateIdSource !== null || (filed && !line.released)) continue;
       const key = `${line.state}:${taxYear}`;
-      const entry = byKey.get(key) ?? { stateCode: line.state, taxYear, reason: "wages_only" };
-      if ((line.box17Cents ?? 0) > 0) entry.reason = "tax_withheld";
-      byKey.set(key, entry);
+      const entry = neededEntry(line, taxYear, filed);
+      const seen = byKey.get(key);
+      if (!seen || REASON_RANK[entry.reason] > REASON_RANK[seen.reason]) byKey.set(key, entry);
     }
   }
   return [...byKey.values()].sort(

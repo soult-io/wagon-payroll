@@ -33,6 +33,11 @@
  * amount marked as deposited — UI-only, never hashed — and reconciled; []
  * before 2026 and while any W-2's boxes are withheld). Admin JSON only.
  *
+ * PAY-222 part 2: the list adds `stateNumberGiven` (which given W-2s show an
+ * account number that now holds the W-2 or was left blank; ids and state
+ * codes only), and POST …/w2/:year/state-id-releases sends the year's W-2s
+ * with one state's number left blank (answers counts or a fixed code).
+ *
  * PAY-208: `consented` is the electronic channel of the listed year; rows
  * add `consentOutdated` (agreed to earlier terms), the response adds
  * `reconsentNeeded`, `contactReady` and `undeliveredNotices` (names only).
@@ -58,13 +63,15 @@ import {
   w2StateChecks,
   w3InputFor,
 } from "../filings/annual.js";
-import { formatCents } from "@payroll/shared";
+import { formatCents, stateIdReleaseBody } from "@payroll/shared";
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
 import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
 import { localDate } from "../payroll/run-dates.js";
+import { actorOf, safeIssues } from "./params.js";
 import {
   FrozenFiguresRaceError,
   type FurnishingView,
@@ -90,6 +97,13 @@ interface Deps {
 }
 
 const yearQuery = z.object({ year: z.coerce.number().int().min(2020).max(2100) });
+
+const yearParam = z.object({
+  year: z
+    .string()
+    .regex(/^\d{4}$/)
+    .transform(Number),
+});
 
 const NULL_BOXES = {
   box1Wages: null,
@@ -254,6 +268,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
       yearIssues,
       notified: (await notifiedYears(db)).includes(q.data.year),
       stateChecks,
+      stateNumberGiven: stateNumbersGiven(
+        q.data.year,
+        figures,
+        await givenCopiesOf(db, q.data.year, figures),
+      ),
       // PAY-208 (2.2d): employees who must agree to the current terms to
       // get this year's W-2 online; the W-2 contact (A6) is on file.
       reconsentNeeded: outdated.size,
@@ -362,6 +381,27 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
       } catch (err) {
         return serviceError(err, reply);
       }
+    },
+  );
+
+  /** PAY-222 part 2: send the year's W-2s with one state's account number left blank. */
+  app.post(
+    "/api/admin/annual-forms/w2/:year/state-id-releases",
+    { preHandler: admin },
+    async (req, reply) => {
+      const params = yearParam.safeParse(req.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: "invalid_year", details: safeIssues(params.error) });
+      }
+      const body = stateIdReleaseBody.safeParse(req.body);
+      if (!body.success) {
+        return reply.code(400).send({ error: "invalid_body", details: safeIssues(body.error) });
+      }
+      const { year } = params.data;
+      const result = await releaseW2StateId({ db, config }, year, body.data.state, actorOf(req));
+      if (!result.ok) return reply.code(409).send({ error: result.error });
+      const { released, stillHeld } = result;
+      return reply.code(201).send({ released, stillHeld });
     },
   );
 

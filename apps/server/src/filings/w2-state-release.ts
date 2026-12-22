@@ -1,0 +1,216 @@
+/**
+ * PAY-222 part 2: the owner sends the year's W-2s without one state's account
+ * number. Box 15 then shows the state with the number blank; every amount
+ * stays. Also what the filing page, the settings page and the hold warning
+ * read about it. Employee ids, state codes and counts only: no number, digest
+ * or mask is returned or logged.
+ */
+
+import { auditEvents, w2StateIdReleases } from "@payroll/db";
+import { hasTemplate } from "@payroll/documents";
+import {
+  isStateIdBlockCode,
+  STATE_ID_MIN_YEAR,
+  type StateIdBlockCode,
+  stateIdHolds,
+  type StateNumberGiven,
+} from "@payroll/shared";
+import { stateIdFacts } from "../company/state-ids.js";
+import type { Db } from "../db.js";
+import { localDate } from "../payroll/run-dates.js";
+import {
+  isW2Available,
+  isW2Blocked,
+  MissingTaxConfigError,
+  sendW2AvailableNotices,
+  type W2Figures,
+  w2FiguresWithYearIssues,
+} from "./annual.js";
+import { type Deps, errorClass, FILING_CLOSE_LOCK } from "./shared.js";
+import { AnnualFiguresDefectError } from "./w2-boxes.js";
+import {
+  furnishingRowsByEmployee,
+  type GivenW2,
+  givenCopyCheck,
+  latestGivenCopies,
+  showsStateNumber,
+} from "./w2-furnish-core.js";
+import { w2w3Filed } from "./w2-furnish.js";
+import { RELEASE_ACTION, releaseEntityId } from "./w2-state-release-core.js";
+
+type ReadDb = Pick<Db, "select">;
+
+// ---------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------
+
+/** The states whose number holds this W-2 or was left blank on it. */
+export function stateNumberStates(f: Pick<W2Figures, "issues">): Set<string> {
+  const states = new Set<string>();
+  for (const { code, state } of f.issues) {
+    if (state !== undefined && (isStateIdBlockCode(code) || code === "state_id_released")) {
+      states.add(state);
+    }
+  }
+  return states;
+}
+
+/** The latest given copies of the W-2s that have such a state. */
+export async function givenCopiesOf(
+  db: ReadDb,
+  year: number,
+  figures: readonly W2Figures[],
+): Promise<Map<number, GivenW2>> {
+  const ids = figures.filter((f) => stateNumberStates(f).size > 0).map((f) => f.employeeId);
+  return latestGivenCopies(db, year, ids);
+}
+
+/** One entry per such W-2 and state whose given copy shows the number, by state, then employee. Pure. */
+export function stateNumbersGiven(
+  year: number,
+  figures: readonly W2Figures[],
+  given: ReadonlyMap<number, GivenW2>,
+): StateNumberGiven[] {
+  const out: StateNumberGiven[] = [];
+  for (const f of figures) {
+    const copy = given.get(f.employeeId);
+    if (copy === undefined || f.box1Cents === null) continue;
+    const states = stateNumberStates(f);
+    const otherChange = givenCopyCheck(f.employeeId, year, copy, f, states) === "changed";
+    for (const state of states) {
+      if (showsStateNumber(copy, state)) out.push({ state, employeeId: f.employeeId, otherChange });
+    }
+  }
+  return out.sort(
+    (a, b) => (a.state < b.state ? -1 : a.state > b.state ? 1 : 0) || a.employeeId - b.employeeId,
+  );
+}
+
+/**
+ * Per released state, how many W-2s with its number left blank are not on
+ * hold and have no furnishing on record (a count only).
+ */
+export async function releasedWithoutRecord(
+  db: ReadDb,
+  year: number,
+): Promise<Map<string, number>> {
+  const { figures } = await w2FiguresWithYearIssues(db, year);
+  const released = figures.filter(
+    (f) => !isW2Blocked(f) && f.issues.some((i) => i.code === "state_id_released"),
+  );
+  const ids = released.map((f) => f.employeeId);
+  const given = await furnishingRowsByEmployee(db, ids, year);
+  const counts = new Map<string, number>();
+  for (const f of released) {
+    if (given.has(f.employeeId)) continue;
+    for (const state of stateNumberStates(f)) counts.set(state, (counts.get(state) ?? 0) + 1);
+  }
+  return counts;
+}
+
+// ---------------------------------------------------------------------------
+// The release
+// ---------------------------------------------------------------------------
+
+export type ReleaseRefusal =
+  | "w2_year_filed"
+  | "w2_year_on_hold"
+  | "state_id_not_held"
+  | "w2_not_available";
+
+/** `released`: W-2s taken off hold. `stillHeld`: every W-2 of the year still on hold. */
+export interface ReleaseCounts {
+  released: number;
+  stillHeld: number;
+}
+
+export type ReleaseResult = ({ ok: true } & ReleaseCounts) | { ok: false; error: ReleaseRefusal };
+
+/** The year's W-2s, or null when something holds every one of them. */
+async function releasableFigures(db: ReadDb, year: number): Promise<W2Figures[] | null> {
+  if (!hasTemplate(year, "fw2")) return null;
+  try {
+    const { figures, yearIssues } = await w2FiguresWithYearIssues(db, year);
+    return yearIssues.length > 0 ? null : figures;
+  } catch (err) {
+    if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/** What releasing `state` does to these W-2s, or null when its number holds none. */
+async function releasePlan(
+  db: ReadDb,
+  year: number,
+  state: string,
+  figures: readonly W2Figures[],
+): Promise<{ reason: StateIdBlockCode; counts: ReleaseCounts } | null> {
+  const given = stateNumbersGiven(year, figures, await givenCopiesOf(db, year, figures));
+  const hold = stateIdHolds(figures, given).find((h) => h.state === state);
+  if (hold === undefined) return null;
+  const stillHeld = figures.filter((f) =>
+    f.issues.some(
+      (i) => i.severity === "block" && !(i.state === state && isStateIdBlockCode(i.code)),
+    ),
+  ).length;
+  return { reason: hold.reason, counts: { released: hold.ready.length, stillHeld } };
+}
+
+/**
+ * Leave `state`'s account number blank on the year's W-2s. The checks, the
+ * release row and the audit event share one transaction under
+ * FILING_CLOSE_LOCK (as do "mark filed" and every number write), so a repeat
+ * finds nothing on hold. After the commit the year's notices run (lock order:
+ * they take the employee locks); a failure there is logged by class only and
+ * the daily job sends what is missing.
+ */
+export async function releaseW2StateId(
+  deps: Deps,
+  year: number,
+  state: string,
+  actorId: string,
+): Promise<ReleaseResult> {
+  const refuse = (error: ReleaseRefusal) => ({ ok: false, error }) as const;
+  if (year < STATE_ID_MIN_YEAR) return refuse("state_id_not_held");
+  if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
+    return refuse("w2_not_available");
+  }
+  const result = await deps.db.transaction(async (tx): Promise<ReleaseResult> => {
+    await tx.execute(FILING_CLOSE_LOCK);
+    if (await w2w3Filed(tx, year)) return refuse("w2_year_filed");
+    const figures = await releasableFigures(tx, year);
+    if (figures === null) return refuse("w2_year_on_hold");
+    const plan = await releasePlan(tx, year, state, figures);
+    if (plan === null) return refuse("state_id_not_held");
+    const { reason, counts } = plan;
+    const facts = await stateIdFacts(tx, year, [state]);
+    await tx.insert(w2StateIdReleases).values({
+      taxYear: year,
+      stateCode: state,
+      stateIdDigest: facts[state]?.digest ?? null,
+      reason,
+      actorId,
+    });
+    await tx.insert(auditEvents).values({
+      actorId,
+      action: RELEASE_ACTION,
+      entity: "w2_year",
+      entityId: releaseEntityId(year, state),
+      before: null,
+      after: { reason, ...counts },
+    });
+    return { ok: true, ...counts };
+  });
+  if (result.ok) await noticesAfterRelease(deps);
+  return result;
+}
+
+async function noticesAfterRelease(deps: Deps): Promise<void> {
+  try {
+    await sendW2AvailableNotices(deps);
+  } catch (err) {
+    console.error(`[filings] W-2 notices after a release failed (${errorClass(err)})`);
+  }
+}

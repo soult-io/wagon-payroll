@@ -6,6 +6,11 @@
  *   EIN defaults (masked), the states that still need a number, and
  *   (Spec 24 (PAY-116) PR-4) `furnished`: per state and unfiled tax year,
  *   how many employees already got a W-2 with that state on it (counts only).
+ *   PAY-222 part 2: `needed` lists a state whose number the owner left blank
+ *   as "released", with `filed` and `releasedNoRecord` (employees with such a
+ *   W-2 and none on record, a count); `furnishedBlank` (the furnished W-2s
+ *   without the number; also kept for a released state once the year is
+ *   filed); `unreadable` (saved rows that do not decrypt); `hasEin`.
  * - PUT    /api/admin/company/state-ids/:stateCode — body
  *   `{ stateId, fromTaxYear? = 2026 }`; upsert, 200 with the masked row and
  *   `unchanged` (PR-4: the identical value writes nothing).
@@ -32,6 +37,7 @@ import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import type { Guards } from "../plugins/guards.js";
 import {
+  decrypts,
   deleteStateId,
   einDefaults,
   storedEin,
@@ -41,7 +47,8 @@ import {
   writeStateId,
 } from "../company/state-ids.js";
 import { w2StateLinesForYear } from "../filings/annual.js";
-import { furnishedStateCounts } from "../filings/w2-furnish.js";
+import { filedW2Years, furnishedStateCounts } from "../filings/w2-furnish.js";
+import { releasedWithoutRecord } from "../filings/w2-state-release.js";
 import { actorOf, NOT_FOUND, safeIssues } from "./params.js";
 
 interface Deps {
@@ -60,6 +67,16 @@ export function registerAdminStateIdRoutes(app: FastifyInstance, deps: Deps): vo
     return rows[0] ?? null;
   }
 
+  /** releasedWithoutRecord, or no counts (logged) when the year's W-2s can't be computed. */
+  async function noRecordCounts(year: number): Promise<Map<string, number>> {
+    try {
+      return await releasedWithoutRecord(db, year);
+    } catch {
+      app.log.warn("[state-ids] needed: one year's released W-2s could not be counted");
+      return new Map();
+    }
+  }
+
   /**
    * States on a 2026+ W-2 line without a box 15 ID, from the planner (the
    * same lines the W-2 prints; brief A3). A year whose lines cannot be
@@ -75,18 +92,30 @@ export function registerAdminStateIdRoutes(app: FastifyInstance, deps: Deps): vo
           gte(payrollRuns.payDate, `${STATE_ID_MIN_YEAR}-01-01`),
         ),
       );
+    const filed = await filedW2Years(db);
     const yearLines: Parameters<typeof neededStates>[0][number][] = [];
     for (const { year } of years) {
       const taxYear = Number(year);
       try {
         for (const lines of await w2StateLinesForYear(db, taxYear)) {
-          yearLines.push({ taxYear, lines });
+          yearLines.push({ taxYear, filed: filed.has(taxYear), lines });
         }
       } catch {
         app.log.warn("[state-ids] needed: one year's W-2 state lines could not be planned");
       }
     }
-    return neededStates(yearLines);
+    const needed = neededStates(yearLines);
+    const counts = new Map<number, Map<string, number>>();
+    for (const n of needed) {
+      if (n.reason === "released" && !counts.has(n.taxYear)) {
+        counts.set(n.taxYear, await noRecordCounts(n.taxYear));
+      }
+    }
+    return needed.map((n) =>
+      n.reason === "released"
+        ? { ...n, releasedNoRecord: counts.get(n.taxYear)?.get(n.stateCode) ?? 0 }
+        : n,
+    );
   }
 
   app.get("/api/admin/company/state-ids", { preHandler: admin }, async (_req, reply) => {
@@ -123,9 +152,21 @@ export function registerAdminStateIdRoutes(app: FastifyInstance, deps: Deps): vo
 
     const needed = await neededFromPlanner();
 
-    const furnished = await furnishedStateCounts(db);
+    const { furnished, furnishedBlank } = await furnishedStateCounts(db);
 
-    return { stateIds, defaults, needed, furnished };
+    const unreadable = rows
+      .filter((r) => !decrypts(r.stateId, key))
+      .map((r) => ({ stateCode: r.stateCode, fromTaxYear: r.fromTaxYear }));
+
+    return {
+      stateIds,
+      defaults,
+      needed,
+      furnished,
+      furnishedBlank,
+      unreadable,
+      hasEin: ein !== null,
+    };
   });
 
   app.put("/api/admin/company/state-ids/:stateCode", { preHandler: admin }, async (req, reply) => {

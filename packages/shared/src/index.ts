@@ -9,3 +9,4 @@ export * from "./w2-access.js";
 export * from "./passkeys.js";
 export * from "./form-940.js";
 export * from "./w2-issues.js";
+export * from "./w2-state-release.js";

@@ -37,7 +37,10 @@ export type W2IssueCode =
   // Spec 24 (PAY-116) PR-4 (blocks): the employee's SSN or box f address
   // does not decrypt (no state).
   | "ssn_unreadable"
-  | "address_unreadable";
+  | "address_unreadable"
+  // PAY-222 part 2 (warn): the owner sent the W-2s without this state's
+  // account number, so box 15 shows the state with the number blank (state).
+  | "state_id_released";
 
 /**
  * The W-2's boxes are withheld (totals unreadable or negative). The year's
@@ -52,6 +55,10 @@ export interface W2IssueContext {
   /** The W-2 row's legal name (year-level issues: none). */
   legalName: string;
   year: number;
+  /** The year's W-2/W-3 is marked filed: a state number can't be added any more. */
+  filed?: boolean;
+  /** The employee's given W-2 shows the released state's number and stays as it is. */
+  kept?: boolean;
 }
 
 interface TextParts {
@@ -59,6 +66,13 @@ interface TextParts {
   year: number;
   state: string;
   date: string;
+  filed: boolean;
+  kept: boolean;
+}
+
+/** A filed year refuses a state number, so its sentences never ask for one. */
+function filedStateIdText(p: TextParts): string {
+  return `There's a problem with the ${p.state} account number for ${p.employee}'s ${p.year} W-2. This year is marked as filed, so contact support.`;
 }
 
 /**
@@ -84,7 +98,9 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
   box6_off_rate: () =>
     "The Medicare tax withheld this year doesn't line up with this employee's wages. The gap is more than rounding would explain. This W-2 isn't on hold and shows what was actually withheld. If you don't know why, contact support before you file the W-3.",
   missing_state_id: (p) =>
-    `Add your ${p.state} account number. ${p.employee}'s W-2 shows ${p.state} tax withheld, so it needs your ${p.state} employer account number, and we don't have it yet. Add it under Config → Company → State tax account numbers. This hold clears once it's saved.`,
+    p.filed
+      ? filedStateIdText(p)
+      : `Add your ${p.state} account number. ${p.employee}'s W-2 shows ${p.state} tax withheld, so it needs your ${p.state} employer account number, and we don't have it yet. Add it under Config → Company → State tax account numbers. This hold clears once it's saved.`,
   legacy_state_runs: (p) =>
     `Some of ${p.employee}'s ${p.year} pay runs were made before the app kept track of work states, and they include state tax. We can't tell which state that tax belongs to, and we won't guess. Contact support to finish this W-2.`,
   reconciliation_mismatch: (p) => {
@@ -94,7 +110,7 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
   local_boxes_pending: (p) =>
     `${p.employee}'s ${p.year} pay runs include local tax, and the app can't put local tax on a W-2 yet, so this W-2 is on hold. Don't fill in or hand out this W-2 by hand. Contact support.`,
   missing_state_id_zero_tax: (p) =>
-    `${p.employee} earned wages in ${p.state} with no ${p.state} tax withheld, so this W-2 can go out without a ${p.state} account number. It will show the ${p.state} wages with the number left blank. If ${p.state} gave you an account number, add it under Config → Company → State tax account numbers.`,
+    `${p.employee} earned wages in ${p.state} with no ${p.state} tax withheld, so this W-2 can go out without a ${p.state} account number. It will show the ${p.state} wages with the number left blank.${p.filed ? "" : ` If ${p.state} gave you an account number, add it under Config → Company → State tax account numbers.`}`,
   legacy_runs_without_state: (p) =>
     `Some of ${p.employee}'s ${p.year} pay runs have no work state. They had no state tax withheld, so they are not on any state line. If ${p.employee} worked in a state with income tax during those pay periods, check the state lines before you hand out this W-2.`,
   local_tax_md: (p) =>
@@ -108,15 +124,23 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
   period_spans_move: (p) =>
     `${p.employee} changed work state on ${p.date}, partway through a pay period. That whole pay run counts in ${p.state}, where the pay period started.`,
   state_id_unreadable: (p) =>
-    `Re-enter your ${p.state} account number. We have a ${p.state} account number saved for your company, but we can't read it, so ${p.employee}'s W-2 is on hold. Go to Config → Company → State tax account numbers, pick ${p.state} and the same "Use from tax year" as the saved number for ${p.year}, type the number again, and select Replace account number. If this message is still here after you save, contact support.`,
+    p.filed
+      ? filedStateIdText(p)
+      : `Re-enter your ${p.state} account number. We have a ${p.state} account number saved for your company, but we can't read it, so ${p.employee}'s W-2 is on hold. Go to Config → Company → State tax account numbers, pick ${p.state} and the same "Use from tax year" as the saved number for ${p.year}, type the number again, and select Replace account number. If this message is still here after you save, contact support.`,
   ein_unreadable: (p) =>
     `Re-enter your company's EIN. We have an EIN saved for your company, but we can't read it, so ${p.employee}'s W-2 is on hold. Go to Config → Company → Company profile, type the EIN in the EIN field, and select Save company profile. If this message is still here after you save, contact support.`,
   state_id_too_long: (p) =>
-    `Check your ${p.state} account number. It's too long to fit in box 15 of the W-2, so ${p.employee}'s W-2 is on hold. Compare it with the paperwork ${p.state} sent you. If you find a typo or extra characters, go to Config → Company → State tax account numbers, pick ${p.state} and the same "Use from tax year", enter the number again, and select Replace account number. If it matches the paperwork, contact support.`,
+    p.filed
+      ? filedStateIdText(p)
+      : `Check your ${p.state} account number. It's too long to fit in box 15 of the W-2, so ${p.employee}'s W-2 is on hold. Compare it with the paperwork ${p.state} sent you. If you find a typo or extra characters, go to Config → Company → State tax account numbers, pick ${p.state} and the same "Use from tax year", enter the number again, and select Replace account number. If it matches the paperwork, contact support.`,
   ssn_unreadable: (p) =>
     `Re-enter ${p.employee}'s Social Security number. We have one saved, but we can't read it, so their W-2 is on hold. Go to Employees → ${p.employee} → Profile, select Correct next to Tax ID, and type the number again. If this message is still here after you save, contact support.`,
   address_unreadable: (p) =>
     `We can't read ${p.employee}'s saved address for ${p.year}, so their W-2 is on hold. This is a problem in the app, not something you entered, and typing the address again won't fix it. Contact support, and don't fill in or hand out this W-2 by hand.`,
+  state_id_released: (p) =>
+    p.kept
+      ? `${p.employee} already has a ${p.year} W-2 with the ${p.state} number on it, and that W-2 stays as it is. If you print it again, it still shows the number. Your own copy (Copy D) leaves it blank.`
+      : `The ${p.state} account number is left blank in box 15 of ${p.employee}'s W-2. The ${p.state} wages and any tax withheld still show. ${p.state} may still need the number, so get it as soon as you can.`,
 };
 
 /** Full sentence for one issue. `date` is an ISO date. */
@@ -129,6 +153,8 @@ export function w2IssueText(
     year: ctx.year,
     state: issue.state ? stateName(issue.state) : "",
     date: issue.date ? longIsoDate(issue.date) : "",
+    filed: ctx.filed ?? false,
+    kept: ctx.kept ?? false,
   });
 }
 

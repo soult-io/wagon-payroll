@@ -16,6 +16,7 @@ import {
   electronicW2AccessThrough,
   longIsoDate,
   PAYSLIPS_NAV_LABEL,
+  releasedSsaText,
   W2_CARD_HEADING,
   type W2Contact,
 } from "@payroll/shared";
@@ -1150,6 +1151,14 @@ export interface W2HoldWarningData {
   yearReasons: readonly string[];
   /** `hasLogin`: the employee can get our email (the year notice needs a login). */
   employees: readonly { name: string; reasons: readonly string[]; hasLogin: boolean }[];
+  /** PAY-222 part 2: held W-2s that can go out with this state's number left blank (state names). */
+  offers?: readonly { state: string; ready: readonly string[]; waiting: readonly string[] }[];
+  /** W-2s with this state's number left blank; `owed`: those with no W-2 on record that can be printed. */
+  missing?: readonly { state: string; names: readonly string[]; owed: readonly string[] }[];
+  /** The year's W-2/W-3 is marked filed. */
+  filed?: boolean;
+  /** Any W-2 of the year is on hold, owed or not. */
+  anyHeld?: boolean;
 }
 
 /** The subject's ending: "due in 6 days", "due today", "3 days late". */
@@ -1255,7 +1264,7 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   const steps: string[] = [];
   if (d.notified && d.yearReasons.length === 0) {
     steps.push(
-      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we won't send another email.`,
+      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`,
     );
   }
   if (d.waitAll) {
@@ -1273,14 +1282,106 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   return steps;
 }
 
+/** Can't get the number in time? One paragraph per state that a W-2 can go out without. */
+function w2OfferTexts(d: W2HoldWarningData): string[] {
+  if (d.filed || d.yearReasons.length > 0) return [];
+  const when = d.daysLeft < 0 ? "right away" : "in time";
+  return (d.offers ?? []).flatMap(({ state, ready, waiting }) => {
+    const ask = `Can't get your ${state} account number ${when}?`;
+    const steps = `select the W-2/W-3 row for ${d.taxYear}, and choose "Send without the ${state} number".`;
+    const [only] = ready;
+    if (only !== undefined) {
+      const w2s = ready.length === 1 ? `${only}'s W-2` : `the W-2s for ${joinLabels(ready)}`;
+      return [`${ask} You can send ${w2s} with the number left blank. Open Tax filings, ${steps}`];
+    }
+    const [first] = waiting;
+    if (first === undefined) return [];
+    const need =
+      waiting.length === 1
+        ? `${first}'s W-2 also needs at least one other state's number. To send it`
+        : `The W-2s for ${joinLabels(waiting)} also need at least one other state's number. To send them`;
+    return [
+      `${ask} ${need} without these numbers, open Tax filings, ${steps} Then do the same for each other state whose number is missing.`,
+    ];
+  });
+}
+
+/** No W-2 on record for these employees, though theirs can be printed. */
+function w2NoRecordText(d: W2HoldWarningData, owed: readonly string[]): string {
+  const by = d.daysLeft < 0 ? "now" : `by ${longIsoDate(d.dueDate)}`;
+  return owed.length === 1
+    ? `We have no record that ${owed[0]} has their W-2 yet. If their Delivery shows paper, print it and give or mail it ${by}.`
+    : `We have no record that ${joinLabels(owed)} have their W-2s yet. Where Delivery shows paper, print each one and give or mail it ${by}.`;
+}
+
+/** W-2s that show a state with its number left blank: what to do now and when the number arrives. */
+function w2MissingNumberTexts(d: W2HoldWarningData): string[] {
+  const missing = d.missing ?? [];
+  if (missing.length === 0) return [];
+  const out = missing.flatMap(({ state, names, owed }) => {
+    const on =
+      names.length === 1
+        ? `${names[0]}'s ${d.taxYear} W-2`
+        : `the ${d.taxYear} W-2s for ${joinLabels(names)}`;
+    const still = `Your ${state} account number is still missing. It's left blank on ${on}.`;
+    if (d.filed) {
+      return [
+        still,
+        `As soon as you have it, give each employee affected a Form W-2c (a corrected W-2), and ask ${state} whether it wants one too. If the number is the only change, don't send it to SSA. This app doesn't make Form W-2c.`,
+      ];
+    }
+    return [
+      still,
+      `If you haven't filed with SSA yet, add it under Config → Company → State tax account numbers as soon as you have it. If you've already filed, mark the filing as filed instead, and don't add the number in the app. If you can't mark it as filed, contact support. Ask ${state} whether it wants a corrected W-2.`,
+      ...(owed.length > 0 ? [w2NoRecordText(d, owed)] : []),
+    ];
+  });
+  if (!d.filed) {
+    out.push(
+      releasedSsaText({ dueDate: d.dueDate, late: d.daysLeft < 0, held: d.anyHeld ?? false }),
+    );
+  }
+  return out;
+}
+
+/** Nothing is on hold for anyone: the email is only about numbers left blank. */
+function w2MissingNumberEmail(ctx: TemplateContext, d: W2HoldWarningData): RenderedEmail {
+  const year = d.taxYear;
+  const states = d.missing ?? [];
+  const [only] = states;
+  const subject =
+    only !== undefined && states.length === 1
+      ? `Your ${only.state} account number is still missing from ${year} W-2s`
+      : `State account numbers are still missing from ${year} W-2s`;
+  const parts = w2MissingNumberTexts(d);
+  const url = w2FilingUrl(ctx, year);
+  const open = `and select the W-2/W-3 row for ${year}.`;
+  return email(
+    ctx,
+    subject,
+    `${paragraphs(parts)}<p><a href="${escapeHtml(url)}">Open Tax filings</a> ${open}</p>`,
+    [...parts, `Open Tax filings ${open} ${url}`].join("\n\n"),
+  );
+}
+
+/** The year's W-2/W-3 row on Tax filings: the year and the form, nothing else. */
+function w2FilingUrl(ctx: TemplateContext, year: number): string {
+  return `${ctx.appUrl}/admin/filings?year=${year}&form=w2_w3`;
+}
+
 /**
  * Admin: W-2s are on hold and someone still has to get theirs. Names and the
  * filing page's own sentences only — never an amount, SSN, EIN, address or
  * state account number. The link carries the year and the form, nothing else.
+ * PAY-222 part 2: also what can go out without a state's number, and which
+ * numbers are still blank (alone, when nothing is on hold).
  */
 export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): RenderedEmail {
   const year = d.taxYear;
   const n = d.employees.length;
+  if (n === 0 && d.yearReasons.length === 0 && (d.missing ?? []).length > 0) {
+    return w2MissingNumberEmail(ctx, d);
+  }
   let what = n === 1 ? `1 W-2 for ${year} is on hold` : `${n} W-2s for ${year} are on hold`;
   if (d.yearReasons.length > 0) what = `your ${year} W-2s can't go out yet`;
   const before = [
@@ -1288,8 +1389,13 @@ export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): Rende
     `${ctx.brandName} shows ${d.owed === 1 ? "1 employee" : `${d.owed} employees`} still waiting for a W-2.`,
     "What to fix:",
   ];
-  const after = ["If a step above says to contact support, do it today.", ...w2HoldSteps(d)];
-  const url = `${ctx.appUrl}/admin/filings?year=${year}&form=w2_w3`;
+  const after = [
+    ...w2OfferTexts(d),
+    "If a step above says to contact support, do it today.",
+    ...w2HoldSteps(d),
+    ...w2MissingNumberTexts(d),
+  ];
+  const url = w2FilingUrl(ctx, year);
   const open = `and select the W-2/W-3 row for ${year} to see what's on hold`;
   const items = [
     ...d.yearReasons.map((r) => escapeHtml(r)),

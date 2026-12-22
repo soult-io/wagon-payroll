@@ -1196,6 +1196,38 @@ export const w2FiledFigures = pgTable(
   ],
 );
 
+/**
+ * PAY-222 part 2: the owner chose to send the year's W-2s with one state's
+ * account number left blank in box 15. `state_id_digest` is the SHA-256 of
+ * the stored number's ciphertext at that moment (null = no number on file):
+ * never the number, never returned or logged. A release applies only while it
+ * is the newest event for its state (filings/w2-state-release-core.ts), so the
+ * same year, state and digest may appear again: no unique key. Append-only by
+ * trigger (migration 0034). Never exported.
+ */
+export const w2StateIdReleases = pgTable(
+  "w2_state_id_releases",
+  {
+    id: serial("id").primaryKey(),
+    taxYear: integer("tax_year").notNull(),
+    stateCode: text("state_code").notNull(),
+    stateIdDigest: text("state_id_digest"),
+    /** missing_state_id | state_id_unreadable | state_id_too_long */
+    reason: text("reason").notNull(),
+    actorId: text("actor_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("w2_state_id_releases_tax_year_check", sql`${t.taxYear} BETWEEN 2026 AND 2100`),
+    check("w2_state_id_releases_state_code_check", sql`${t.stateCode} ~ '^[A-Z]{2}$'`),
+    check("w2_state_id_releases_digest_check", sql`${t.stateIdDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      "w2_state_id_releases_reason_check",
+      sql`${t.reason} IN ('missing_state_id','state_id_unreadable','state_id_too_long')`,
+    ),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // 12. PAY-13 phase 1 — per-state income-tax withholding
 // ---------------------------------------------------------------------------

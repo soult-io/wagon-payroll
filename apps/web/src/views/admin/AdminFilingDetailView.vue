@@ -18,8 +18,8 @@
  * Online copy (E1/E2) and the state filing checklist. Display logic and copy
  * live in lib/w2-filing.ts.
  */
-import { computed, onMounted, ref } from "vue";
-import { STATE_ID_MIN_YEAR } from "@payroll/shared";
+import { computed, nextTick, onMounted, ref } from "vue";
+import { STATE_ID_MIN_YEAR, type StateNumberGiven } from "@payroll/shared";
 import { useRoute } from "vue-router";
 import Button from "primevue/button";
 import DataTable from "primevue/datatable";
@@ -36,6 +36,7 @@ import PageHeader from "../../components/PageHeader.vue";
 import BackButton from "../../components/BackButton.vue";
 import StatusChip from "../../components/StatusChip.vue";
 import MissingTaxConfigBanner from "../../components/MissingTaxConfigBanner.vue";
+import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
 import {
   adminFilingsApi,
   ApiError,
@@ -47,6 +48,7 @@ import {
   type TaxFilingRow,
   type W2FiguresRow,
   type W2Issue,
+  type W2ReleaseResult,
   type W2StateCheck,
   type Worksheet940,
   type Worksheet941,
@@ -106,6 +108,17 @@ import {
   W3_STATE_CHECK_HOLD_TEXT,
   w3WorksheetLines,
 } from "../../lib/w2-filing";
+import {
+  keepsGivenW2,
+  type ReleaseDialogContent,
+  releasedCardTexts,
+  releasedMarkFiledTexts,
+  releaseDialogContent,
+  releaseToast,
+  type StateHoldItem,
+  sendWithoutLabel,
+  stateHoldItems,
+} from "../../lib/w2-state-release";
 
 const route = useRoute();
 const { date, longDate, toIso } = useDates();
@@ -126,6 +139,8 @@ const w2YearIssues = ref<W2Issue[]>([]);
 const w2Notified = ref(false);
 /** Spec 24 (PAY-116) PR-4 (I3): per-state tax check. */
 const stateChecks = ref<W2StateCheck[]>([]);
+/** PAY-222 part 2: held or released W-2s whose given copy shows the state's number. */
+const stateNumberGiven = ref<StateNumberGiven[]>([]);
 /** PAY-208 (2.2d): employees on earlier online-W-2 terms for this year. */
 const w2ReconsentNeeded = ref(0);
 /** PAY-208 (A6): the W-2 contact is complete. */
@@ -214,8 +229,44 @@ const waitAll = computed(() =>
 );
 /** Spec 24 (PAY-116): the year has W-2 state lines (boxes 15–17). */
 const hasStateBoxes = computed(() => (filing.value?.year ?? 0) >= STATE_ID_MIN_YEAR);
-/** PR-4 (carry-over e): the one box 15 state printed without an account number. */
-const box15MissingState = computed(() => box15MissingIdState(w2Rows.value));
+/** PAY-222 part 2: the SSA due date has passed. */
+const pastDue = computed(() => (toIso(new Date()) ?? "") > (filing.value?.dueDate ?? ""));
+/** PAY-222 part 2: W-3 card text while a state's number is left blank; [] when none is. */
+const releasedTexts = computed(() =>
+  releasedCardTexts({
+    rows: w2Rows.value,
+    given: stateNumberGiven.value,
+    dueDate: filing.value?.dueDate ?? "",
+    late: pastDue.value,
+    held: anyW2Blocked.value,
+    filed: filed.value,
+    canMarkFiled: !markFiledHeld.value,
+  }),
+);
+/**
+ * PR-4 (carry-over e): the one box 15 state printed without an account number.
+ * PAY-222 part 2: not once filed (the app then refuses a number), nor when
+ * the number was left blank on purpose (releasedTexts).
+ */
+const box15MissingState = computed(() =>
+  filed.value || releasedTexts.value.length > 0 ? null : box15MissingIdState(w2Rows.value),
+);
+/** PAY-222 part 2: the same in the "Mark as filed" dialog. */
+const releasedMarkFiled = computed(() =>
+  releasedMarkFiledTexts(w2Rows.value, stateNumberGiven.value),
+);
+/** PAY-222 part 2: states whose account number holds W-2s. */
+const stateHolds = computed(() =>
+  stateHoldItems({
+    rows: w2Rows.value,
+    given: stateNumberGiven.value,
+    year: filing.value?.year ?? 0,
+    loaded: !w2LoadError.value,
+    formAvailable: w2FormAvailable.value,
+    filed: filed.value,
+    yearOnHold: yearBlockIssues.value.length > 0,
+  }),
+);
 /** PR-4 (U7): Business Services Online copy when some employee has more than one W-2. */
 const bsoText = computed(() => bsoMultiFormText(w2Rows.value));
 /** PR-4 (U8): the "How to file" state lines. */
@@ -230,6 +281,7 @@ function applyW2List(list: Awaited<ReturnType<typeof adminFilingsApi.w2List>>): 
   w2FormAvailable.value = list.formAvailable;
   w2Notified.value = list.notified;
   stateChecks.value = list.stateChecks;
+  stateNumberGiven.value = list.stateNumberGiven ?? [];
   w2ReconsentNeeded.value = list.reconsentNeeded ?? 0;
   w2ContactReady.value = list.contactReady ?? true;
   w2Undelivered.value = list.undeliveredNotices ?? [];
@@ -368,6 +420,7 @@ async function load() {
   w2YearIssues.value = [];
   w2Notified.value = false;
   stateChecks.value = [];
+  stateNumberGiven.value = [];
   w2LoadError.value = false;
   w2FormAvailable.value = true;
   try {
@@ -394,6 +447,62 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+// ------------------------------- send W-2s without a state's number (PAY-222)
+const releaseVisible = ref(false);
+/** The open dialog: the hold and rows as the owner saw them. */
+const release = ref<{ item: StateHoldItem; content: ReleaseDialogContent } | null>(null);
+
+function releaseButtonId(state: string): string {
+  return `w2-release-${state}`;
+}
+
+function openRelease(item: StateHoldItem): void {
+  const f = filing.value;
+  if (!f) return;
+  release.value = {
+    item,
+    content: releaseDialogContent({
+      hold: item.hold,
+      rows: w2Rows.value,
+      given: stateNumberGiven.value,
+      year: f.year,
+      dueDate: f.dueDate,
+      late: pastDue.value,
+    }),
+  };
+  releaseVisible.value = true;
+}
+
+/** Reload the filing too: a release changes the worksheet hash "Mark as filed" sends. */
+async function reloadAfterRelease(): Promise<void> {
+  await load();
+  await nextTick();
+  const heading =
+    document.getElementById("w2-attention") ?? document.getElementById("w2-employees");
+  heading?.focus();
+}
+
+async function onReleased(result: W2ReleaseResult): Promise<void> {
+  const hold = release.value?.item.hold;
+  const before = w2Rows.value;
+  await reloadAfterRelease();
+  if (!hold) return;
+  const toast = releaseToast({
+    hold,
+    rows: w2LoadError.value ? before : w2Rows.value,
+    dueDate: filing.value?.dueDate ?? "",
+    late: pastDue.value,
+    stillHeld: result.stillHeld,
+  });
+  if (toast.sticky) notify.stickyInfo(toast.summary, toast.detail);
+  else notify.success(toast.summary, toast.detail);
+}
+
+function onReleaseCancelled(): void {
+  const state = release.value?.item.hold.state;
+  if (state) document.getElementById(releaseButtonId(state))?.focus();
 }
 
 // ------------------------------------------------------------- attachments (PAY-24)
@@ -1046,6 +1155,17 @@ onMounted(async () => {
           </div>
         </section>
 
+        <!-- PAY-222 part 2: a state's number was left blank on purpose. -->
+        <Message
+          v-if="!w2LoadError && releasedTexts.length > 0"
+          severity="warn"
+          :closable="false"
+          data-testid="w3-state-id-released"
+        >
+          <div class="stack released-texts">
+            <p v-for="text in releasedTexts" :key="text">{{ text }}</p>
+          </div>
+        </Message>
         <!-- Spec 24 (PAY-116) PR-4 (carry-over e): warning only, never a hold. -->
         <Message
           v-if="!w2LoadError && box15MissingState"
@@ -1098,7 +1218,7 @@ onMounted(async () => {
             </template>
           </div>
           <template v-if="attentionRows.length || yearAttention.length">
-            <h4 id="w2-attention" style="margin: 0">W-2s that need attention</h4>
+            <h4 id="w2-attention" tabindex="-1" style="margin: 0">W-2s that need attention</h4>
             <ul class="stack" style="margin: 0; padding-left: 1.25rem" aria-labelledby="w2-attention">
               <!-- Spec 24 (PAY-116) PR-4: year-level holds and warnings (all W-2s). -->
               <li v-if="yearAttention.length">
@@ -1122,6 +1242,26 @@ onMounted(async () => {
                   {{ yearIssueText(issue, filing.year) }}
                 </p>
               </li>
+              <!-- PAY-222 part 2: one item per state whose account number holds W-2s. -->
+              <li v-for="item in stateHolds" :key="item.hold.state" data-testid="w2-state-hold">
+                <div class="row" style="gap: 0.5rem; align-items: center">
+                  <strong>{{ item.heading }}</strong>
+                  <Tag :value="item.tag" icon="pi pi-lock" severity="danger" />
+                </div>
+                <p class="small" style="margin: 0.25rem 0 0">{{ item.fix }}</p>
+                <template v-if="item.offer">
+                  <p class="small" style="margin: 0.25rem 0 0">{{ item.offer }}</p>
+                  <Button
+                    :id="releaseButtonId(item.hold.state)"
+                    :label="sendWithoutLabel(item.hold.state)"
+                    icon="pi pi-send"
+                    size="small"
+                    outlined
+                    class="release-button"
+                    @click="openRelease(item)"
+                  />
+                </template>
+              </li>
               <li v-for="row in attentionRows" :key="row.employeeId">
                 <div class="row" style="gap: 0.5rem; align-items: center">
                   <strong>{{ row.legalName }}</strong>
@@ -1135,7 +1275,14 @@ onMounted(async () => {
                 </div>
                 <template v-for="issue in row.issues" :key="w2IssueKey(issue)">
                   <p class="small" style="margin: 0.25rem 0 0">
-                    {{ w2IssueText(issue, { legalName: row.legalName, year: filing.year }) }}
+                    {{
+                      w2IssueText(issue, {
+                        legalName: row.legalName,
+                        year: filing.year,
+                        filed,
+                        kept: keepsGivenW2(stateNumberGiven, issue.state, row.employeeId),
+                      })
+                    }}
                   </p>
                   <!-- Spec 24 (PAY-116) PR-4 (B2): the runs, outside the issue sentence. -->
                   <ul v-if="issue.runs?.length" class="small" style="margin: 0.25rem 0 0; padding-left: 1.25rem">
@@ -1148,7 +1295,7 @@ onMounted(async () => {
             </ul>
           </template>
 
-          <h4 style="margin: 0">Employee W-2s</h4>
+          <h4 id="w2-employees" tabindex="-1" style="margin: 0">Employee W-2s</h4>
           <!-- PAY-23: full column titles; the card scrolls horizontally instead
                of abbreviating or double-wrapping headers. Spec 24 (PAY-116)
                PR-4: what the owner acts on first (Checks, Delivery, Documents),
@@ -1459,11 +1606,39 @@ onMounted(async () => {
         </div>
       </Dialog>
 
-      <Dialog v-model:visible="fileDialog" modal header="Mark as filed" :style="{ width: '26rem' }">
+      <StateIdReleaseDialog
+        v-if="release"
+        v-model:visible="releaseVisible"
+        :content="release.content"
+        :state="release.item.hold.state"
+        :year="filing.year"
+        @released="onReleased"
+        @closed-after-error="reloadAfterRelease"
+        @cancelled="onReleaseCancelled"
+      />
+
+      <Dialog
+        v-model:visible="fileDialog"
+        modal
+        header="Mark as filed"
+        :style="{ width: '26rem' }"
+        :breakpoints="{ '575px': '95vw' }"
+      >
         <div class="stack">
           <p class="muted small">
             {{ markFiledLeadText(filing.formType, formLabel(filing.formType), periodLabel()) }}
           </p>
+          <!-- PAY-222 part 2: a warning only. -->
+          <Message
+            v-if="filing.formType === 'w2_w3' && releasedMarkFiled.length > 0"
+            severity="warn"
+            :closable="false"
+            data-testid="mark-filed-state-id-released"
+          >
+            <div class="stack released-texts">
+              <p v-for="text in releasedMarkFiled" :key="text">{{ text }}</p>
+            </div>
+          </Message>
           <!-- Spec 24 (PAY-116) PR-4 (carry-over e): a warning only. -->
           <Message
             v-if="filing.formType === 'w2_w3' && box15MissingState"
@@ -1690,6 +1865,24 @@ onMounted(async () => {
 @media (max-width: 640px) {
   .former-row {
     grid-template-columns: 1fr;
+  }
+}
+/* PAY-222 part 2: sending W-2s without a state's number. */
+/* Several paragraphs: the warn message's orange on pale yellow is about 2.3:1. */
+.released-texts {
+  gap: 0.6rem;
+  color: var(--p-text-color);
+}
+.released-texts p {
+  margin: 0;
+}
+.release-button {
+  margin-top: 0.5rem;
+  min-height: 44px;
+}
+@media (max-width: 575px) {
+  .release-button {
+    width: 100%;
   }
 }
 .dialog-actions {
