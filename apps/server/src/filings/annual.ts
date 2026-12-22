@@ -867,11 +867,15 @@ async function w3StateSection(
   db: Pick<Db, "select">,
   year: number,
   figures: readonly ReadableW2Figures[],
+  excludeEmployeeIds?: readonly number[],
 ): Promise<W3StateSection> {
   const sums = sumStateLines(figures);
   const boxes = w3StateBoxes(sums);
   const { per } = sums;
-  const runs = await stateWithholdingByYear(db, year);
+  const runs =
+    excludeEmployeeIds === undefined
+      ? await stateWithholdingByYear(db, year)
+      : await stateWithholdingByYear(db, year, excludeEmployeeIds);
   for (const [state, cents] of runs) {
     if (cents !== 0 && !per.has(state)) per.set(state, { lines: 0, b16: 0, b17: 0 });
   }
@@ -898,27 +902,35 @@ async function w3StateSection(
 }
 
 /**
- * The year's W-3 state section, or null before STATE_BOXES_FROM_YEAR, with
- * no W-2s, or while any W-2 of the year has withheld boxes.
+ * The year's W-3 state section and its year-level reconciliation_mismatch
+ * issues (Spec 24 §5, one per unreconciled state). Both empty before
+ * STATE_BOXES_FROM_YEAR or with no W-2s. PAY-222 part 2 (R3): the check
+ * always runs — while some W-2s have withheld boxes, over the readable W-2s
+ * against the issued-run state withholding of every employee but the
+ * withheld ones (runs of an employee with no W-2 figure still count:
+ * fail-closed, S24-D12); the section shown is then null (the W-3 totals are
+ * not known). With every W-2 readable it is the whole-year check, unchanged.
  */
-async function yearStateSection(
+async function yearStateCheck(
   db: Pick<Db, "select">,
   year: number,
   figures: readonly W2Figures[],
-): Promise<W3StateSection | null> {
-  if (year < STATE_BOXES_FROM_YEAR || figures.length === 0) return null;
-  if (figures.some((f) => f.box1Cents === null)) return null;
-  return w3StateSection(db, year, figures as ReadableW2Figures[]);
+): Promise<{ stateSection: W3StateSection | null; yearIssues: W2Issue[] }> {
+  if (year < STATE_BOXES_FROM_YEAR || figures.length === 0) {
+    return { stateSection: null, yearIssues: [] };
+  }
+  const readable = figures.filter((f): f is ReadableW2Figures => f.box1Cents !== null);
+  if (readable.length === figures.length) {
+    const stateSection = await w3StateSection(db, year, readable);
+    return { stateSection, yearIssues: yearIssuesOf(stateSection) };
+  }
+  const withheld = figures.filter((f) => f.box1Cents === null).map((f) => f.employeeId);
+  const partial = await w3StateSection(db, year, readable, withheld);
+  return { stateSection: null, yearIssues: yearIssuesOf(partial) };
 }
 
-/**
- * Spec 24 (PAY-116) §5: the year-level reconciliation_mismatch issues, one
- * per unreconciled state. None before STATE_BOXES_FROM_YEAR, and none while
- * any W-2 of the year has withheld boxes (the section is null then: the
- * year is already blocked; Product Lead ruling 2026-10-04).
- */
-function yearIssuesOf(section: W3StateSection | null): W2Issue[] {
-  if (section === null) return [];
+/** One reconciliation_mismatch block per unreconciled state of the section. */
+function yearIssuesOf(section: W3StateSection): W2Issue[] {
   return section.states
     .filter((s) => !s.reconciled)
     .map((s) => ({ code: "reconciliation_mismatch", severity: "block", state: s.state }));
@@ -974,8 +986,7 @@ export async function w2FiguresWithYearIssues(
     const figures = await w2FiguresForYear(r, year);
     // Spec 24 (PAY-116) PR-4: the section is returned too, so the admin
     // list's state tax check comes from the same snapshot as the issues.
-    const stateSection = await yearStateSection(r, year, figures);
-    const yearIssues = yearIssuesOf(stateSection);
+    const { stateSection, yearIssues } = await yearStateCheck(r, year, figures);
     if (opts.renderChecks === false) return { figures, yearIssues, stateSection };
     return { figures: await withRenderChecks(r, year, figures), yearIssues, stateSection };
   });
@@ -996,12 +1007,13 @@ export async function w2FiguresWithYearIssues(
  * its figures with these checks, so no furnishing row or mail exists for
  * such a W-2:
  *  - employeeW2Figures: markFurnishedOnPaper, sendOneW2AvailableNotice
- *    (portal_notice), isMyW2Ready, and in
+ *    (every recipient, PAY-222 part 2 R5), isMyW2Ready, and in
  *    w2-furnish.ts printableFigures → currentHash (furnishCorrectionIfNeeded
  *    from reconcileW2Furnishings and runs.ts applyLateIssueEffects) and
  *    backfillOneInTx (backfillEmployeeYearIfNeeded, backfillW2Furnishings).
  *  - w2FiguresWithYearIssues: the admin W-2 list, yearW2BlockCodes
- *    (w2sIssuable → sendW2AvailableNotices, markFiled, the filings list).
+ *    (w2sIssuable → markFiled, the filings list, and whether
+ *    sendW2AvailableNotices records the year notified).
  *  - Directly, after the form check (round 3 L1): w2InputWithBoxes (Copy D,
  *    furnishAndRender for the employee download and admin print packet)
  *    and w3InputFor.
@@ -1745,34 +1757,29 @@ async function noticeContext(db: Db, config: AppConfig): Promise<NoticeContext> 
  * recipient whose latest portal_notice already carries the current figures
  * (a rerun after a partial failure) is skipped — no row, no mail; round 3
  * R2: so is a paper recipient whose year notice is already in the outbox.
- * Returns true when a mail was queued.
+ * PAY-222 part 2: the recipient's own W-2 is read with the render checks,
+ * paper recipients too (R5); a blocked one is "held" — no furnishing row, no
+ * mail (R1). In the year run (`yearRun`) any recipient whose year notice is
+ * already queued is skipped, consented ones too, so a figure change after
+ * that notice goes through the w2_changed path, not a second "ready" mail.
  */
 async function sendOneW2AvailableNotice(
   db: Db,
   recipient: NoticeRecipient,
   year: number,
   notice: NoticeContext,
-): Promise<boolean> {
+  opts: { yearRun: boolean },
+): Promise<NoticeOutcome> {
   return db.transaction(async (tx) => {
     await lockEmployee(tx, recipient.employeeId);
+    if (opts.yearRun && (await yearNoticeQueued(tx, recipient.userId, year))) return "skipped";
+    const figures = await recipientFigures(tx, recipient.employeeId, year);
+    if (figures === null) return "skipped";
+    if (figures.box1Cents === null || isW2Blocked(figures)) return "held";
     const consented = (await electronicW2Channel(tx, [recipient.employeeId], year)).has(
       recipient.employeeId,
     );
-    if (consented) {
-      const figures = readableBoxes(await employeeW2Figures(tx, recipient.employeeId, year));
-      const { inserted } = await furnishCurrent(tx, {
-        employeeId: recipient.employeeId,
-        taxYear: year,
-        figures,
-        method: "portal_notice",
-        actorId: null,
-      });
-      if (!inserted) return false;
-    } else if (await yearNoticeQueued(tx, recipient.userId, year)) {
-      // Round 3 R2: no furnishing row to dedupe on — the outbox marker is
-      // the record that this recipient already got the year's notice.
-      return false;
-    }
+    if (!(await recordNotice(tx, recipient, year, figures, consented))) return "skipped";
     const rendered = tplW2Available(notice.ctx, {
       taxYear: year,
       consented,
@@ -1785,32 +1792,81 @@ async function sendOneW2AvailableNotice(
       subject: rendered.subject,
       bodyHtml: `${rendered.html}${yearNoticeMarker(year)}`,
     });
-    return true;
+    return "sent";
   });
 }
+
+/**
+ * Records that this recipient is being told, or false when they already
+ * were. A consented recipient is furnished the current figures
+ * (portal_notice; false when the latest row already carries them). Round 3
+ * R2: a paper recipient has no furnishing row to dedupe on, so the outbox
+ * marker is the record that they already got the year's notice.
+ */
+async function recordNotice(
+  tx: Db,
+  recipient: NoticeRecipient,
+  year: number,
+  figures: ReadableW2Figures,
+  consented: boolean,
+): Promise<boolean> {
+  if (!consented) return !(await yearNoticeQueued(tx, recipient.userId, year));
+  const { inserted } = await furnishCurrent(tx, {
+    employeeId: recipient.employeeId,
+    taxYear: year,
+    figures,
+    method: "portal_notice",
+    actorId: null,
+  });
+  return inserted;
+}
+
+/**
+ * A recipient's W-2 of the year with the render checks, or null when they
+ * have none: a recipient is anyone with an issued W-2 run in the year, and
+ * one whose runs carry no W-2 entries has no W-2 to tell them about (not a
+ * failure, so it does not stop the year from being notified).
+ */
+async function recipientFigures(
+  db: ReadDb,
+  employeeId: number,
+  year: number,
+): Promise<W2Figures | null> {
+  const own = (await w2FiguresForYear(db, year)).find((f) => f.employeeId === employeeId);
+  if (own === undefined) return null;
+  return (await withRenderChecks(db, year, [own]))[0] ?? null;
+}
+
+/** What one recipient's year notice did. */
+type NoticeOutcome = "sent" | "skipped" | "held";
 
 /**
  * The year notice to every recipient. PAY-206 review round D5/D6: one
  * failing recipient is rolled back, logged by class and skipped; the caller
  * then leaves the year un-notified so the next tick retries it (recipients
- * already notified are skipped then).
+ * already notified are skipped then). PAY-222 part 2 (R4): a held recipient
+ * is not a failure — it is counted, not logged, and also leaves the year
+ * un-notified, so a later tick mails it once the hold clears.
  */
 async function sendYearNotices(
   db: Db,
   year: number,
   notice: NoticeContext,
-): Promise<{ sent: number; failed: number }> {
-  let sent = 0;
-  let failed = 0;
+): Promise<{ sent: number; failed: number; held: number }> {
+  const out = { sent: 0, failed: 0, held: 0 };
   for (const recipient of await w2RecipientsForYear(db, year)) {
     try {
-      if (await sendOneW2AvailableNotice(db, recipient, year, notice)) sent += 1;
+      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, {
+        yearRun: true,
+      });
+      if (outcome === "sent") out.sent += 1;
+      if (outcome === "held") out.held += 1;
     } catch (err) {
-      failed += 1;
+      out.failed += 1;
       console.error(`[filings] W-2 notices: one ${year} recipient failed (${errorClass(err)})`);
     }
   }
-  return { sent, failed };
+  return out;
 }
 
 /**
@@ -1851,7 +1907,10 @@ export async function furnishAfterConsent(
       if (!notified.includes(year) && !(await yearNoticeQueued(db, recipient.userId, year))) {
         continue;
       }
-      if (await sendOneW2AvailableNotice(db, recipient, year, notice)) sent += 1;
+      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, {
+        yearRun: false,
+      });
+      if (outcome === "sent") sent += 1;
     } catch (err) {
       failed += 1;
       console.error(`[filings] W-2 late consent: one ${year} notice failed (${errorClass(err)})`);
@@ -1871,6 +1930,36 @@ async function w2sIssuable(db: Db, year: number): Promise<boolean> {
     if (err instanceof MissingTaxConfigError) return false;
     throw err;
   }
+}
+
+/**
+ * PAY-222 part 2 (R2): what holds every W-2 of the year, so no one gets the
+ * year notice — the year's official W-2 form is not bundled, its federal tax
+ * settings are missing, its figures cannot be computed, or a state's tax does
+ * not match the issued runs (reconciliation_mismatch). Empty: each W-2 is
+ * decided on its own (R1).
+ */
+async function yearHoldReasons(
+  db: Db,
+  year: number,
+): Promise<
+  ("form_not_available" | "missing_tax_config" | "figures_unreadable" | "reconciliation_mismatch")[]
+> {
+  if (!hasTemplate(year, "fw2")) return ["form_not_available"];
+  try {
+    const { yearIssues } = await w2FiguresWithYearIssues(db, year, { renderChecks: false });
+    return yearIssues.length > 0 ? ["reconciliation_mismatch"] : [];
+  } catch (err) {
+    if (err instanceof MissingTaxConfigError) return ["missing_tax_config"];
+    if (err instanceof AnnualFiguresDefectError) return ["figures_unreadable"];
+    throw err;
+  }
+}
+
+/** True when the year's notice waits for everyone: a year-level reason (R2), or any blocked W-2 before STATE_BOXES_FROM_YEAR. */
+async function yearNoticeHeld(db: Db, year: number): Promise<boolean> {
+  if (year < STATE_BOXES_FROM_YEAR) return !(await w2sIssuable(db, year));
+  return (await yearHoldReasons(db, year)).length > 0;
 }
 
 /**
@@ -1959,12 +2048,16 @@ export async function sendW2AvailableNotices(
   let sent = 0;
   for (const { year } of years) {
     if (!isW2Available(year, today) || notified.includes(year)) continue;
-    // PAY-162: hold the year's notice while any of its W-2s is blocked (or
-    // its figures cannot be computed); a later tick sends once resolved.
-    if (!(await w2sIssuable(db, year))) continue;
+    // PAY-162 / PAY-222 part 2: a year-level reason holds everyone's notice
+    // (before STATE_BOXES_FROM_YEAR, any blocked W-2 still does); otherwise
+    // only a blocked employee waits (R1). A later tick sends once resolved.
+    if (await yearNoticeHeld(db, year)) continue;
     const out = await sendYearNotices(db, year, notice);
     sent += out.sent;
-    if (out.failed > 0) continue;
+    // R4: the year is notified once every W-2 of it went out — no failure,
+    // no held recipient, and no blocked W-2 left (an employee without a
+    // login is never a recipient, but their W-2 still holds the year).
+    if (out.failed > 0 || out.held > 0 || !(await w2sIssuable(db, year))) continue;
     notified.push(year);
     await db
       .insert(appSettings)

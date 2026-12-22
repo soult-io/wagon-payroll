@@ -4,7 +4,7 @@
  * never with an amount.
  */
 
-import { hidesW2Totals, longIsoDate, stateName } from "@payroll/shared";
+import { hidesW2Totals, longIsoDate, STATE_ID_MIN_YEAR, stateName } from "@payroll/shared";
 import type { W2FiguresRow, W2Issue, W2IssueCode } from "./api";
 
 // The sentences are shared with the W-2 hold warning email (PAY-222).
@@ -73,19 +73,23 @@ export function hasUnreadableTotals(row: Pick<W2FiguresRow, "issues">): boolean 
 
 /**
  * PAY-222: no W-2 of the year may be handed out before support is asked, the
- * ones not on hold included: the form is missing, a state's tax does not
- * match, or a W-2's totals are withheld.
+ * ones not on hold included: the form is missing or a state's tax does not
+ * match. PAY-222 part 2 (R3): a W-2 with withheld totals holds only itself;
+ * the state tax check still covers the others. Before the state-box years
+ * (`year` < STATE_ID_MIN_YEAR, the server's STATE_BOXES_FROM_YEAR) a year not
+ * yet notified waits for every W-2 while any is blocked, as the server holds
+ * the year notice then.
  */
 export function mustWaitForAll(list: {
   w2s: readonly Pick<W2FiguresRow, "issues">[];
   yearIssues: readonly Pick<W2Issue, "severity">[];
   formAvailable: boolean;
+  year?: number | undefined;
+  notified?: boolean | undefined;
 }): boolean {
-  return (
-    !list.formAvailable ||
-    list.w2s.some(hasUnreadableTotals) ||
-    list.yearIssues.some((i) => i.severity === "block")
-  );
+  if (!list.formAvailable || list.yearIssues.some((i) => i.severity === "block")) return true;
+  if (list.year === undefined || list.year >= STATE_ID_MIN_YEAR || list.notified) return false;
+  return list.w2s.some((w) => w.issues.some((i) => i.severity === "block"));
 }
 
 /**
@@ -108,6 +112,17 @@ export function yearIssueStatesText(issues: readonly W2Issue[], capital = false)
 }
 
 /**
+ * The year notice is not recorded as sent. From STATE_ID_MIN_YEAR the notice
+ * goes out per employee (PAY-222 part 2, R1), so some employees may already
+ * have it; before that year nobody was emailed while any W-2 was held.
+ */
+function notToldText(year: number): string {
+  return year >= STATE_ID_MIN_YEAR
+    ? `Not every employee has been told their ${year} W-2 is ready. We'll email the rest who have a login once this is fixed.`
+    : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+}
+
+/**
  * Banner when any W-2 of the year is blocked (the W-3, filing and notices are
  * held). Spec 24 (PAY-116) PR-4 (I4): the last sentence depends on whether
  * the year's "your W-2 is ready" email already went out (`notified`).
@@ -127,7 +142,7 @@ export function w2BlockedText(
     const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet. You'll find the details under "W-2s that need attention" below.`;
     const notice = notified
       ? `Employees already got the "your W-2 is ready" email for ${year} and can still download their W-2s, so contact support soon.`
-      : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
+      : notToldText(year);
     return `${body} ${notice}`;
   }
   const held = `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing`;
@@ -137,9 +152,15 @@ export function w2BlockedText(
     next = `, so don't file yet. You can still print and hand out any ${year} W-2 that isn't on hold. ${due} to employees by ${longIsoDate(opts.dueDate)}.`;
   }
   const body = `${held}${next}`;
-  const notice = notified
-    ? `Employees already got the "your W-2 is ready" email for ${year}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`
-    : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once every W-2 is off hold.`;
+  let notice = notToldText(year);
+  // PAY-222 part 2 (R1): only the held employees wait for the email.
+  if (opts && !opts.waitAll) {
+    notice =
+      "Employees whose W-2 is on hold get our email once the hold is fixed. We email the others who have a login. Anyone whose Delivery shows paper needs a printed copy from you.";
+  }
+  if (notified) {
+    notice = `Employees already got the "your W-2 is ready" email for ${year}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`;
+  }
   return `${body} ${notice}`;
 }
 

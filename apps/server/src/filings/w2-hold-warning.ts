@@ -4,14 +4,13 @@
  * the year notice, the W-3 and "mark filed" are decided elsewhere.
  */
 
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { employees, payrollRuns, w2Furnishings } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifications";
 import {
   figuresUnreadableText,
   formNotAvailableText,
-  hidesW2Totals,
   missingTaxConfigText,
   w2IssueText,
 } from "@payroll/shared";
@@ -102,6 +101,19 @@ async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
   return owed;
 }
 
+/**
+ * Which of these employees have a login (employees.user_id set): only they
+ * can get the year notice. A yes/no per employee; nothing else is read.
+ */
+async function withLogin(db: Db, employeeIds: readonly number[]): Promise<Set<number>> {
+  if (employeeIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(and(inArray(employees.id, [...employeeIds]), isNotNull(employees.userId)));
+  return new Set(rows.map((r) => r.id));
+}
+
 /** The year's figures and what holds all of them; unknown errors propagate. */
 async function yearFigures(
   db: Db,
@@ -122,18 +134,21 @@ async function yearFigures(
   }
 }
 
-/** The status plus `waitAll`: no W-2 of the year may be handed out yet. */
+/**
+ * The status plus `waitAll` (no W-2 of the year may be handed out yet) and
+ * `loginIds` (the held employees who have a login).
+ */
 async function holdDetails(
   db: Db,
   year: number,
-): Promise<{ status: W2HoldStatus; waitAll: boolean } | null> {
+): Promise<{ status: W2HoldStatus; waitAll: boolean; loginIds: Set<number> } | null> {
   const owed = await owedEmployeeIds(db, year);
   if (owed.size === 0) return null;
   const notified = (await notifiedYears(db)).includes(year);
   const { figures, reasons } = await yearFigures(db, year);
-  // Before the year notice any blocked W-2 holds it for everyone; after it, a
-  // blocked employee who already has the W-2 holds nobody.
-  const held = figures.filter((f) => isW2Blocked(f) && (!notified || owed.has(f.employeeId)));
+  // PAY-222 part 2 (R1): a blocked W-2 holds only its own employee, so one
+  // who already has the W-2 holds nobody, before or after the year notice.
+  const held = figures.filter((f) => isW2Blocked(f) && owed.has(f.employeeId));
   if (reasons.length === 0 && held.length === 0) return null;
   return {
     status: {
@@ -150,7 +165,13 @@ async function holdDetails(
       owed: owed.size,
       notified,
     },
-    waitAll: reasons.length > 0 || figures.some((f) => f.issues.some((i) => hidesW2Totals(i.code))),
+    // R3 reconciles the readable W-2s even while one has withheld totals, so
+    // only a year-level reason leaves every W-2 unproven.
+    waitAll: reasons.length > 0,
+    loginIds: await withLogin(
+      db,
+      held.map((f) => f.employeeId),
+    ),
   };
 }
 
@@ -189,7 +210,7 @@ export async function sendW2HoldWarnings(
   const details = await holdDetails(db, year);
   if (details === null) return { sent: 0 };
 
-  const { status, waitAll } = details;
+  const { status, waitAll, loginIds } = details;
   const targetDate = w2TargetDate(year);
   const rendered = tplW2HoldWarning(await templateContext(db, config), {
     taxYear: year,
@@ -200,9 +221,10 @@ export async function sendW2HoldWarnings(
     notified: status.notified,
     waitAll,
     yearReasons: status.yearReasons.map((r) => yearReasonText(r, year)),
-    employees: status.employees.map(({ legalName, issues }) => ({
+    employees: status.employees.map(({ employeeId, legalName, issues }) => ({
       name: legalName,
       reasons: issues.map((i) => w2IssueText(i, { legalName, year })),
+      hasLogin: loginIds.has(employeeId),
     })),
   });
   const sent = await sendAdminEmailOnce(db, {

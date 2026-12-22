@@ -107,22 +107,39 @@ const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so t
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const PRINT =
   "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
-const NO_ONLINE = "We won't send the online notice while any W-2 is on hold, so";
-const PAPER_BEFORE = `${PRINT} ${NO_ONLINE} if the hold isn't cleared by DUE, give paper copies to employees who chose online too.`;
-const PAPER_LATE = `${PRINT} ${NO_ONLINE} give paper copies now to employees who chose online too.`;
+// PAY-222 part 2 (R1): before the year notice only the held employees wait.
+// The review round's copy: the notice needs a login, we never mail paper,
+// and a held employee without a login (every fixture here) is never emailed.
+const NOT_YET = "We email each employee whose W-2 is ready and who has a login.";
+const PRINT_BY = (when: string) =>
+  `We don't mail paper W-2s, so print the W-2 of everyone whose Delivery shows paper on the W-2/W-3 page (this includes anyone with no login), and give or mail it yourself ${when}.`;
+const PAPER_BEFORE = (names: string, plural: boolean) =>
+  `${NOT_YET} Employees whose Delivery shows electronic can download it; the others get a notice that a paper W-2 is coming. ${PRINT_BY("by DUE")} ${
+    plural
+      ? `${names} have no login, so we won't email them. Fix the hold, then print the W-2s and give or mail them by DUE.`
+      : `${names} has no login, so we won't email them. Fix the hold, then print the W-2 and give or mail it by DUE.`
+  } A W-2 on hold can't be printed, so fix the hold first. If it's fixed only on DUE, print it and give it to ${
+    plural ? "each of them" : "them"
+  } that day, even if their Delivery shows electronic. If it can't be fixed in time, contact support.`;
+const PAPER_LATE = (names: string, plural: boolean) =>
+  `${NOT_YET} ${PRINT_BY("now")} ${
+    plural
+      ? `${names} have no login and should already have a W-2. Fix the hold today, then print each W-2 and give it to them.`
+      : `${names} has no login and should already have a W-2. Fix the hold today, then print it and give it to them.`
+  } If it can't be fixed, contact support.`;
 const EXTENSION =
   "If you can't get every W-2 out by DUE, you can ask the IRS for more time with Form 15397. Send it by that date. Approval isn't automatic.";
 const OPEN = "Open Tax filings and select the W-2/W-3 row for 2026 to see what's on hold.";
 const AIM = "Aim for Friday, January 29, 2027: a few states word their deadline a little earlier.";
 
-/** Which of the optional paragraphs a body has. */
-function parts(body: string) {
+/** Which of the optional paragraphs a body has (`names`: the held employees, as listed). */
+function parts(body: string, names = "Ann Held", plural = false) {
   return {
     tellThem: body.includes(TELL_THEM),
     waitAll: body.includes(WAIT_ALL),
-    paperBefore: body.includes(PAPER_BEFORE),
-    paperLate: body.includes(PAPER_LATE),
-    printOnly: body.includes(PRINT) && !body.includes(NO_ONLINE),
+    paperBefore: body.includes(PAPER_BEFORE(names, plural)),
+    paperLate: body.includes(PAPER_LATE(names, plural)),
+    printOnly: body.includes(PRINT) && !body.includes(NOT_YET),
     extension: body.includes(EXTENSION),
     mentionsForm15397: body.includes("15397"),
     aim: body.includes(AIM),
@@ -245,18 +262,19 @@ describe("what to do, per case (paragraphs 5, 6 and 7)", () => {
     ["internal_mismatch", internalMismatch],
     ["negative_amount", negativeAmount],
   ] as const)(
-    "wait for support: one W-2 with %s makes every other W-2 unproven",
+    "no wait for support: one W-2 with %s holds only itself (PAY-222 part 2, R3)",
     async (code, make) => {
       await make("Ann Held");
       await blockedEmployee(env, "Bob Held");
+      const both = (body: string) => parts(body, "Ann Held and Bob Held", true);
       const before = await emailOn("2027-01-20");
       expect(before.body).toContain(await pageSentence({ code }, "Ann Held"));
-      expect(parts(before.body)).toEqual({ ...NONE, waitAll: true, aim: true, ...EXT });
-      expect(parts((await emailOn("2027-02-02")).body)).toEqual({ ...NONE, waitAll: true });
+      expect(both(before.body)).toEqual({ ...NONE, paperBefore: true, aim: true, ...EXT });
+      expect(both((await emailOn("2027-02-02")).body)).toEqual({ ...NONE, paperLate: true });
       await markNotified(env, [2026]);
-      expect(parts((await emailOn("2027-02-02")).body)).toEqual({
+      expect(both((await emailOn("2027-02-02")).body)).toEqual({
         ...NONE,
-        waitAll: true,
+        printOnly: true,
         tellThem: true,
       });
     },
