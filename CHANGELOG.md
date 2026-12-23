@@ -6,6 +6,37 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.38.0] - 2026-12-23
+
+**Before you upgrade:** until part two of PAY-299 is released, don't change your
+company EIN in the app once you've given out a W-2, and don't add one if it was
+missing when you gave out W-2s. The app doesn't make corrected W-2s for that yet, and copies you
+already gave out would print with the new number when they are opened again. If
+the app says it can't read your EIN, you can type the same number in again.
+
+### Added
+
+- **The app can tell which EIN each W-2 shows (PAY-299)** — this is the first of
+  two parts. The next release will make corrected W-2s when you fix an EIN that
+  was typed wrong. This release corrects no W-2 on its own. It adds one database
+  table.
+
+### Changed
+
+- **A year you marked as filed keeps the EIN you filed with (PAY-299)** — its
+  W-2s and W-3 no longer switch to a new EIN if you change it later. This works
+  for years where the app saved the EIN when you marked them as filed.
+
+### Fixed
+
+- **Typing the same state account number again no longer corrects W-2s
+  (PAY-294)** — if you type a number that a W-2 you gave out already shows, the
+  employee keeps that W-2 as long as nothing else on it changed. Before, they got
+  a corrected W-2 that looked the same. This also covers the same number saved
+  under another "Use from tax year", and your EIN typed in for New York or
+  Illinois when the app already uses it there. A different number still makes
+  corrected W-2s.
+
 ## [1.37.0] - 2026-12-22
 
 ### Added
