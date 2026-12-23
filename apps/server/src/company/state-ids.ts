@@ -17,15 +17,17 @@
  *   FOR UPDATE (L4), so a filing marked filed at the same moment cannot slip
  *   between them. A 409 names firstOpenYear: the year after the last filed
  *   year the change would reach. Audit rows carry `{ idMasked }` only.
+ *   PAY-294: a number W-2s already show is saved without changing them.
  */
 
 import { createHash } from "node:crypto";
-import { and, asc, eq, gt, lte, desc } from "drizzle-orm";
+import { and, asc, eq, gt, lte, desc, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
 import { EIN_DEFAULT_STATES } from "@payroll/shared";
 import { decryptField, encryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 import { FILING_CLOSE_LOCK } from "../filings/shared.js";
+import { findStoredCiphertext, givenAsEnteredNumber, storesSameValue } from "./state-id-reuse.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -295,7 +297,7 @@ export interface StateIdFact {
    * for the EIN default or no ID. The ciphertext, not the value: the hash
    * must change when box 15 changes without any decrypt (the value is
    * decrypted at render time only). Spec 24 (PAY-116) PR-4: re-saving the
-   * same ID writes nothing (writeStateId), so it does not change the digest.
+   * same ID does not change the digest (writeStateId, PAY-294).
    */
   digest: string | null;
 }
@@ -538,13 +540,48 @@ async function insertOrReplace(
   return previous.stateId;
 }
 
-/** True when the stored value decrypts to exactly `normalized`; a decrypt failure is false. */
-function storesSameValue(stored: string, key: string, normalized: string): boolean {
-  try {
-    return decryptField(stored, key) === normalized;
-  } catch {
-    return false;
-  }
+/** The state's saved rows for start years other than the target's, earliest first. */
+async function otherStartYears(tx: Tx, target: WriteTarget) {
+  return tx
+    .select({ fromTaxYear: companyStateIds.fromTaxYear, stateId: companyStateIds.stateId })
+    .from(companyStateIds)
+    .where(
+      and(
+        eq(companyStateIds.companyId, target.companyId),
+        eq(companyStateIds.stateCode, target.stateCode),
+        ne(companyStateIds.fromTaxYear, target.fromTaxYear),
+      ),
+    )
+    .orderBy(asc(companyStateIds.fromTaxYear));
+}
+
+/**
+ * PAY-294: true when box 15 prints exactly `normalized` with no row at the
+ * target: the IL/NY EIN default, with no earlier row in its way. False when
+ * the W-2s given out show the EIN as an entered number: then the ciphertext
+ * they carry keeps them unchanged, and the default would not.
+ */
+async function einDefaultCovers(
+  tx: Tx,
+  key: string,
+  target: WriteTarget,
+  normalized: string,
+  otherYears: readonly number[],
+): Promise<boolean> {
+  if (!isEinDefaultState(target.stateCode)) return false;
+  if (otherYears.some((y) => y < target.fromTaxYear)) return false;
+  const [owner] = await tx
+    .select({ ein: company.ein })
+    .from(company)
+    .where(eq(company.id, target.companyId))
+    .limit(1);
+  const ein = storedEin(owner?.ein);
+  if (ein === null || !decrypts(ein, key)) return false;
+  if (decryptBox15(ein, "ein_default", key) !== normalized) return false;
+  const { stateCode, fromTaxYear } = target;
+  // Every other row starts later, earliest first: the target covers the years before it.
+  const until = otherYears[0] ?? null;
+  return !(await givenAsEnteredNumber(tx, key, stateCode, normalized, fromTaxYear, until));
 }
 
 /**
@@ -554,6 +591,12 @@ function storesSameValue(stored: string, key: string, normalized: string): boole
  * change, no audit row — and `unchanged` is true. The stored value is
  * decrypted for the compare inside the locked transaction and discarded;
  * a stored value that does not decrypt is replaced as a normal write.
+ *
+ * PAY-294: the EIN typed where the EIN default prints it adds no row, and
+ * takes away a row that held something else. Any other number keeps the
+ * ciphertext it is already stored under (findStoredCiphertext), so its digest
+ * and the W-2s that show it do not change. Both write the audit row when a
+ * saved number changes: a release (PAY-222) ends on it.
  */
 export async function writeStateId(
   db: Db,
@@ -572,7 +615,18 @@ export async function writeStateId(
     if (existing && storesSameValue(existing.stateId, key, normalized)) {
       return { status: 200, idMasked, unchanged: true } as const;
     }
-    const replaced = await insertOrReplace(tx, target, encryptField(normalized, key), actorId);
+    const others = await otherStartYears(tx, target);
+    const otherYears = others.map((r) => r.fromTaxYear);
+    let replaced: string | null;
+    if (await einDefaultCovers(tx, key, target, normalized, otherYears)) {
+      if (!existing) return { status: 200, idMasked, unchanged: true } as const;
+      await tx.delete(companyStateIds).where(eq(companyStateIds.id, existing.id));
+      replaced = existing.stateId;
+    } else {
+      const otherIds = others.map((r) => r.stateId);
+      const kept = await findStoredCiphertext(tx, key, target.stateCode, normalized, otherIds);
+      replaced = await insertOrReplace(tx, target, kept ?? encryptField(normalized, key), actorId);
+    }
     await tx.insert(auditEvents).values({
       actorId,
       action: "company.state_id.set",

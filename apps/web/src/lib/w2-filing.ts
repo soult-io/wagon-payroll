@@ -79,8 +79,16 @@ export function box15MissingIdState(rows: readonly RowLines[]): string | null {
  */
 export function box15MissingIdText(state: string, kept = false): string {
   const name = stateName(state);
-  const text = `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file. That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
-  return kept ? `${text} ${KEPT_W2S_STAY}` : text;
+  const stay = kept ? ` ${KEPT_W2S_STAY}` : "";
+  return `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file.${stay} That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+}
+
+/** Some W-2 already given still shows a number for `state`, and nothing else on it changed. */
+export function box15MissingKept(
+  given: readonly { state: string; otherChange: boolean }[],
+  state: string | null,
+): boolean {
+  return given.some((g) => g.state === state && !g.otherChange);
 }
 
 /** A saved (or about to be saved) state ID row: its state and first tax year. */

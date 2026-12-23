@@ -87,6 +87,8 @@ export const TARGETS = {
       "test/pay-291-*.test.ts",
       // PAY-222: the W-2 hold warning to admins.
       "test/pay-222-*.test.ts",
+      // PAY-294: the same state number typed again corrects no W-2.
+      "test/pay-294-*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",

@@ -141,7 +141,8 @@ const H1_CASES: {
     name: "state ID ciphertext corrupted (GCM)",
     breakIt: async (env) => corruptCa(env),
     repair: async (env) => {
-      const r = await putCa(env, "00000001");
+      // PAY-294: another number; the furnished one typed again corrects nothing.
+      const r = await putCa(env, "00000002");
       if (r.statusCode !== 200) throw new Error(`repair PUT -> ${r.statusCode}`);
     },
   },
@@ -166,7 +167,8 @@ const H1_CASES: {
     name: "stored state ID no longer fits the form (64 digits)",
     breakIt: async (env) => storeCa(env, ID64),
     repair: async (env) => {
-      const r = await putCa(env, "00000001");
+      // PAY-294: another number; the furnished one typed again corrects nothing.
+      const r = await putCa(env, "00000002");
       if (r.statusCode !== 200) throw new Error(`repair PUT -> ${r.statusCode}`);
     },
   },
