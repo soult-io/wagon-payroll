@@ -44,6 +44,7 @@ import {
   patchSsn,
   postFiledOn,
   putCompany,
+  putEinBefore299,
   recorded,
   refusal,
   reset291,
@@ -305,7 +306,16 @@ describe("S5: the audit row and what leaves the database", () => {
         await approveChange(env, await submitChange(env, a, "legal_name", NAME_NEW, "2027-02-01"));
       },
     ],
-    ["the EIN changed after filing day", 2, async () => putCompany(env, { ein: EIN_NEW })],
+    [
+      "the EIN changed after filing day by an earlier release",
+      2,
+      async () => putEinBefore299(env, EIN_NEW),
+    ],
+    [
+      "the EIN changed after filing day (PAY-299: the one in force is known)",
+      0,
+      async () => putCompany(env, { ein: EIN_NEW }),
+    ],
     [
       "an SSN and the EIN missing (known, so complete)",
       0,

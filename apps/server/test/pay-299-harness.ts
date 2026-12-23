@@ -128,21 +128,15 @@ export async function changeEin(env: Env222, typed: string, q = query(env)): Pro
   const old = got.rows[0]?.ein ?? null;
   if (old !== null && read(old, key) === digits(typed)) return old;
   if (rows.length === 0) {
-    if (old === null) {
-      const given = (await q("SELECT 1 AS x FROM w2_furnishings LIMIT 1")) as { rows: unknown[] };
-      if (given.rows.length === 0) {
-        const only = seal(typed, key);
-        await storeCompanyEin(env, only, q);
-        return only;
-      }
-    }
+    // Also `missing` when no W-2 was given out (PR 2, ruling 13).
     await insertEin(q, originalRow(old, key));
   } else if (old !== null && read(old, key) !== null && !rows.some((r) => r.ct === old)) {
     await insertEin(q, { status: "recorded", ct: old });
   }
   const known = rows.find((r) => read(r.ct, key) === digits(typed))?.ct;
   const ct = known ?? seal(typed, key);
-  if (known === undefined) await insertEin(q, { status: "recorded", ct });
+  // A row for every change, also back to an earlier EIN (PR 2, ruling 1).
+  await insertEin(q, { status: "recorded", ct });
   await storeCompanyEin(env, ct, q);
   return ct;
 }

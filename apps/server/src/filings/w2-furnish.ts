@@ -1160,6 +1160,29 @@ export async function filedW2Years(db: Pick<Db, "select">): Promise<Set<number>>
   return new Set(filed.map((f) => f.year));
 }
 
+export interface W2sGiven {
+  taxYear: number;
+  /** Employees with a W-2 given in any way; 0 for a year filed without one on record. */
+  employees: number;
+  filed: boolean;
+}
+
+/** PAY-299: the years whose W-2s were given out or marked filed, oldest first. Counts only. */
+export async function w2sGiven(db: Pick<Db, "select">): Promise<W2sGiven[]> {
+  const rows = await db
+    .select({
+      taxYear: w2Furnishings.taxYear,
+      employees: sql<number>`count(DISTINCT ${w2Furnishings.employeeId})::int`,
+    })
+    .from(w2Furnishings)
+    .groupBy(w2Furnishings.taxYear);
+  const filed = await filedW2Years(db);
+  const given = new Map(rows.map((r) => [r.taxYear, r.employees]));
+  return [...new Set([...given.keys(), ...filed])]
+    .sort((a, b) => a - b)
+    .map((y) => ({ taxYear: y, employees: given.get(y) ?? 0, filed: filed.has(y) }));
+}
+
 /** The counts of one year over `ids`; none when the year cannot be planned. */
 async function stateCountsForYear(
   db: Pick<Db, "select">,

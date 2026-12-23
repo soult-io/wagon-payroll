@@ -236,7 +236,7 @@ describe("(e) one year filed, the next one open", () => {
     await file();
     const before = await w2Row(env, id);
     expect(before.stateLines).toMatchObject([{ state: "NY", stateIdSource: null }]);
-    await changeEin(env, EIN_A); // leaves [missing, recorded]: a W-2 was given
+    await changeEin(env, EIN_A); // leaves [missing, recorded]
     await daily(env);
     expect(await w2Row(env, id)).toEqual(before);
     await allShow(id, null);
@@ -252,7 +252,7 @@ describe("(e) one year filed, the next one open", () => {
     const id = await noLogin(env, "Noah None", NY);
     await release(env, "NY");
     await file();
-    await changeEin(env, EIN_A); // no W-2 given: company.ein only
+    await changeEin(env, EIN_A); // no W-2 given: [missing, recorded] too
     await allShow(id, null);
     expect(await copies(env, id)).toEqual([["admin_print", false, einHash(id, NY, null)]]);
     // Product Lead ruling 1: the version's digest equals the year's, so it

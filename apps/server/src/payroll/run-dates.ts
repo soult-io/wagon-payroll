@@ -95,6 +95,19 @@ export function compareYtdKey(a: YtdKey, b: YtdKey): number {
   return ai === bi ? 0 : ai < bi ? -1 : 1;
 }
 
+let companyTz: string | null = null;
+
+/** PAY-299: register the running app's APP_TZ (buildApp), for reads without a config parameter. */
+export function registerAppTz(timeZone: string): void {
+  companyTz = timeZone;
+}
+
+/** The registered APP_TZ; throws (fail closed) when no app registered one. */
+export function appTz(): string {
+  if (companyTz === null) throw new Error("company time zone not registered");
+  return companyTz;
+}
+
 /**
  * The company's local calendar date (Spec 26 D9): the instant converted to
  * `timeZone` (APP_TZ), so the Dec 31 / Jan 1 check is not off by one against a
