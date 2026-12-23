@@ -48,7 +48,8 @@ function covered(entries: readonly StateIdFurnished[], list: Given, target: Stat
 
 /** No readable number is saved there: only a number other than the one on the W-2s corrects them. */
 function differentNumberCorrectsText(n: number, years: string, s: string): string {
-  const same = "If it's the same number, they keep the W-2 they have.";
+  const same =
+    "If it's the same number and nothing else on the W-2 has changed, they keep the W-2 they have.";
   return n === 1
     ? `1 employee already has their ${years} W-2 with a ${s} number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. ${same}`
     : `${n} employees already have their ${years} W-2 with a ${s} number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. ${same}`;
@@ -112,8 +113,9 @@ function afterRemoveText(
     return `If you remove it, W-2s that show ${s} tax withheld, including ones you already gave out, go on hold until you add a number again or choose to send them without it.`;
   }
   if (!givenOut) return null;
-  const instead = earlier ? `your earlier ${s} number` : "your EIN";
-  return `If you remove it, we use ${instead} instead, and employees who already have a W-2 with this number get a corrected one.`;
+  return earlier
+    ? `If you remove it, we use your earlier ${s} number instead. If that's a different number, employees who already have a W-2 with this number get a corrected one.`
+    : "If you remove it, we use your EIN instead, and employees who already have a W-2 with this number get a corrected one.";
 }
 
 /** Body of the remove confirm, one string per paragraph. */

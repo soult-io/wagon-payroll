@@ -735,6 +735,15 @@ describe.each([
       await expectReused(ct);
     });
 
+    it("two later rows: the first one ends the years covered, so a copy between them does not count", async () => {
+      await storeRaw(encrypt(suffixed), state, 2028);
+      await storeRaw(encrypt(wrong), state, 2030);
+      await copy(2029, encrypt(EIN_DIGITS));
+      await expectDefault();
+      expect((await stored(state)).map(([y]) => y)).toEqual([2028, 2030]);
+      expect(await audits()).toEqual([]);
+    });
+
     it("with no later row, a copy of any later year counts", async () => {
       const ct = encrypt(EIN_DIGITS);
       await copy(2026, null);
@@ -748,6 +757,7 @@ describe.each([
       ["the prefix alone", () => "enc:v1:"],
       ["unprefixed", () => EIN_DIGITS],
       ["a JSON number", () => 1],
+      ["a valid ciphertext with = appended", () => `${encrypt(EIN_DIGITS)}=`],
       ["an array", () => [EIN_DIGITS]],
       ["another number", () => encrypt(suffixed)],
       ["blank", () => BLANK],
@@ -920,6 +930,8 @@ describe("a candidate that must not be stored", () => {
     ["damaged", () => UNREADABLE],
     ["the prefix alone", () => "enc:v1:"],
     ["a JSON number", () => Number(CA_ID)],
+    // Node still decrypts it, but company_state_ids_encrypted_check refuses to store it.
+    ["a valid ciphertext with = appended", () => `${encrypt(CA_ID)}=`],
     ["JSON null", () => null],
     ["an array", () => [CA_ID]],
   ];
@@ -933,18 +945,20 @@ describe("a candidate that must not be stored", () => {
   it.each(BAD)(
     "guard: %s, in a given copy: skipped, a new ciphertext is stored",
     async (_n, bad) => {
-      await givenCopy({ CA: bad() });
+      const value = bad();
+      await givenCopy({ CA: value });
       expect(await save(CA_ID)).toBe(false);
-      await expectFresh(bad(), 2026);
+      await expectFresh(value, 2026);
     },
   );
 
   it.each(BAD)(
     "guard: %s, in a filed copy: skipped, a new ciphertext is stored",
     async (_n, bad) => {
-      await filedCopy({ CA: bad() });
+      const value = bad();
+      await filedCopy({ CA: value });
       expect(await save(CA_ID, { year: 2027 })).toBe(false);
-      await expectFresh(bad(), 2027);
+      await expectFresh(value, 2027);
     },
   );
 
@@ -952,9 +966,10 @@ describe("a candidate that must not be stored", () => {
   it.each(BAD.filter(([name]) => name === "encrypted with another key" || name === "damaged"))(
     "guard: %s, in the state's other row: skipped, a new ciphertext is stored",
     async (_n, bad) => {
-      await storeRaw(bad() as string, "CA", 2027);
+      const value = bad();
+      await storeRaw(value as string, "CA", 2027);
       expect(await save(CA_ID)).toBe(false);
-      await expectFresh(bad(), 2026);
+      await expectFresh(value, 2026);
     },
   );
 
@@ -966,6 +981,18 @@ describe("a candidate that must not be stored", () => {
       await givenCopy({ CA: bad() });
       expect(await save(CA_ID)).toBe(false);
       expect(await ctOf()).toBe(ct);
+    },
+  );
+
+  it.each(BAD)(
+    "%s in the given copy and the newest filed copy: the older good filed copy is still used",
+    async (_n, bad) => {
+      const ct = encrypt(CA_ID);
+      await filedCopy({ CA: ct });
+      await filedCopy({ CA: bad() });
+      await givenCopy({ CA: bad() });
+      expect(await save(CA_ID, { year: 2027 })).toBe(false);
+      expect(await ctOf("CA", 2027)).toBe(ct);
     },
   );
 });

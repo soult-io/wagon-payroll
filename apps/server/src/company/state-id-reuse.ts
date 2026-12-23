@@ -12,7 +12,7 @@
 
 import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { w2FiledFigures, w2FurnishedFigures, w2Furnishings } from "@payroll/db";
-import { decryptField, isEncrypted } from "../crypto/field-encryption.js";
+import { decryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 
 type ReadDb = Pick<Db, "select">;
@@ -26,9 +26,20 @@ export function storesSameValue(stored: string, key: string, plain: string): boo
   }
 }
 
-/** A candidate counts only when it is encrypted: decryptField passes plain text through. */
+/** The format company_state_ids_encrypted_check accepts, so a match can always be stored. */
+const STORABLE = /^enc:v1:[A-Za-z0-9_-]{39,}$/;
+
+/** A candidate counts only in the stored format: decryptField passes plain text through. */
 function matches(candidate: string | null, key: string, plain: string): boolean {
-  return candidate !== null && isEncrypted(candidate) && storesSameValue(candidate, key, plain);
+  return candidate !== null && STORABLE.test(candidate) && storesSameValue(candidate, key, plain);
+}
+
+/** The frozen ciphertext of the state's entered number; null = none (blank or the EIN default). */
+function stateCiphertext(
+  table: typeof w2FurnishedFigures | typeof w2FiledFigures,
+  stateCode: string,
+) {
+  return sql<string | null>`${table.box15Ciphertexts} ->> ${stateCode}::text`;
 }
 
 /** The state's ciphertext frozen next to the figures of a W-2, given or filed; any tax year. */
@@ -36,8 +47,8 @@ async function frozenCiphertexts(
   db: ReadDb,
   table: typeof w2FurnishedFigures | typeof w2FiledFigures,
   stateCode: string,
-): Promise<string[]> {
-  const ciphertext = sql<string>`${table.box15Ciphertexts} ->> ${stateCode}::text`;
+): Promise<(string | null)[]> {
+  const ciphertext = stateCiphertext(table, stateCode);
   const rows = await db
     .select({ ciphertext })
     .from(table)
@@ -58,7 +69,7 @@ export async function findStoredCiphertext(
   plain: string,
   otherRows: readonly string[],
 ): Promise<string | null> {
-  const same = (c: string) => matches(c, key, plain);
+  const same = (c: string | null) => matches(c, key, plain);
   return (
     (await frozenCiphertexts(db, w2FurnishedFigures, stateCode)).find(same) ??
     (await frozenCiphertexts(db, w2FiledFigures, stateCode)).find(same) ??
@@ -83,11 +94,13 @@ export async function givenAsEnteredNumber(
   fromYear: number,
   untilYear: number | null,
 ): Promise<boolean> {
-  const line = JSON.stringify({ stateLines: [{ state: stateCode, stateIdSource: "ein_default" }] });
+  const einDefaultPattern = JSON.stringify({
+    stateLines: [{ state: stateCode, stateIdSource: "ein_default" }],
+  });
   const copies = await db
     .select({
-      ciphertext: sql<string | null>`${w2FurnishedFigures.box15Ciphertexts} ->> ${stateCode}::text`,
-      einDefault: sql<boolean>`${w2FurnishedFigures.figures} @> ${line}::jsonb`,
+      ciphertext: stateCiphertext(w2FurnishedFigures, stateCode),
+      einDefault: sql<boolean>`${w2FurnishedFigures.figures} @> ${einDefaultPattern}::jsonb`,
     })
     .from(w2Furnishings)
     .innerJoin(

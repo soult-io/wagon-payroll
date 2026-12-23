@@ -610,14 +610,14 @@ describe("8.1 save confirm", () => {
 
   it("number on, none saved or unreadable: only a different number corrects (PAY-294)", () => {
     const one =
-      "1 employee already has their 2026 W-2 with a California number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. If it's the same number, they keep the W-2 they have.";
+      "1 employee already has their 2026 W-2 with a California number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. If it's the same number and nothing else on the W-2 has changed, they keep the W-2 they have.";
     expect(ask({ furnished: [count(1)] })?.paragraphs[1]).toBe(one);
     expect(
       ask({ stateIds: [savedRow("CA", 2026)], unreadable: [CA26], furnished: [count(1)] })
         ?.paragraphs[1],
     ).toBe(one);
     expect(ask({ furnished: [count(3)] })?.paragraphs[1]).toBe(
-      "3 employees already have their 2026 W-2 with a California number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. If it's the same number, they keep the W-2 they have.",
+      "3 employees already have their 2026 W-2 with a California number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. If it's the same number and nothing else on the W-2 has changed, they keep the W-2 they have.",
     );
   });
 
@@ -704,7 +704,7 @@ describe("8.2 remove confirm", () => {
     const rows = { stateIds: [savedRow("CA", 2026), later] };
     expect(remove(rows, later)).toHaveLength(1);
     expect(remove({ ...rows, furnished: [count(1, 2027)] }, later)[2]).toBe(
-      "If you remove it, we use your earlier California number instead, and employees who already have a W-2 with this number get a corrected one.",
+      "If you remove it, we use your earlier California number instead. If that's a different number, employees who already have a W-2 with this number get a corrected one.",
     );
     const ny = savedRow("NY", 2026);
     expect(remove({}, ny)).toHaveLength(1);

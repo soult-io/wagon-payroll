@@ -23,7 +23,7 @@ import {
   w2cWhenNumberArrivesText,
 } from "@payroll/shared";
 import type { W2FiguresRow, W2Issue } from "./api";
-import { KEPT_W2S_STAY, lineStates } from "./w2-filing";
+import { box15MissingKept, KEPT_W2S_STAY, lineStates } from "./w2-filing";
 import { w2IssueLabel } from "./w2-issues";
 
 /** The W-2 list fields this copy reads. */
@@ -431,7 +431,7 @@ function openingText(
         : `Your W-2s with ${joined} on them have the ${joined} account number left blank in box 15.`;
   }
   // From `given`, not the released pairs: a zero-tax W-2 that keeps its number has no released issue.
-  const kept = given.some((g) => !g.otherChange && states.includes(g.state));
+  const kept = states.some((s) => box15MissingKept(given, s));
   return kept ? `${text} ${KEPT_W2S_STAY}` : text;
 }
 

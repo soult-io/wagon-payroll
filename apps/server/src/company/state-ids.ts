@@ -540,7 +540,7 @@ async function insertOrReplace(
   return previous.stateId;
 }
 
-/** The state's saved rows for start years other than the target's. */
+/** The state's saved rows for start years other than the target's, earliest first. */
 async function otherStartYears(tx: Tx, target: WriteTarget) {
   return tx
     .select({ fromTaxYear: companyStateIds.fromTaxYear, stateId: companyStateIds.stateId })
@@ -579,7 +579,8 @@ async function einDefaultCovers(
   if (ein === null || !decrypts(ein, key)) return false;
   if (decryptBox15(ein, "ein_default", key) !== normalized) return false;
   const { stateCode, fromTaxYear } = target;
-  const until = otherYears.length === 0 ? null : Math.min(...otherYears);
+  // Every other row starts later, earliest first: the target covers the years before it.
+  const until = otherYears[0] ?? null;
   return !(await givenAsEnteredNumber(tx, key, stateCode, normalized, fromTaxYear, until));
 }
 
