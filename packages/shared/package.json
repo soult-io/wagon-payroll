@@ -1,6 +1,6 @@
 {
   "name": "@payroll/shared",
-  "version": "1.37.0",
+  "version": "1.38.0",
   "private": true,
   "description": "Zod schemas and constants shared by server + web.",
   "type": "module",
