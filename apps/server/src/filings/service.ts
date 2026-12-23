@@ -44,6 +44,7 @@ import { adminUserIds } from "../notify/admins.js";
 import { computeDepositAmount, periodStartFor } from "../deposits/service.js";
 import {
   assertFederalTaxConfig,
+  blockCodes,
   compute940Worksheet,
   federalConfigRow,
   MissingTaxConfigError,
@@ -958,11 +959,18 @@ async function freezeAsFiled(
   const hash = worksheetHash(worksheet);
   if (hash !== filing.worksheetHash) return "worksheet_changed";
   const ids = figures.map((f) => f.employeeId);
-  const identities = await identitiesAsFiled(tx, config, ids, filedOn);
+  const { identities, ein } = await identitiesAsFiled(tx, config, ids, filedOn);
+  // PAY-299: the figures name the EIN in force on the filing date. This read is
+  // the one that is kept, so it must add up to the same W-3 too.
+  const filed = ein === null ? { worksheet, figures } : await w3WithFigures(tx, filing.year, ein);
+  // With that EIN a New York or Illinois W-2 can lack its state number.
+  const blocked = blockCodes(filed.figures);
+  if (blocked.length > 0) throw new W2BlockedError(blocked);
+  if (worksheetHash(filed.worksheet) !== hash) return "worksheet_changed";
   try {
     await freezeFiledFigures(tx, {
       filing,
-      figures,
+      figures: filed.figures,
       worksheetHash: hash,
       source: "filed",
       identities,

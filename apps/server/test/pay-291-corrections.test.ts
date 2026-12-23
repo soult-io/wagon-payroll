@@ -33,6 +33,7 @@ import {
   idRows,
   patchSsn,
   putCompany,
+  putEinBefore299,
   reset291,
   sealed,
   SSN_A,
@@ -84,11 +85,11 @@ beforeEach(async () => {
 });
 
 /** Change A's SSN and name and the EIN through the write paths, on January 21. */
-async function editIdentity(): Promise<void> {
+async function editIdentity(saveEin = () => putCompany(env, { ein: EIN_NEW })): Promise<void> {
   await moveClock(env, AT.dayAfter);
   await patchSsn(env, a, SSN_NEW);
   await approveChange(env, await submitChange(env, a, "legal_name", "Cedar Newname", "2027-02-01"));
-  await putCompany(env, { ein: EIN_NEW });
+  await saveEin();
 }
 
 /** A filing as an earlier release left it, with no figures. */
@@ -194,14 +195,27 @@ describe("6: recompute", () => {
     expect(identity(await idOf(env, id, a, 2))).toEqual({ legal_name: NAME_A, ...MISSING });
   });
 
-  it("not recorded at filing (changed the day after): the correction stays not recorded although today's values are readable", async () => {
-    await editIdentity();
+  it("not recorded at filing (changed the day after, the EIN by an earlier release): the correction stays not recorded although today's values are readable", async () => {
+    await editIdentity(() => putEinBefore299(env, EIN_NEW));
     const id = await file291(env, 2026);
     await addRun(env, a, run("2026-07"));
     await recompute(env, id);
     expect((await idRows(env, id, 2)).map(identity)).toEqual([
       ALL_UNKNOWN,
       { ...asHeld(await held(env, b)), ...UNKNOWN_EIN },
+    ]);
+  });
+
+  it("the same with the EIN changed on the company page (PAY-299): the EIN in force on the filing date is kept by the correction", async () => {
+    const { ein } = await held(env, b);
+    await editIdentity();
+    const id = await file291(env, 2026);
+    await addRun(env, a, run("2026-07"));
+    await recompute(env, id);
+    const filed = { ein_status: "recorded", ein_ciphertext: ein };
+    expect((await idRows(env, id, 2)).map(identity)).toEqual([
+      { ...ALL_UNKNOWN, ...filed },
+      { ...asHeld(await held(env, b)), ...filed },
     ]);
   });
 

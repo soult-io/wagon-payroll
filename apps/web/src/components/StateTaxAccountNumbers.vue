@@ -282,6 +282,9 @@ const neededItems = computed(() =>
   })),
 );
 
+/** The page reloads the list after an EIN change: New York and Illinois show the masked EIN. */
+defineExpose({ load });
+
 onMounted(load);
 onBeforeUnmount(() => {
   typed.value = "";

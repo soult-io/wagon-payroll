@@ -6,11 +6,10 @@
  * - `maskStateId`: decrypt then mask; never throws (L1). An ID shorter than
  *   8 characters is shown as "••••" alone, so a short free-text ID is never
  *   printed in full (M4).
- * - `resolveStateId`: the ID a W-2 of `taxYear` uses — the row with the
- *   greatest from_tax_year ≤ the year; else, for IL and NY, the company EIN
- *   digits while the company has an EIN; else none. Decrypts: render time
- *   only (the EIN doctrine). A value that fails to decrypt (AES-GCM) throws
- *   StateIdUnreadableError, which carries no value (PR-3).
+ * - `resolveStateIds`: the ID a W-2 of `taxYear` uses — the row with the
+ *   greatest from_tax_year ≤ the year; else, for IL and NY, the digits of the
+ *   EIN that W-2 shows; else none. Decrypts: render time only. A value that
+ *   fails to decrypt throws StateIdUnreadableError, which carries no value.
  * - `writeStateId` / `deleteStateId`: the filed-year check (L9) and the write
  *   share one transaction that first takes the w2_w3 filing advisory lock
  *   (also taken by markFiled) and locks the w2_w3 tax_filings rows
@@ -20,10 +19,11 @@
  *   PAY-294: a number W-2s already show is saved without changing them.
  */
 
-import { and, asc, eq, gt, lte, desc, ne } from "drizzle-orm";
+import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
 import { EIN_DEFAULT_STATES } from "@payroll/shared";
 import { decryptField, encryptField } from "../crypto/field-encryption.js";
+import { einDigits } from "../crypto/sealed-value.js";
 import type { Db } from "../db.js";
 import { FILING_CLOSE_LOCK } from "../filings/shared.js";
 import { findStoredCiphertext, givenAsEnteredNumber, storesSameValue } from "./state-id-reuse.js";
@@ -84,11 +84,6 @@ export class EinUnreadableError extends Error {
   }
 }
 
-/** The IL/NY default: the 9 EIN digits (IL sequence omitted = "000"). */
-function einDigits(einPlain: string): string {
-  return einPlain.replace(/\D/g, "");
-}
-
 /** Masked EIN default for the settings screen; never throws. */
 export function maskEinDefault(einStored: string, key: string): string {
   try {
@@ -129,48 +124,6 @@ function decryptBox15(stored: string, source: StateIdSource, key: string): strin
   } catch {
     throw source === "entered" ? new StateIdUnreadableError() : new EinUnreadableError();
   }
-}
-
-/**
- * The box 15 ID of `stateCode` for a W-2 of `taxYear` (decrypted).
- * StateIdUnreadableError / EinUnreadableError when the stored value does not
- * decrypt.
- */
-export async function resolveStateId(
-  db: Pick<Db, "select">,
-  key: string,
-  query: { companyId: number; stateCode: string; taxYear: number },
-): Promise<{ source: StateIdSource | null; value: string | null }> {
-  const rows = await db
-    .select({ stateId: companyStateIds.stateId, fromTaxYear: companyStateIds.fromTaxYear })
-    .from(companyStateIds)
-    .where(
-      and(
-        eq(companyStateIds.companyId, query.companyId),
-        eq(companyStateIds.stateCode, query.stateCode),
-        lte(companyStateIds.fromTaxYear, query.taxYear),
-      ),
-    )
-    .orderBy(desc(companyStateIds.fromTaxYear))
-    .limit(1);
-  const row = rows[0];
-  const [companyRow] = await db
-    .select({ ein: company.ein })
-    .from(company)
-    .where(eq(company.id, query.companyId))
-    .limit(1);
-  const ein = storedEin(companyRow?.ein);
-  const source = stateIdSourceFor(
-    query.stateCode,
-    query.taxYear,
-    row ? [row.fromTaxYear] : [],
-    ein !== null,
-  );
-  if (source === "entered" && row) return { source, value: decryptBox15(row.stateId, source, key) };
-  if (source === "ein_default" && ein !== null) {
-    return { source, value: decryptBox15(ein, source, key) };
-  }
-  return { source: null, value: null };
 }
 
 /** Where one state's box 15 comes from for a tax year, and the stored (encrypted) value. */

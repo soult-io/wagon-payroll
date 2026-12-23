@@ -7,6 +7,10 @@
  *
  * Reading tested (S2.3): the day is the calendar day in config.appTz; a
  * change on the filing date itself counts as before the filing.
+ *
+ * PAY-299 PR 2 (rulings 2, 12, 13): an EIN changed after the filing date on
+ * the company page is recorded as the one in force on that date. It is not
+ * recorded only when an earlier release saved the change.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -40,6 +44,7 @@ import {
   patchSsn,
   postFiledOn,
   putCompany,
+  putEinBefore299,
   recorded,
   refusal,
   reset291,
@@ -93,16 +98,25 @@ beforeEach(async () => {
 });
 
 /** The EIN belongs to every row, an SSN or name to one employee. */
-type Path = "admin PATCH" | "approved SSN request" | "approved name request" | "company PUT";
+type Path =
+  | "admin PATCH"
+  | "approved SSN request"
+  | "approved name request"
+  | "company PUT"
+  | "company PUT before PAY-299";
 const PATHS: Path[] = [
   "admin PATCH",
   "approved SSN request",
   "approved name request",
   "company PUT",
+  "company PUT before PAY-299",
 ];
+/** What was held before the change made by `change`. */
+let einBefore: string | null;
 
 /** Make the change at `at`; a request is submitted on January 18 with the opposite effective date. */
 async function change(path: Path, at: string, later: boolean): Promise<void> {
+  einBefore = (await held(env, a)).ein;
   const request = async (type: "tax_id" | "legal_name", value: string) => {
     await moveClock(env, AT.submit);
     const id = await submitChange(env, a, type, value, later ? "2026-12-01" : "2027-03-01");
@@ -112,12 +126,23 @@ async function change(path: Path, at: string, later: boolean): Promise<void> {
   if (path === "approved SSN request") return request("tax_id", SSN_NEW);
   if (path === "approved name request") return request("legal_name", NAME_NEW);
   await moveClock(env, at);
-  return path === "admin PATCH" ? patchSsn(env, a, SSN_NEW) : putCompany(env, { ein: EIN_NEW });
+  if (path === "admin PATCH") return patchSsn(env, a, SSN_NEW);
+  return path === "company PUT" ? putCompany(env, { ein: EIN_NEW }) : putEinBefore299(env, EIN_NEW);
 }
 
 /** The two rows the spec asks for after `path`, given what is held when filing. */
 function expected(path: Path, later: boolean, ha: Held, hb: Held) {
-  const ein = later && path === "company PUT" ? UNKNOWN_EIN : {};
+  const asBefore = {
+    ein_status: einBefore === null ? "missing" : "recorded",
+    ein_ciphertext: einBefore,
+  };
+  const ein = !later
+    ? {}
+    : path === "company PUT"
+      ? asBefore
+      : path === "company PUT before PAY-299"
+        ? UNKNOWN_EIN
+        : {};
   const ssn = later && (path === "admin PATCH" || path === "approved SSN request");
   return [
     {
@@ -137,6 +162,7 @@ async function fileAndCompare(path: Path, later: boolean): Promise<void> {
     "approved SSN request": open(ha.ssn, env.t.config.encryptionKey),
     "approved name request": ha.name,
     "company PUT": open(ha.ein, env.t.config.encryptionKey),
+    "company PUT before PAY-299": open(ha.ein, env.t.config.encryptionKey),
   }[path];
   expect([SSN_NEW, NAME_NEW, EIN_NEW]).toContain(value); // the edit did land
   await moveClock(env, AT.record);
@@ -176,34 +202,44 @@ describe("5: the change day against the filing date (filed January 20, recorded 
     await fileAndCompare(path, later);
   });
 
-  it("changed on both sides of the filing date: not recorded, whichever event is read first", async () => {
-    await change("admin PATCH", AT.dayBefore, false);
-    await moveClock(env, AT.dayAfter);
-    await patchSsn(env, a, "900000095");
-    await moveClock(env, AT.dayBefore);
-    await putCompany(env, { ein: "00-0000003" });
-    await moveClock(env, AT.dayAfter);
-    await putCompany(env, { ein: EIN_NEW });
-    await putCompany(env, {}); // the newest company event does not touch the EIN
-    const [ha, hb] = [await held(env, a), await held(env, b)];
-    await moveClock(env, AT.record);
-    const id = await file291(env, 2026);
-    expect((await idRows(env, id)).map(identity)).toEqual([
-      { ...asHeld(ha), ...UNKNOWN_SSN, ...UNKNOWN_EIN },
-      { ...asHeld(hb), ...UNKNOWN_EIN },
-    ]);
-  });
+  it.each([
+    ["the EIN in force on the filing date", false],
+    ["the EIN not recorded when an earlier release saved it", true],
+  ])(
+    "changed on both sides of the filing date: the SSN not recorded, %s",
+    async (_n, before299) => {
+      const saveEin = (ein: string) =>
+        before299 ? putEinBefore299(env, ein) : putCompany(env, { ein });
+      await change("admin PATCH", AT.dayBefore, false);
+      await moveClock(env, AT.dayAfter);
+      await patchSsn(env, a, "900000095");
+      await moveClock(env, AT.dayBefore);
+      await saveEin("00-0000003");
+      const inForce = { ein_status: "recorded", ein_ciphertext: (await held(env, a)).ein };
+      await moveClock(env, AT.dayAfter);
+      await saveEin(EIN_NEW);
+      await putCompany(env, {}); // the newest company event does not touch the EIN
+      const [ha, hb] = [await held(env, a), await held(env, b)];
+      await moveClock(env, AT.record);
+      const id = await file291(env, 2026);
+      expect((await idRows(env, id)).map(identity)).toEqual([
+        { ...asHeld(ha), ...UNKNOWN_SSN, ...(before299 ? UNKNOWN_EIN : inForce) },
+        { ...asHeld(hb), ...(before299 ? UNKNOWN_EIN : inForce) },
+      ]);
+    },
+  );
 
   it.each([
     ["admin PATCH", AT.dayAfter, true],
     ["approved SSN request", AT.dayAfter, true],
     ["company PUT", AT.dayAfter, true],
+    ["company PUT before PAY-299", AT.dayAfter, true],
     ["admin PATCH", AT.sameDay, false],
     ["company PUT", AT.sameDay, false],
   ] as [Path, string, boolean][])(
     "first entry of a missing value: %s at %s",
     async (path, at, later) => {
-      if (path === "company PUT") await storeEin(env, null);
+      if (path.startsWith("company PUT")) await storeEin(env, null);
       else await storeSsn(env, a, null);
       await change(path, at, later);
       await fileAndCompare(path, later);

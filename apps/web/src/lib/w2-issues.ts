@@ -59,6 +59,9 @@ export function markFiledRefusalText(issues: unknown): string | null {
   if (issues.includes("ein_unreadable")) {
     return "Not marked as filed. We can't read the EIN saved for your company. Go to Config → Company → Company profile, type the EIN in the EIN field, and select Save company profile. Then mark the form as filed. If you sent the form before today, keep your own copy of the EIN you sent: the app saves a number you retype after the filing date as not known. If this message comes back, contact support.";
   }
+  if (issues.includes("missing_state_id")) {
+    return "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, even if that page says we're using your EIN for New York or Illinois. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed. If it's only your EIN, or there's no number, contact support.";
+  }
   return null;
 }
 

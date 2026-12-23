@@ -312,10 +312,11 @@ describe("(a) the EIN changes partway", () => {
   it("guard: no EIN and no W-2 given, then one is added: first W-2s are plain", async () => {
     await setEin(env, null);
     const nell = await noLogin(env, "Nell New", PLAIN);
-    await changeEin(env, EIN_A);
+    const ct = await changeEin(env, EIN_A);
     await daily(env);
     expect(await shownAt(env, packet(nell))).toEqual(showing(EIN_A));
-    expect(await copies(env, nell)).toEqual([["admin_print", false, einHash(nell, PLAIN, null)]]);
+    // The original is "none" (PR 2, ruling 13), so the added EIN has a digest.
+    expect(await copies(env, nell)).toEqual([["admin_print", false, einHash(nell, PLAIN, ct)]]);
     await daily(env);
     expect(await owed(env, nell)).toBe(false);
   });

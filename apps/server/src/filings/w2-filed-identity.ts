@@ -13,10 +13,11 @@
  * returned to a caller outside the filings modules.
  */
 
-import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { auditEvents, changeRequests, company, employees, type w2FiledFigures } from "@payroll/db";
 import type { AppConfig } from "../config.js";
-import { decryptField, encryptField } from "../crypto/field-encryption.js";
+import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
+import { einInForceOn, type W2Ein } from "../company/w2-ein.js";
 import type { Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import { W2BlockedError } from "./annual.js";
@@ -36,15 +37,10 @@ const EIN_UNKNOWN: FiledEin = { einStatus: "not_recorded", einCiphertext: null }
 const IDENTITY_UNKNOWN: FiledIdentity = { legalName: null, ...SSN_UNKNOWN, ...EIN_UNKNOWN };
 
 const SSN = /^\d{3}-?\d{2}-?\d{4}$/;
-const EIN = /^\d{2}-?\d{7}$/;
-/** The form encryptField writes (and the column CHECK accepts). */
-const CIPHERTEXT = /^enc:v1:[A-Za-z0-9_-]{50,}$/;
 
 /**
- * The stored value ready to keep: its own ciphertext, or a legacy plaintext
- * value encrypted now. null when nothing is on file. decryptField passes any
- * unprefixed text through, so the format check is what refuses a damaged
- * value: W2BlockedError(code), no value in it.
+ * The stored value ready to keep, encrypted; null when nothing is on file.
+ * W2BlockedError(code), no value in it, when it can't be read.
  */
 function sealedValue(
   stored: string | null | undefined,
@@ -53,21 +49,15 @@ function sealedValue(
   key: string,
 ): string | null {
   if (!stored) return null;
-  let plain: string;
-  try {
-    plain = decryptField(stored, key);
-  } catch {
-    throw new W2BlockedError([code]);
-  }
-  if (!format.test(plain)) throw new W2BlockedError([code]);
-  return CIPHERTEXT.test(stored) ? stored : encryptField(plain, key);
+  const opened = openStored(stored, format, key);
+  if (opened === null) throw new W2BlockedError([code]);
+  return opened.ciphertext;
 }
 
 /** The fields changed on a company-local day after `filedOn`. */
 interface ChangedSince {
   ssn: ReadonlySet<number>;
   name: ReadonlySet<number>;
-  ein: boolean;
 }
 
 /**
@@ -97,8 +87,7 @@ async function changedSince(
     .where(
       and(
         gte(auditEvents.createdAt, from),
-        sql`(${auditEvents.action} IN ('employee.set_tax_id', 'employee.create')
-          OR (${auditEvents.action} = 'company.update' AND ${auditEvents.after} ? 'einMasked'))`,
+        inArray(auditEvents.action, ["employee.set_tax_id", "employee.create"]),
       ),
     );
   const requests = await tx
@@ -118,13 +107,9 @@ async function changedSince(
     );
   const ssn = new Set<number>();
   const name = new Set<number>();
-  let ein = false;
   for (const e of edits.filter((x) => later(x.at))) {
     const employeeId = Number(e.entityId);
     switch (e.action) {
-      case "company.update":
-        ein = true;
-        break;
       case "employee.set_tax_id":
         ssn.add(employeeId);
         break;
@@ -137,7 +122,7 @@ async function changedSince(
   for (const r of requests.filter((x) => later(x.at))) {
     (r.type === "tax_id" ? ssn : name).add(r.employeeId);
   }
-  return { ssn, name, ein };
+  return { ssn, name };
 }
 
 function filedSsn(ciphertext: string | null): FiledSsn {
@@ -157,16 +142,19 @@ function filedEin(ciphertext: string | null): FiledEin {
  * share-locked BEFORE the changes are read: an edit either waits for this
  * filing or is already visible in the log. A missing SSN or EIN does not
  * refuse the filing (it can lawfully be "Applied For"); an unreadable one
- * does, in every year. The caller holds FILING_CLOSE_LOCK in `tx`.
+ * does, in every year. PAY-299: `ein` is the EIN in force on the filing date,
+ * which the figures as filed must name too; null = not known (changed by an
+ * earlier release), and the figures keep the one on file. The caller holds
+ * FILING_CLOSE_LOCK in `tx`, so no EIN is saved meanwhile.
  */
 export async function identitiesAsFiled(
   tx: Tx,
   config: Pick<AppConfig, "encryptionKey" | "appTz">,
   employeeIds: readonly number[],
   filedOn: string,
-): Promise<Map<number, FiledIdentity>> {
+): Promise<{ identities: Map<number, FiledIdentity>; ein: W2Ein | null }> {
   const out = new Map<number, FiledIdentity>();
-  if (employeeIds.length === 0) return out;
+  if (employeeIds.length === 0) return { identities: out, ein: null };
   const people = await tx
     .select({ id: employees.id, legalName: employees.legalName, taxId: employees.taxId })
     .from(employees)
@@ -177,8 +165,13 @@ export async function identitiesAsFiled(
   const changed = await changedSince(tx, employeeIds, filedOn, config.appTz);
 
   const key = config.encryptionKey;
-  const einValue = sealedValue(employer?.ein, EIN, "ein_unreadable", key);
-  const ein = changed.ein ? EIN_UNKNOWN : filedEin(einValue);
+  // Refuses an unreadable EIN on file, also when another one was in force.
+  sealedValue(employer?.ein, EIN_FORMAT, "ein_unreadable", key);
+  const inForce = await einInForceOn(tx, filedOn, config.appTz);
+  if (inForce?.unknown) throw new W2BlockedError(["ein_unreadable"]);
+  const ein = inForce
+    ? filedEin(sealedValue(inForce.stored, EIN_FORMAT, "ein_unreadable", key))
+    : EIN_UNKNOWN;
   for (const p of people) {
     const ssnValue = sealedValue(p.taxId, SSN, "ssn_unreadable", key);
     out.set(p.id, {
@@ -187,7 +180,7 @@ export async function identitiesAsFiled(
       ...ein,
     });
   }
-  return out;
+  return { identities: out, ein: inForce };
 }
 
 /**

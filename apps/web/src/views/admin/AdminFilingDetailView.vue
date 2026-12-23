@@ -1677,7 +1677,9 @@ onMounted(async () => {
             :closable="false"
             data-testid="mark-filed-identity-note"
           >
-            Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.
+            <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.</p>
+            <!-- PAY-299: the EIN as filed is the one in force on the filing date. -->
+            <p class="identity-note">Did you change or add your EIN here after the filing date? If not, skip this part. If you did, Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, or none was here and you sent none, the different EIN on Copy D is OK. You can record the filing if everything else matches. If the EIN you sent was wrong or missing, you still need to correct that with SSA. If you sent the new EIN or any other one, don't record the filing. Contact support.</p>
           </Message>
           <div class="field">
             <label for="filingMethod">Method</label>
@@ -1844,6 +1846,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.identity-note {
+  margin: 0;
+}
+.identity-note + .identity-note {
+  margin-top: 0.5rem;
+}
 /* PAY-217: former-employee W-2 access — a row per person, cards on small screens. */
 .former-access {
   display: flex;

@@ -6,15 +6,23 @@
  * or the EIN on file while that table is empty (nothing was changed yet). A
  * filed year keeps the EIN it was filed with.
  *
- * Every function reads company.ein and w2_eins in ONE statement, so a change
- * is seen whole or not at all. Nothing is decrypted, logged or returned to a
- * caller outside the company and filings modules.
+ * w2_eins is a timeline: `changeEin` adds a row for every change of the
+ * number, also when it returns to an earlier EIN (its ciphertext again). An EIN
+ * can be replaced but never cleared: the API takes nine digits or nothing.
+ *
+ * The readers take company.ein and w2_eins in ONE statement, so a change is
+ * seen whole or not at all. Only einStatus, isNewEin and changeEin decrypt;
+ * nothing is logged or returned to a caller outside the company and filings
+ * modules.
  */
 
 import { createHash } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { company, taxFilings, w2Eins, w2FiledFigures } from "@payroll/db";
+import { asc, eq, sql } from "drizzle-orm";
+import { auditEvents, company, taxFilings, w2Eins, w2FiledFigures } from "@payroll/db";
+import { encryptField } from "../crypto/field-encryption.js";
+import { CIPHERTEXT, EIN_FORMAT, einDigits, openStored } from "../crypto/sealed-value.js";
 import type { Db } from "../db.js";
+import { localDate } from "../payroll/run-dates.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -27,9 +35,6 @@ export interface W2Ein {
   /** Nobody can tell which EIN it is: the W-2s are on hold (ein_unreadable). */
   unknown?: true;
 }
-
-/** The form encryptField writes, as the w2_eins check accepts it. */
-const CIPHERTEXT = /^enc:v1:[A-Za-z0-9_-]{50,}$/;
 
 /**
  * The company's stored (encrypted) EIN, or null when there is none. An empty
@@ -170,4 +175,180 @@ export async function einOfFigures(
   // An unknown EIN of the year says nothing about a W-2 that names its own.
   if (ofYear.digest !== digest || ofYear.unknown) return storedFor(state, digest);
   return ofYear.stored;
+}
+
+// ---------------------------------------------------------------------------
+// The timeline
+// ---------------------------------------------------------------------------
+
+interface EinChange {
+  id: number;
+  status: string;
+  ciphertext: string | null;
+  at: Date;
+}
+
+async function timeline(db: ReadDb): Promise<EinChange[]> {
+  return db
+    .select({
+      id: w2Eins.id,
+      status: w2Eins.status,
+      ciphertext: w2Eins.einCiphertext,
+      at: w2Eins.createdAt,
+    })
+    .from(w2Eins)
+    .orderBy(asc(w2Eins.id));
+}
+
+/** The EIN saves in the audit log; `recorded`: written together with a row of w2_eins. */
+async function einSaves(db: ReadDb): Promise<{ at: Date; recorded: boolean }[]> {
+  const saves = await db
+    .select({
+      at: auditEvents.createdAt,
+      recorded: sql<boolean>`EXISTS (SELECT 1 FROM w2_eins e WHERE e.created_at = ${auditEvents}.created_at)`,
+    })
+    .from(auditEvents)
+    .where(sql`${auditEvents.action} = 'company.update' AND ${auditEvents.after} ? 'einMasked'`);
+  return saves.flatMap(({ at, recorded }) => (at === null ? [] : [{ at, recorded }]));
+}
+
+/**
+ * The EIN in force on the filing date `filedOn`: the last change on or before
+ * that company-local day (a change on the day itself counts as made before
+ * filing), else the original. Null when an earlier release changed it since
+ * and kept no record at all; `unknown` when such a change makes the answer
+ * uncertain. The caller holds FILING_CLOSE_LOCK and the company row.
+ */
+export async function einInForceOn(
+  db: ReadDb,
+  filedOn: string,
+  timeZone: string,
+): Promise<W2Ein | null> {
+  const later = (at: Date) => localDate(at, timeZone) > filedOn;
+  // Before the log, so a save in between shows up in it.
+  const onFile = await einOnFile(db);
+  const saves = await einSaves(db);
+  if (!saves.some((s) => later(s.at))) return onFile;
+  const rows = await timeline(db);
+  const [original, ...changes] = rows;
+  if (!original) return null;
+  const inForce = changes.filter((c) => !later(c.at)).at(-1);
+  // A save without a row between the last thing we know and the filing date
+  // (or, before the first change, between the filing date and that change).
+  const uncertain = saves.some(
+    (s) =>
+      !s.recorded &&
+      (inForce ? s.at > inForce.at && !later(s.at) : later(s.at) && s.at < original.at),
+  );
+  const { ciphertext } = inForce ?? original;
+  if (uncertain || (!inForce && original.status === "unknown")) {
+    return { digest: null, stored: null, unknown: true };
+  }
+  const named = ciphertext !== null && ciphertext !== original.ciphertext;
+  return { digest: named ? digestOf(ciphertext) : null, stored: ciphertext };
+}
+
+/**
+ * The marks (null: the original EIN) of the EINs put on file after `year` was
+ * filed on the company-local day `filedOn`. When the EIN as filed came back
+ * later, only what followed its last return counts: before that, SSA and the
+ * company agree again and a copy with another EIN is wrong.
+ */
+export async function einsAfterFiling(
+  db: ReadDb,
+  year: number,
+  filedOn: string,
+  timeZone: string,
+): Promise<Set<string | null>> {
+  const [original, ...changes] = await timeline(db);
+  const later = changes.filter((c) => localDate(c.at, timeZone) > filedOn);
+  if (later.length === 0) return new Set();
+  const filed = (await einOnW2s(db, year)).stored;
+  const since = later.slice(later.map((c) => c.ciphertext).lastIndexOf(filed) + 1);
+  return new Set(
+    since.flatMap(({ ciphertext }) => {
+      if (ciphertext === null) return [];
+      return [ciphertext === original?.ciphertext ? null : digestOf(ciphertext)];
+    }),
+  );
+}
+
+export type EinStatus = "readable" | "missing" | "unreadable";
+
+export function einStatus(stored: string | null | undefined, key: string): EinStatus {
+  const ein = storedEin(stored);
+  if (ein === null) return "missing";
+  return openStored(ein, EIN_FORMAT, key) === null ? "unreadable" : "readable";
+}
+
+/** True when `typed` is not the number on file, or when nobody can tell. */
+export function isNewEin(stored: string | null | undefined, typed: string, key: string): boolean {
+  const ein = storedEin(stored);
+  const opened = ein === null ? null : openStored(ein, EIN_FORMAT, key);
+  return opened === null || einDigits(opened.plain) !== einDigits(typed);
+}
+
+/** Fixed message: a drizzle query error carries its parameters (ciphertexts). */
+class EinWriteError extends Error {
+  constructor() {
+    super("the EIN could not be saved");
+    this.name = "EinWriteError";
+  }
+}
+
+type NewRow = Pick<typeof w2Eins.$inferInsert, "status" | "einCiphertext">;
+
+type Recorded = (ein: string) => string | undefined;
+
+/**
+ * The rows owed for the EIN on file before it changes: the original at the
+ * first change; later, one an earlier image saved during a rollback (W-2s may
+ * name it).
+ */
+function rowsForOnFile(
+  stored: string | null,
+  known: readonly string[],
+  isFirst: boolean,
+  recorded: Recorded,
+  key: string,
+): NewRow[] {
+  const opened = stored === null ? null : openStored(stored, EIN_FORMAT, key);
+  if (isFirst) {
+    if (stored === null) return [{ status: "missing", einCiphertext: null }];
+    if (opened === null) return [{ status: "unknown", einCiphertext: null }];
+    return [{ status: "recorded", einCiphertext: opened.ciphertext }];
+  }
+  if (stored === null || opened === null) return [];
+  const current = CIPHERTEXT.test(stored) ? stored : (recorded(opened.plain) ?? opened.ciphertext);
+  return known.includes(current) ? [] : [{ status: "recorded", einCiphertext: current }];
+}
+
+/**
+ * The value to store as company.ein for the EIN `typed` (XX-XXXXXXX), after
+ * recording a change in w2_eins. One EIN keeps one ciphertext, so W-2s that
+ * show it stay the same when it comes back. The caller holds FILING_CLOSE_LOCK
+ * and the company row, and passes the value on file.
+ */
+export async function changeEin(
+  tx: Pick<Db, "select" | "insert">,
+  key: string,
+  onFile: string | null | undefined,
+  typed: string,
+): Promise<string> {
+  const stored = storedEin(onFile);
+  const before = await timeline(tx);
+  const known = before.flatMap((r) => (r.ciphertext === null ? [] : [r.ciphertext]));
+  const recorded: Recorded = (ein) => known.find((ct) => !isNewEin(ct, ein, key));
+  if (stored !== null && !isNewEin(stored, typed, key)) {
+    return CIPHERTEXT.test(stored) ? stored : (recorded(typed) ?? encryptField(typed, key));
+  }
+  const ciphertext = recorded(typed) ?? encryptField(typed, key);
+  const rows = rowsForOnFile(stored, known, before.length === 0, recorded, key);
+  rows.push({ status: "recorded", einCiphertext: ciphertext });
+  try {
+    await tx.insert(w2Eins).values(rows);
+  } catch {
+    throw new EinWriteError();
+  }
+  return ciphertext;
 }

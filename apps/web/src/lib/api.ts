@@ -535,11 +535,26 @@ export interface OutboxHealth {
   };
 }
 
+export type EinStatus = "readable" | "missing" | "unreadable";
+
+/** PAY-299: a year with W-2s given out or marked filed (employee count only). */
+export interface W2sGivenYear {
+  taxYear: number;
+  /** Can be 0 for a filed year. */
+  employees: number;
+  filed: boolean;
+}
+
+/** PAY-299: needed to change the EIN once a W-2 of a year not filed was given out. */
+export type EinChangeReason = "typed_wrong" | "not_on_file";
+
 export interface CompanyProfile {
   id: number;
   legalName: string;
   einMasked: string | null;
   address: Address | null;
+  einStatus: EinStatus;
+  w2sGiven: W2sGivenYear[];
 }
 
 /** Spec 24 (PAY-116): an employer state tax account number, masked by the server. */
@@ -964,8 +979,12 @@ export interface W2ContactAdmin {
 
 export const adminSettingsApi = {
   company: () => get<{ company: CompanyProfile }>("/api/admin/company"),
-  putCompany: (input: { legalName: string; address?: Address; ein?: string }) =>
-    put<{ company: CompanyProfile }>("/api/admin/company", input),
+  putCompany: (input: {
+    legalName: string;
+    address?: Address;
+    ein?: string;
+    einChangeReason?: EinChangeReason;
+  }) => put<{ company: CompanyProfile; einChanged: boolean }>("/api/admin/company", input),
   /** PAY-208 — the W-2 contact (26 CFR 31.6051-1(j)(3)(v)(A)). */
   w2Contact: () => get<{ w2Contact: W2ContactAdmin }>("/api/admin/company/w2-contact"),
   putW2Contact: (input: {

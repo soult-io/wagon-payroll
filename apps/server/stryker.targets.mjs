@@ -90,7 +90,7 @@ export const TARGETS = {
       // PAY-294: the same state number typed again corrects no W-2.
       "test/pay-294-*.test.ts",
       // PAY-299: which EIN a W-2 shows, and corrections when it changes.
-      "test/pay-299-*.test.ts",
+      "test/pay-299*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",

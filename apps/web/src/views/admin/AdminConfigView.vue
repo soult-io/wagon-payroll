@@ -6,22 +6,25 @@
  * Rates are shown to the admin as percents (6.2) and stored as decimals
  * (0.062) — the server contract is 0–1 numbers.
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Button from "primevue/button";
 import Select from "primevue/select";
 import InputText from "primevue/inputtext";
 import InputNumber from "primevue/inputnumber";
 import ToggleSwitch from "primevue/toggleswitch";
 import Checkbox from "primevue/checkbox";
+import Message from "primevue/message";
 import Skeleton from "primevue/skeleton";
 import Tabs from "primevue/tabs";
 import TabList from "primevue/tablist";
 import Tab from "primevue/tab";
 import TabPanels from "primevue/tabpanels";
 import TabPanel from "primevue/tabpanel";
+import EinChangeDialog from "../../components/EinChangeDialog.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import StateTaxAccountNumbers from "../../components/StateTaxAccountNumbers.vue";
 import {
+  ApiError,
   adminPayrollApi,
   adminSettingsApi,
   type Address,
@@ -30,6 +33,17 @@ import {
   type StateTaxConfigRow,
   type W2ContactAdmin,
 } from "../../lib/api";
+import {
+  type CompanyPayload,
+  EIN_UNSURE_RELOAD_TEXT,
+  EIN_UNSURE_TEXT,
+  type EinState,
+  einHelp,
+  einNotSavedText,
+  einRefusal,
+  einSaveToasts,
+  hasOtherEdits,
+} from "../../lib/ein-copy";
 import { useNotify } from "../../composables/useNotify";
 
 const notify = useNotify();
@@ -465,11 +479,21 @@ const companyForm = ref({
   ein: "",
 });
 
-async function loadCompany() {
-  companyLoading.value = true;
+/** Counts up at each save and when the page is left: an older answer is dropped. */
+let companyTurn = 0;
+
+/**
+ * `keepForm`: refresh what is on file and leave what was typed alone. False
+ * when it could not be read.
+ */
+async function loadCompany({ keepForm = false } = {}): Promise<boolean> {
+  const turn = companyTurn;
+  companyLoading.value = !keepForm;
   try {
     const { company: c } = await adminSettingsApi.company();
+    if (turn !== companyTurn) return true;
     company.value = c;
+    if (keepForm) return true;
     companyForm.value = {
       legalName: c.legalName,
       line1: c.address?.line1 ?? "",
@@ -480,8 +504,11 @@ async function loadCompany() {
       country: c.address?.country ?? "ES",
       ein: "",
     };
+    return true;
   } catch (err) {
+    if (turn !== companyTurn) return true;
     notify.error(err, "Could not load company profile");
+    return false;
   } finally {
     companyLoading.value = false;
   }
@@ -507,20 +534,105 @@ async function saveCompany() {
       country: companyForm.value.country.trim().toUpperCase(),
       ...(companyForm.value.line2.trim() ? { line2: companyForm.value.line2.trim() } : {}),
     };
-    const { company: saved } = await adminSettingsApi.putCompany({
+    await putCompany({
       legalName: companyForm.value.legalName.trim(),
       address,
       ...(ein ? { ein } : {}),
     });
-    company.value = saved;
-    companyForm.value.ein = "";
-    notify.success("Company profile saved");
-  } catch (err) {
-    notify.error(err, "Could not save company profile");
   } finally {
     companySaving.value = false;
   }
 }
+
+// PAY-299: the server refuses a changed EIN when W-2s were already given out;
+// the dialog asks why and sends the same payload again with the reason.
+const einAsk = ref<{ state: EinState; payload: CompanyPayload } | null>(null);
+const einDialogVisible = ref(false);
+/** Shown under the Save button after the dialog closed without saving. */
+const companyNote = ref("");
+const saveCompanyButton = ref<{ $el: HTMLElement } | null>(null);
+const stateNumbers = ref<{ load: () => Promise<void> } | null>(null);
+
+const einHelpTexts = computed(() =>
+  company.value ? einHelp(company.value.einStatus, company.value.einMasked) : [],
+);
+
+watch(
+  companyForm,
+  () => {
+    companyNote.value = "";
+  },
+  { deep: true },
+);
+
+async function putCompany(payload: CompanyPayload) {
+  const turn = ++companyTurn;
+  companyNote.value = "";
+  const before = company.value;
+  try {
+    const { company: saved, einChanged } = await adminSettingsApi.putCompany(payload);
+    companySaved(saved, {
+      before: before ?? saved,
+      einTyped: payload.ein !== undefined,
+      einChanged,
+      fromDialog: false,
+    });
+  } catch (err) {
+    const refusal = err instanceof ApiError ? einRefusal(err) : null;
+    if (!refusal) {
+      notify.error(err, "Could not save company profile");
+      return;
+    }
+    // The page was left: no dialog can open.
+    if (turn !== companyTurn) {
+      notify.error(new Error("Nothing was saved."), "Could not save company profile");
+      return;
+    }
+    einAsk.value = { state: refusal, payload };
+    einDialogVisible.value = true;
+  }
+}
+
+function companySaved(
+  saved: CompanyProfile,
+  save: Omit<Parameters<typeof einSaveToasts>[0], "after">,
+) {
+  company.value = saved;
+  companyForm.value.ein = "";
+  for (const t of einSaveToasts({ ...save, after: saved })) notify[t.type](t.summary, t.detail);
+  if (save.einTyped) void stateNumbers.value?.load();
+}
+
+function onEinSaved(result: { company: CompanyProfile; einChanged: boolean; before: EinState }) {
+  const { company: saved, einChanged, before } = result;
+  companySaved(saved, { before, einTyped: true, einChanged, fromDialog: true });
+}
+
+async function onEinNotSaved(how: { closedWith: "cancel" | "keep"; unsure: boolean }) {
+  const payload = einAsk.value?.payload;
+  if (how.closedWith === "keep") companyForm.value.ein = "";
+  // Another admin, or a save without an answer, may have changed what is on file.
+  const turn = companyTurn;
+  const fresh = await loadCompany({ keepForm: true });
+  if (turn !== companyTurn) return;
+  // The form watcher clears the note; let it run first.
+  await nextTick();
+  const otherEdits = !!payload && !!company.value && hasOtherEdits(payload, company.value);
+  const unsure = fresh ? EIN_UNSURE_TEXT : EIN_UNSURE_RELOAD_TEXT;
+  companyNote.value = how.unsure ? unsure : einNotSavedText(how.closedWith, otherEdits);
+}
+
+/** The payload, with the typed EIN in it, goes when the dialog does. */
+function onEinDialogHidden() {
+  einAsk.value = null;
+  saveCompanyButton.value?.$el.focus();
+}
+
+onBeforeUnmount(() => {
+  companyTurn++;
+  einAsk.value = null;
+  companyForm.value.ein = "";
+});
 
 // ------------------------------------------- PAY-208: W-2 contact (S10/S11)
 const w2ContactLoading = ref(true);
@@ -885,11 +997,8 @@ onMounted(() => {
                 </div>
                 <div class="field">
                   <label for="ein">EIN</label>
-                  <InputText id="ein" v-model="companyForm.ein" placeholder="XX-XXXXXXX" autocomplete="off" />
-                  <small class="muted">
-                    Current: {{ company?.einMasked ?? "not set" }} — leave blank to keep it. Encrypted at rest;
-                    the change is audit-logged with masked values only.
-                  </small>
+                  <InputText id="ein" v-model="companyForm.ein" placeholder="XX-XXXXXXX" autocomplete="off" aria-describedby="einHelp1 einHelp2" />
+                  <small v-for="(help, i) in einHelpTexts" :id="`einHelp${i + 1}`" :key="i" class="muted">{{ help }}</small>
                 </div>
                 <div class="field">
                   <label for="cLine1">Address line 1</label>
@@ -917,11 +1026,14 @@ onMounted(() => {
                 </div>
               </div>
               <div class="row" style="flex-wrap: wrap; gap: 0.75rem; align-items: center">
-                <Button label="Save company profile" icon="pi pi-save" :loading="companySaving" @click="saveCompany" />
+                <Button ref="saveCompanyButton" label="Save company profile" icon="pi pi-save" :loading="companySaving" @click="saveCompany" />
                 <!-- PAY-208 F1 ((j)(3)(vii)): the W-2 contact uses this address. -->
                 <span v-if="contactUsesCompanyAddress" class="muted small">
                   The W-2 contact uses this address. Saving a change emails the new details to every employee who gets W-2s online.
                 </span>
+              </div>
+              <div role="status">
+                <Message v-if="companyNote" severity="info" :closable="false">{{ companyNote }}</Message>
               </div>
             </template>
           </section>
@@ -1014,7 +1126,16 @@ onMounted(() => {
               </div>
             </template>
           </section>
-          <StateTaxAccountNumbers style="margin-top: 1rem" />
+          <StateTaxAccountNumbers ref="stateNumbers" style="margin-top: 1rem" />
+          <EinChangeDialog
+            v-if="einAsk"
+            v-model:visible="einDialogVisible"
+            :state="einAsk.state"
+            :payload="einAsk.payload"
+            @saved="onEinSaved"
+            @closed="onEinNotSaved"
+            @hidden="onEinDialogHidden"
+          />
         </TabPanel>
       </TabPanels>
     </Tabs>

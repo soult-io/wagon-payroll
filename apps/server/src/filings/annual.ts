@@ -66,17 +66,25 @@ import {
   StateIdUnreadableError,
   stateIdFacts,
 } from "../company/state-ids.js";
-import { einOfFigures, einOnW2s, type W2Ein, W2EinUnknownError } from "../company/w2-ein.js";
+import {
+  einOfFigures,
+  einOnW2s,
+  einsAfterFiling,
+  type W2Ein,
+  W2EinUnknownError,
+} from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { AddressUnreadableError, w2EmployeeAddressAt } from "../change-requests/address-history.js";
 import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
-import { localDate } from "../payroll/run-dates.js";
+import { appTz, localDate } from "../payroll/run-dates.js";
 import {
+  differsOnlyInEin,
   type EinMark,
   furnishCurrent,
   furnishingRows,
+  type GivenW2,
   givenCopyCheck,
   type InForceCopy,
   latestGivenCopies,
@@ -549,7 +557,7 @@ export function isW2Blocked(f: Pick<W2Figures, "issues">): boolean {
 }
 
 /** The block issue codes of the given W-2s, deduplicated, in first-seen order. */
-function blockCodes(figures: readonly Pick<W2Figures, "issues">[]): W2IssueCode[] {
+export function blockCodes(figures: readonly Pick<W2Figures, "issues">[]): W2IssueCode[] {
   const codes: W2IssueCode[] = [];
   for (const f of figures) {
     for (const i of f.issues) {
@@ -758,16 +766,20 @@ async function stateLinesIn(db: ReadDb, year: number): Promise<Map<number, W2Fig
  * Spec 24 (PAY-116): years ≥ STATE_BOXES_FROM_YEAR add the planner's state
  * lines and issues.
  */
-export async function w2FiguresForYear(db: ReadDb, year: number): Promise<W2Figures[]> {
-  return inW2Snapshot(db, (r) => figuresIn(r, year));
+export async function w2FiguresForYear(
+  db: ReadDb,
+  year: number,
+  ein?: W2Ein,
+): Promise<W2Figures[]> {
+  return inW2Snapshot(db, (r) => figuresIn(r, year, ein));
 }
 
-async function figuresIn(db: ReadDb, year: number): Promise<W2Figures[]> {
+async function figuresIn(db: ReadDb, year: number, shown?: W2Ein): Promise<W2Figures[]> {
   const byEmployee = await perEmployeeSums(db, year);
   const employeeIds = [...byEmployee.keys()];
   if (employeeIds.length === 0) return [];
   const params = await ficaParams(db, year);
-  const ein = await einOnW2s(db, year);
+  const ein = shown ?? (await einOnW2s(db, year));
   const ctx = await statePlanContext(db, year, ein);
   const rows = await db
     .select({ id: employees.id, legalName: employees.legalName })
@@ -804,24 +816,59 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
 /**
  * PAY-222 part 2: mark each W-2 whose given copy shows a number that is blank
  * now and is otherwise the same: a corrected copy is never issued only to
- * blank a number (federal SME ruling 2026-12-22).
+ * blank a number (federal SME ruling 2026-12-22). PAY-299: the same for a copy
+ * that shows an EIN put on file after the filing date of a filed year.
  */
 async function withCopiesInForce(
   db: ReadDb,
   year: number,
   figures: W2Figures[],
 ): Promise<W2Figures[]> {
-  const affected = figures.filter((f) => blankNumberStates(f).length > 0).map((f) => f.employeeId);
+  const eins = await einsSinceFiled(db, year);
+  const affected = figures
+    .filter((f) => eins.size > 0 || blankNumberStates(f).length > 0)
+    .map((f) => f.employeeId);
   if (affected.length === 0) return figures;
   const given = await latestGivenCopies(db, year, affected);
   return figures.map((f) => {
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
-    const check = givenCopyCheck(f.employeeId, year, copy, f, new Set(blankNumberStates(f)));
-    const { boxesHash } = copy;
-    if (check === "unverified") return { ...f, inForce: { boxesHash, unverified: true } };
-    return check === "kept" ? { ...f, inForce: { boxesHash } } : f;
+    const inForce = copyInForce(year, copy, f, eins);
+    return inForce ? { ...f, inForce } : f;
   });
+}
+
+function copyInForce(
+  year: number,
+  copy: GivenW2,
+  f: ReadableW2Figures,
+  eins: ReadonlySet<string | null>,
+): W2Figures["inForce"] {
+  const { boxesHash, figures: shown } = copy;
+  const blank = new Set(blankNumberStates(f));
+  if (shown && eins.has(shown.einDigest ?? null)) {
+    if (differsOnlyInEin(f.employeeId, year, shown, f, blank)) return { boxesHash };
+  }
+  if (blank.size === 0) return undefined;
+  const check = givenCopyCheck(f.employeeId, year, copy, f, blank);
+  if (check === "unverified") return { boxesHash, unverified: true };
+  return check === "kept" ? { boxesHash } : undefined;
+}
+
+/** The marks of the EINs that replaced the one the year was filed with; none while it is not filed. */
+async function einsSinceFiled(db: ReadDb, year: number): Promise<Set<string | null>> {
+  const [filing] = await db
+    .select({ filedOn: taxFilings.filedOn })
+    .from(taxFilings)
+    .where(
+      and(
+        eq(taxFilings.formType, "w2_w3"),
+        eq(taxFilings.year, year),
+        eq(taxFilings.status, "filed"),
+      ),
+    )
+    .limit(1);
+  return filing?.filedOn ? einsAfterFiling(db, year, filing.filedOn, appTz()) : new Set();
 }
 
 /** The states whose box 15 number prints: a released number is never decrypted. */
@@ -1215,14 +1262,16 @@ export async function computeW3Worksheet(db: ReadDb, year: number): Promise<Work
 /**
  * PAY-236: the W-3 worksheet together with the per-employee figures it was
  * added up from — one read of the figures, in one snapshot (inW2Snapshot), so
- * the two always agree.
+ * the two always agree. PAY-299: `ein` is the EIN the W-2s are filed with, when
+ * it may not be the one on file.
  */
 export async function w3WithFigures(
   db: ReadDb,
   year: number,
+  ein?: W2Ein,
 ): Promise<{ worksheet: WorksheetW3; figures: ReadableW2Figures[] }> {
   return inW2Snapshot(db, async (r) => {
-    const figures = readableFigures(await w2FiguresForYear(r, year));
+    const figures = readableFigures(await w2FiguresForYear(r, year, ein));
     return { worksheet: await w3WorksheetOf(r, year, figures), figures };
   });
 }

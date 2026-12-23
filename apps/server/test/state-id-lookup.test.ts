@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { company, companyStateIds, seedDatabase, type SeedDb } from "@payroll/db";
 import { normalizeStateId } from "@payroll/shared";
 import { encryptField } from "../src/crypto/field-encryption.js";
-import { maskStateId, resolveStateId } from "../src/company/state-ids.js";
+import { maskStateId, resolveStateIds, stateIdFacts } from "../src/company/state-ids.js";
 import { createTestApp, type TestContext } from "./helpers.js";
 
 const KEY = "unit-test-key";
@@ -102,7 +102,7 @@ describe("maskStateId (M4, L1)", () => {
   });
 });
 
-describe("resolveStateId (year-effective, IL/NY EIN default)", () => {
+describe("resolveStateIds (year-effective, IL/NY EIN default)", () => {
   let t: TestContext;
   let companyId: number;
 
@@ -124,8 +124,15 @@ describe("resolveStateId (year-effective, IL/NY EIN default)", () => {
     await t.close();
   });
 
-  const lookup = (stateCode: string, taxYear: number) =>
-    resolveStateId(t.db, t.config.encryptionKey, { companyId, stateCode, taxYear });
+  /** The number and its source, for a W-2 that shows the EIN on file (PAY-299). */
+  const lookup = async (stateCode: string, taxYear: number) => {
+    const [row] = await t.db.select({ stored: company.ein }).from(company).limit(1);
+    const ein = { stored: row?.stored ?? null };
+    const facts = await stateIdFacts(t.db, taxYear, [stateCode], ein);
+    const key = t.config.encryptionKey;
+    const values = await resolveStateIds(t.db, key, taxYear, [stateCode], ein);
+    return { source: facts[stateCode]?.source, value: values.get(stateCode) };
+  };
 
   it("W27: the row with the greatest from_tax_year ≤ the year applies", async () => {
     expect(await lookup("CA", 2026)).toEqual({ source: "entered", value: "00000001" });

@@ -12,13 +12,10 @@ import { auditEvents, authEvents, company } from "@payroll/db";
 import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import type { Guards } from "../plugins/guards.js";
-import { encryptField, maskLast4 } from "../crypto/field-encryption.js";
 import { refuseCrossSite } from "../plugins/fetch-site.js";
-import {
-  notifyIfContactAddressChanged,
-  saveW2Contact,
-  w2ContactForAdmin,
-} from "../filings/w2-consent.js";
+import { companyView, EIN_CHANGE_REASONS, saveCompanyProfile } from "../company/profile.js";
+import { EIN_FORMAT } from "../crypto/sealed-value.js";
+import { saveW2Contact, w2ContactForAdmin } from "../filings/w2-consent.js";
 
 interface Deps {
   db: Db;
@@ -32,7 +29,7 @@ const pagination = z.object({
 });
 
 /** IRS EIN format: XX-XXXXXXX (dash optional on input, normalized before storage). */
-const einSchema = z.string().regex(/^\d{2}-?\d{7}$/, "ein must match XX-XXXXXXX");
+const einSchema = z.string().regex(EIN_FORMAT, "ein must match XX-XXXXXXX");
 
 const companyAddressSchema = z.object({
   line1: z.string().min(1).max(200),
@@ -60,10 +57,8 @@ const w2ContactSchema = z.object({
   mailingAddress: companyAddressSchema.nullable().optional(),
 });
 
-function normalizeEin(ein: string): string {
-  const digits = ein.replace("-", "");
-  return `${digits.slice(0, 2)}-${digits.slice(2)}`;
-}
+/** PAY-299: why the EIN changes. A real new EIN is never sent: the page does not save it. */
+const einChangeReason = z.enum(EIN_CHANGE_REASONS);
 
 export function registerAdminSettingsRoutes(app: FastifyInstance, deps: Deps): void {
   const { db, config, guards } = deps;
@@ -73,14 +68,7 @@ export function registerAdminSettingsRoutes(app: FastifyInstance, deps: Deps): v
     const rows = await db.select().from(company).limit(1);
     const row = rows[0];
     if (!row) return reply.code(404).send({ error: "no_company" });
-    return {
-      company: {
-        id: row.id,
-        legalName: row.legalName,
-        einMasked: maskLast4(row.ein, config.encryptionKey),
-        address: row.address,
-      },
-    };
+    return { company: await companyView(db, row, config.encryptionKey) };
   });
 
   // R3-6: it can send mail to every consenter (F1) — refused cross-site.
@@ -91,6 +79,7 @@ export function registerAdminSettingsRoutes(app: FastifyInstance, deps: Deps): v
         address: companyAddressSchema.optional(),
         // Spec 11 (D19): admin-editable EIN — encrypted at rest, write-only.
         ein: einSchema.optional(),
+        einChangeReason: einChangeReason.optional(),
       })
       .safeParse(req.body);
     if (!body.success)
@@ -100,52 +89,12 @@ export function registerAdminSettingsRoutes(app: FastifyInstance, deps: Deps): v
     // mail (the contact uses the company address) commit together. R3-3: the
     // row is read inside the transaction FOR UPDATE, so two saves of the same
     // new address compare against each other's result (one mail).
-    const updated = await db.transaction(async (tx) => {
-      const locked = await tx.select().from(company).limit(1).for("update");
-      const before = locked[0];
-      if (!before) return null;
-      const rows = await tx
-        .update(company)
-        .set({
-          legalName: body.data.legalName,
-          ...(body.data.address !== undefined ? { address: body.data.address } : {}),
-          ...(body.data.ein !== undefined
-            ? { ein: encryptField(normalizeEin(body.data.ein), config.encryptionKey) }
-            : {}),
-        })
-        .where(eq(company.id, before.id))
-        .returning();
-      // Audit records MASKED before/after only — the plaintext EIN never lands
-      // in audit_events.
-      const einChanged = body.data.ein !== undefined;
-      await tx.insert(auditEvents).values({
-        actorId: req.authUser!.id,
-        action: "company.update",
-        entity: "company",
-        entityId: String(before.id),
-        before: {
-          legalName: before.legalName,
-          address: before.address,
-          ...(einChanged ? { einMasked: maskLast4(before.ein, config.encryptionKey) } : {}),
-        },
-        after: {
-          legalName: rows[0]!.legalName,
-          address: rows[0]!.address,
-          ...(einChanged ? { einMasked: maskLast4(rows[0]!.ein, config.encryptionKey) } : {}),
-        },
-      });
-      await notifyIfContactAddressChanged(tx, config, before, rows[0]!);
-      return rows;
-    });
-    if (updated === null) return reply.code(404).send({ error: "no_company" });
-    return {
-      company: {
-        id: updated[0]!.id,
-        legalName: updated[0]!.legalName,
-        einMasked: maskLast4(updated[0]!.ein, config.encryptionKey),
-        address: updated[0]!.address,
-      },
-    };
+    const result = await saveCompanyProfile(db, config, body.data, req.authUser!.id);
+    if (result === null) return reply.code(404).send({ error: "no_company" });
+    if ("refused" in result) {
+      return reply.code(409).send({ error: "ein_reason_required", ...result.refused });
+    }
+    return result;
   });
 
   /** PAY-208: the W-2 contact as entered + whether online W-2s can open. */

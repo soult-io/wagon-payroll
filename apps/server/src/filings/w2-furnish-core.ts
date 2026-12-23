@@ -533,6 +533,14 @@ export async function frozenColumns(
   };
 }
 
+/** Fixed message: a drizzle query error carries its parameters (amounts, digests, ciphertexts). */
+class FreezeWriteError extends Error {
+  constructor() {
+    super("the W-2 figures could not be recorded");
+    this.name = "FreezeWriteError";
+  }
+}
+
 /**
  * PAY-223: freeze the figures of one furnished version under its natural
  * key (employee, year, hash version, hash). Idempotent: ON CONFLICT DO
@@ -554,13 +562,14 @@ export async function freezeFigures(
   if (w2FiguresHash(k.employeeId, k.taxYear, k.figures) !== k.boxesHash) {
     throw new TypeError("frozen figures do not match their hash");
   }
+  const columns = await frozenColumns(tx, k.taxYear, k.figures);
   const wrote = await tx
     .insert(w2FurnishedFigures)
     .values({
       employeeId: k.employeeId,
       taxYear: k.taxYear,
       boxesHash: k.boxesHash,
-      ...(await frozenColumns(tx, k.taxYear, k.figures)),
+      ...columns,
       source: k.source,
     })
     .onConflictDoNothing({
@@ -571,7 +580,10 @@ export async function freezeFigures(
         w2FurnishedFigures.boxesHash,
       ],
     })
-    .returning({ id: w2FurnishedFigures.id });
+    .returning({ id: w2FurnishedFigures.id })
+    .catch(() => {
+      throw new FreezeWriteError();
+    });
   return wrote.length > 0;
 }
 
@@ -781,4 +793,21 @@ export async function furnishCurrent(
     actorId: row.actorId,
   });
   return { corrected, inserted };
+}
+
+/**
+ * PAY-299: the given W-2 differs from the figures as filed only in its EIN
+ * (and in numbers of `states` left blank): it was corrected before the year was
+ * marked filed with an earlier date, and stays the employee's W-2.
+ */
+export function differsOnlyInEin(
+  employeeId: number,
+  taxYear: number,
+  given: FrozenFigures,
+  filed: W2HashFigures,
+  states: ReadonlySet<string>,
+): boolean {
+  const hash = (f: W2HashFigures) =>
+    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, states), einDigest: null });
+  return (given.einDigest ?? null) !== (filed.einDigest ?? null) && hash(given) === hash(filed);
 }

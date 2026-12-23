@@ -100,7 +100,7 @@ export const sealed = (env: Env, plain: string): string => seal(plain, env.t.con
 
 // ------------------------------------------------------------------ boot and fixtures
 
-/** boot223 (Chicago, faked clock) + audit_events.created_at pinned to the faked clock. */
+/** boot223 (Chicago, faked clock) + created_at of audit_events and w2_eins (PAY-299) pinned to it. */
 export async function boot291(
   now: string,
   o: { config?: Record<string, unknown>; logs?: string[] } = {},
@@ -115,6 +115,8 @@ export async function boot291(
       RETURN NEW;
     END $$ LANGUAGE plpgsql;
     CREATE TRIGGER pay291_audit_at BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION pay291_audit_at();
+    CREATE TRIGGER pay291_audit_at BEFORE INSERT ON w2_eins
       FOR EACH ROW EXECUTE FUNCTION pay291_audit_at();
   `);
   return env;
@@ -132,7 +134,9 @@ export async function moveClock(env: Env, iso: string): Promise<void> {
 /** Clean slate: no filing, run, change event or request; the original EIN. */
 export async function reset291(env: Env): Promise<void> {
   await reset(env);
-  await env.t.pglite.exec("DELETE FROM audit_events; TRUNCATE change_requests CASCADE");
+  await env.t.pglite.exec(
+    "DELETE FROM audit_events; TRUNCATE change_requests CASCADE; TRUNCATE w2_eins RESTART IDENTITY",
+  );
   await storeEin(env, sealed(env, EIN));
 }
 
@@ -238,6 +242,20 @@ export async function patchSsn(env: Env, e: { id: number }, taxId: string): Prom
 /** Company PUT; throws unless 200. */
 export async function putCompany(env: Env, body: { ein?: string }): Promise<void> {
   await must(env, "PUT", "/api/admin/company", env.admin, { legalName: "Example Corp", ...body });
+}
+
+/**
+ * The EIN saved before PAY-299 PR 2: a new value on file and the audit event,
+ * no row in w2_eins, so nobody knows the EIN before it.
+ */
+export async function putEinBefore299(env: Env, ein: string): Promise<void> {
+  await storeEin(env, sealed(env, ein));
+  await env.t.pglite.query(
+    `INSERT INTO audit_events (actor_id, action, entity, entity_id, before, after)
+     VALUES ('earlier-release', 'company.update', 'company', $1, '{"einMasked":"••••0000"}',
+             '{"einMasked":"••••0000"}')`,
+    [String(env.companyId)],
+  );
 }
 
 /** The employee's own change request; returns its public id. */
