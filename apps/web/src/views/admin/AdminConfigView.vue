@@ -35,6 +35,7 @@ import {
 } from "../../lib/api";
 import {
   type CompanyPayload,
+  EIN_UNSURE_RELOAD_TEXT,
   EIN_UNSURE_TEXT,
   type EinState,
   einHelp,
@@ -478,13 +479,21 @@ const companyForm = ref({
   ein: "",
 });
 
-/** `keepForm`: refresh what is on file and leave what was typed alone. */
-async function loadCompany({ keepForm = false } = {}) {
+/** Counts up at each save and when the page is left: an older answer is dropped. */
+let companyTurn = 0;
+
+/**
+ * `keepForm`: refresh what is on file and leave what was typed alone. False
+ * when it could not be read.
+ */
+async function loadCompany({ keepForm = false } = {}): Promise<boolean> {
+  const turn = companyTurn;
   companyLoading.value = !keepForm;
   try {
     const { company: c } = await adminSettingsApi.company();
+    if (turn !== companyTurn) return true;
     company.value = c;
-    if (keepForm) return;
+    if (keepForm) return true;
     companyForm.value = {
       legalName: c.legalName,
       line1: c.address?.line1 ?? "",
@@ -495,8 +504,10 @@ async function loadCompany({ keepForm = false } = {}) {
       country: c.address?.country ?? "ES",
       ein: "",
     };
+    return true;
   } catch (err) {
     notify.error(err, "Could not load company profile");
+    return false;
   } finally {
     companyLoading.value = false;
   }
@@ -554,6 +565,7 @@ watch(
 );
 
 async function putCompany(payload: CompanyPayload) {
+  const turn = ++companyTurn;
   companyNote.value = "";
   const before = company.value;
   try {
@@ -565,6 +577,7 @@ async function putCompany(payload: CompanyPayload) {
       fromDialog: false,
     });
   } catch (err) {
+    if (turn !== companyTurn) return;
     const refusal = err instanceof ApiError ? einRefusal(err) : null;
     if (!refusal) {
       notify.error(err, "Could not save company profile");
@@ -594,11 +607,14 @@ async function onEinNotSaved(how: { closedWith: "cancel" | "keep"; unsure: boole
   const payload = einAsk.value?.payload;
   if (how.closedWith === "keep") companyForm.value.ein = "";
   // Another admin, or a save without an answer, may have changed what is on file.
-  await loadCompany({ keepForm: true });
+  const turn = companyTurn;
+  const fresh = await loadCompany({ keepForm: true });
+  if (turn !== companyTurn) return;
   // The form watcher clears the note; let it run first.
   await nextTick();
   const otherEdits = !!payload && !!company.value && hasOtherEdits(payload, company.value);
-  companyNote.value = how.unsure ? EIN_UNSURE_TEXT : einNotSavedText(how.closedWith, otherEdits);
+  const unsure = fresh ? EIN_UNSURE_TEXT : EIN_UNSURE_RELOAD_TEXT;
+  companyNote.value = how.unsure ? unsure : einNotSavedText(how.closedWith, otherEdits);
 }
 
 /** The payload, with the typed EIN in it, goes when the dialog does. */
@@ -608,6 +624,7 @@ function onEinDialogHidden() {
 }
 
 onBeforeUnmount(() => {
+  companyTurn++;
   einAsk.value = null;
   companyForm.value.ein = "";
 });

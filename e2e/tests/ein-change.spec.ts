@@ -43,9 +43,10 @@ async function openCompany(browser: Browser, answers: Answer[]) {
   const page = await newAuthedPage(browser, user);
   const sent: Record<string, unknown>[] = [];
   // What is on file; a test may change it, as another save would.
-  const server = { mask: MASK };
+  const server = { mask: MASK, down: false };
   await page.route("**/api/admin/company", async (route) => {
     if (route.request().method() === "GET") {
+      if (server.down) return route.abort();
       return route.fulfill({ json: { company: profile({ einMasked: server.mask }) } });
     }
     sent.push(route.request().postDataJSON());
@@ -233,6 +234,28 @@ for (const [name, unclear, refusal] of [
     }
   });
 }
+
+test("no answer, and the profile can't be read again: the note asks to reload the page", async ({
+  browser,
+}) => {
+  const { page, server } = await openCompany(browser, [refused, "offline"]);
+  try {
+    const dialog = await saveEin(page);
+    await dialog.getByText(TYPED_WRONG).click();
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog.getByTestId("ein-error")).toBeFocused();
+    server.down = true;
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByText(
+        "We can't tell whether your changes were saved. Reload this page, then check the current EIN under the EIN field before you try again.",
+      ),
+    ).toBeVisible();
+    await expect(page.locator("#ein")).toHaveValue(EIN);
+  } finally {
+    await page.close();
+  }
+});
 
 // Ruling 24: another save may have changed the EIN while the dialog was open.
 for (const [button, choice, kept] of [

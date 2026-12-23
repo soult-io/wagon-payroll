@@ -149,7 +149,7 @@ export async function saveCompanyProfile(
         },
       }),
     );
-    await notifyIfContactAddressChanged(tx, config, before, after);
+    await orWriteError(notifyIfContactAddressChanged(tx, config, before, after));
     return { company: await companyView(tx, after, key), einChanged };
   });
 }

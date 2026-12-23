@@ -341,6 +341,10 @@ export function einFailure(
 export const EIN_UNSURE_TEXT =
   "We can't tell whether your changes were saved. Check the current EIN under the EIN field before you try again.";
 
+/** The same, when the profile could not be read again either. */
+export const EIN_UNSURE_RELOAD_TEXT =
+  "We can't tell whether your changes were saved. Reload this page, then check the current EIN under the EIN field before you try again.";
+
 // ------------------------------------------------------- after a save or not
 
 export interface EinToast {
@@ -362,10 +366,10 @@ function correctionsToast(before: EinStatus, { open, openYears }: Given): EinToa
   // The Tax filings list opens on the current calendar year.
   const rows =
     open.length > 1
-      ? `set the year to All years, and select the W-2/W-3 rows for ${openYears}`
-      : `set the year to ${openYears}, and select the W-2/W-3 row`;
+      ? `. For each of ${openYears}, set the year and select the W-2/W-3 row`
+      : `, set the year to ${openYears}, and select the W-2/W-3 row`;
   const next = openYears
-    ? ` To see who needs a paper copy, open Tax filings, ${rows}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`
+    ? ` To see who needs a paper copy, open Tax filings${rows}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`
     : "";
   return { type: "stickyInfo", summary: "EIN saved", detail: `${who} ${ONLINE_MANY}${next}` };
 }

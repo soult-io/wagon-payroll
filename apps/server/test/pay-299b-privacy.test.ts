@@ -186,6 +186,31 @@ describe("a write of the save fails: 500, nothing saved, nothing shown; the next
     expect({ answer: shows(body), log: shows(lines) }).toEqual({ answer: [], log: [] });
   });
 
+  it("the mail about a new address: no name, address or contact either", async () => {
+    await online(env, "Olga Online", NY);
+    await env.t.pglite.query("UPDATE company SET w2_contact_address = NULL");
+    const [contact] = (
+      await env.t.pglite.query<{ email: string }>("SELECT w2_contact_email AS email FROM company")
+    ).rows;
+    const before = await everything(env);
+    const heal = await failWrite(env, "email_outbox", "INSERT");
+    const body: string[] = [];
+    let lines: string[];
+    try {
+      lines = await heard(async () => {
+        const res = await put(env, { address: ADDRESS_NEW });
+        expect(res.statusCode).toBe(500);
+        body.push(res.body);
+      });
+    } finally {
+      await heal();
+    }
+    expect(await everything(env)).toBe(before);
+    const secrets = [ADDRESS_NEW.line1, NAME, contact?.email ?? "no contact"];
+    const shows = (texts: string[]) => secrets.filter((v) => texts.some((t) => t.includes(v)));
+    expect({ answer: shows(body), log: shows(lines) }).toEqual({ answer: [], log: [] });
+  });
+
   it("the company row, name and address only: the same", async () => {
     const heal = await failWrite(env, "company", "UPDATE");
     const texts: string[] = [];

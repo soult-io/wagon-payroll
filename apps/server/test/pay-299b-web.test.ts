@@ -372,9 +372,9 @@ describe("section 6: toasts", () => {
   const C2_2026 =
     "To see who needs a paper copy, open Tax filings, set the year to 2026, and select the W-2/W-3 row. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const C2_2026_2027 =
-    "To see who needs a paper copy, open Tax filings, set the year to All years, and select the W-2/W-3 rows for 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
+    "To see who needs a paper copy, open Tax filings. For each of 2026 and 2027, set the year and select the W-2/W-3 row. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const C2_THREE =
-    "To see who needs a paper copy, open Tax filings, set the year to All years, and select the W-2/W-3 rows for 2025, 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
+    "To see who needs a paper copy, open Tax filings. For each of 2025, 2026 and 2027, set the year and select the W-2/W-3 row. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const D_2025 =
     "Your 2025 W-2s are marked as filed, so this didn't correct them. If you filed them with a wrong EIN, you'll need two sets of Forms W-2c and W-3c, and each employee needs copies of their Forms W-2c. This app doesn't make those forms. See the IRS instructions for Forms W-2 and W-3, or ask a tax professional. If you also sent them to a state, ask that state how to correct them. If your business got a new EIN, that alone isn't a reason to correct them.";
   const D_2024_2025 =
@@ -564,7 +564,7 @@ describe("recording the filing", () => {
     [
       "a missing state number",
       ["missing_state_id"],
-      "Not marked as filed. A state account number is missing. Go to Config → Company → State tax account numbers and add it, even if that page says we're using your EIN for New York or Illinois. Then mark the form as filed.",
+      "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, even if that page says we're using your EIN for New York or Illinois. Then mark the form as filed. If it's only your EIN, or there's no number, contact support.",
     ],
     ["an unreadable SSN first", ["missing_state_id", "ssn_unreadable"], "Social Security number"],
     ["an unreadable EIN first", ["missing_state_id", "ein_unreadable"], "EIN"],
