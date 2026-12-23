@@ -136,14 +136,19 @@ describe("(a) one change after another", () => {
 });
 
 describe("(b) an EIN in plain text", () => {
-  it.each([EIN_A, digits(EIN_A)])("%j, changed: the original is sealed", async (plain) => {
+  // No EIN in a test name: the published test summary refuses one.
+  const stored = [
+    ["with a dash", EIN_A],
+    ["without a dash", digits(EIN_A)],
+  ] as const;
+  it.each(stored)("%s, changed: the original is sealed", async (_n, plain) => {
     await given();
     await storeCompanyEin(env, plain);
     await typo(env, EIN_B);
     expect(await timeline(env)).toEqual([at(EIN_A, 0), at(EIN_B, 1)]);
   });
 
-  it.each([EIN_A, digits(EIN_A)])("%j, typed again: sealed, and no change", async (plain) => {
+  it.each(stored)("%s, typed again: sealed, and no change", async (_n, plain) => {
     await given();
     await storeCompanyEin(env, plain);
     expect(await saveEin(env, EIN_A)).toBe(false);
