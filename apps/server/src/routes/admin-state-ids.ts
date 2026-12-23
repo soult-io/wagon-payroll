@@ -40,12 +40,12 @@ import {
   decrypts,
   deleteStateId,
   einDefaults,
-  storedEin,
   maskEinDefault,
   maskStateId,
   neededStates,
   writeStateId,
 } from "../company/state-ids.js";
+import { storedEin } from "../company/w2-ein.js";
 import { w2StateLinesForYear } from "../filings/annual.js";
 import { filedW2Years, furnishedStateCounts } from "../filings/w2-furnish.js";
 import { releasedWithoutRecord } from "../filings/w2-state-release.js";

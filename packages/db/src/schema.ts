@@ -1228,6 +1228,32 @@ export const w2StateIdReleases = pgTable(
   ],
 );
 
+/**
+ * PAY-299: every company EIN a W-2 may show, encrypted. The lowest id is the
+ * original: the EIN on file when it was first changed (`missing` = none,
+ * `unknown` = it could not be read). A W-2's figures name their EIN by the
+ * SHA-256 of its ciphertext, and by nothing while it is the original. Empty
+ * until the first change. Append-only by trigger (migration 0035). Never
+ * exported, returned or logged.
+ */
+export const w2Eins = pgTable(
+  "w2_eins",
+  {
+    id: serial("id").primaryKey(),
+    /** recorded | missing | unknown */
+    status: text("status").notNull(),
+    einCiphertext: text("ein_ciphertext"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "w2_eins_status_check",
+      sql`${t.status} IN ('recorded','missing','unknown') AND (${t.einCiphertext} IS NOT NULL) = (${t.status} = 'recorded')`,
+    ),
+    check("w2_eins_ciphertext_check", sql`${t.einCiphertext} ~ '^enc:v1:[A-Za-z0-9_-]{50,}$'`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // 12. PAY-13 phase 1 — per-state income-tax withholding
 // ---------------------------------------------------------------------------

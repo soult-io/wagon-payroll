@@ -66,6 +66,7 @@ import {
   StateIdUnreadableError,
   stateIdFacts,
 } from "../company/state-ids.js";
+import { einOfFigures, einOnW2s, type W2Ein, W2EinUnknownError } from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { AddressUnreadableError, w2EmployeeAddressAt } from "../change-requests/address-history.js";
@@ -73,6 +74,7 @@ import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import {
+  type EinMark,
   furnishCurrent,
   furnishingRows,
   givenCopyCheck,
@@ -242,7 +244,7 @@ export function annualBlockBody(err: unknown): AnnualBlockBody | null {
   if (err instanceof StateIdUnreadableError) {
     return { error: "w2_not_ready", issues: ["state_id_unreadable"] };
   }
-  if (err instanceof EinUnreadableError)
+  if (err instanceof EinUnreadableError || err instanceof W2EinUnknownError)
     return { error: "w2_not_ready", issues: ["ein_unreadable"] };
   if (err instanceof W2StateIdTooLongError) {
     return { error: "w2_not_ready", issues: ["state_id_too_long"] };
@@ -533,6 +535,8 @@ export type W2Figures = {
    * The figures themselves are those of the filing.
    */
   inForce?: InForceCopy;
+  /** PAY-299: which EIN this W-2 shows; no key = the original (company/w2-ein.ts). Never in an API body. */
+  einDigest?: string;
 } & (W2BoxesCents | W2BoxesWithheld) &
   W2StateFields;
 
@@ -612,6 +616,7 @@ interface StatePlanContext {
 async function statePlanContext(
   db: Pick<Db, "select">,
   year: number,
+  ein: W2Ein,
 ): Promise<StatePlanContext | null> {
   if (year < STATE_BOXES_FROM_YEAR) return null;
   const runs = await loadW2StateRuns(db, year);
@@ -619,7 +624,7 @@ async function statePlanContext(
   for (const list of runs.values()) {
     for (const r of list) if (r.workState !== null) states.add(r.workState);
   }
-  const facts = await stateIdFacts(db, year, [...states]);
+  const facts = await stateIdFacts(db, year, [...states], ein);
   const stateIds: Record<string, StateIdSource | null> = {};
   const stateIdDigests: Record<string, string | null> = {};
   const released = await activeReleases(db, year, facts);
@@ -725,7 +730,7 @@ export async function w2StateLinesByEmployee(
 
 async function stateLinesIn(db: ReadDb, year: number): Promise<Map<number, W2FigureLine[]>> {
   const out = new Map<number, W2FigureLine[]>();
-  const ctx = await statePlanContext(db, year);
+  const ctx = await statePlanContext(db, year, await einOnW2s(db, year));
   if (ctx === null) return out;
   for (const [employeeId, sums] of await perEmployeeSums(db, year)) {
     let box1Cents: number;
@@ -762,7 +767,8 @@ async function figuresIn(db: ReadDb, year: number): Promise<W2Figures[]> {
   const employeeIds = [...byEmployee.keys()];
   if (employeeIds.length === 0) return [];
   const params = await ficaParams(db, year);
-  const ctx = await statePlanContext(db, year);
+  const ein = await einOnW2s(db, year);
+  const ctx = await statePlanContext(db, year, ein);
   const rows = await db
     .select({ id: employees.id, legalName: employees.legalName })
     .from(employees)
@@ -780,6 +786,7 @@ async function figuresIn(db: ReadDb, year: number): Promise<W2Figures[]> {
       employeeId,
       legalName: names.get(employeeId) ?? `#${employeeId}`,
       runCount: sums.runCount,
+      ...(ein.digest === null ? {} : { einDigest: ein.digest }),
       ...withStateLines(figuresFor(sums, params), ctx, employeeId),
     });
   }
@@ -1069,7 +1076,8 @@ export async function w2FiguresWithYearIssues(
 
 /**
  * Spec 24 (PAY-116) PR-3 R1/R4/R5: hold every W-2 whose PDF could not print
- * — an EIN that does not decrypt (ein_unreadable, any year) and, from
+ * — an EIN that does not decrypt or that nobody can name (ein_unreadable, any
+ * year; the EIN the year's W-2s show, PAY-299) and, from
  * STATE_BOXES_FROM_YEAR, a box 15 ID that does not decrypt
  * (state_id_unreadable) or does not fit the form (state_id_too_long). The
  * values are probed and discarded (company/state-ids.ts); the issues carry
@@ -1104,15 +1112,15 @@ async function withRenderChecks(
 ): Promise<W2Figures[]> {
   if (figures.length === 0) return figures;
   const key = fieldKey();
-  const [row] = await db.select({ ein: company.ein }).from(company).limit(1);
-  const einOk = einReadable(row?.ein, key);
+  const ein = await einOnW2s(db, year);
+  const einOk = !ein.unknown && einReadable(ein.stored, key);
   const states = numberedStates(figures.flatMap((f) => f.stateLines));
   // A year without a bundled form prints nothing (form_not_available): only
   // readability is checked then.
   const fits = (id: string) => !hasTemplate(year, "fw2") || stateIdFitsForm(year, id);
   const problems =
     year >= STATE_BOXES_FROM_YEAR
-      ? await probeStateIds(db, key, year, states, fits)
+      ? await probeStateIds(db, key, year, states, fits, ein)
       : new Map<string, never>();
   const pii = hasTemplate(year, "fw2")
     ? await probeEmployeePii(
@@ -1417,23 +1425,26 @@ function decryptEin(stored: string, key: string): string {
 /**
  * Company header for official IRS forms: legal name, decrypted EIN, address.
  * PR-3 R4: an EIN that does not decrypt throws EinUnreadableError (W-2/W-3
- * paths: 409 ein_unreadable).
+ * paths: 409 ein_unreadable). PAY-299: `shown` is the stored EIN of the W-2 or
+ * W-3 being printed; Forms 940 and 941 leave it out and print the one on file.
  */
 export async function employerBlock(
   db: Pick<Db, "select">,
   config: AppConfig,
+  shown?: { ein: string | null },
 ): Promise<{ legalName: string; ein: string | null; address: FormAddress | null }> {
   const rows = await db.select().from(company).limit(1);
   const row = rows[0];
+  const ein = shown ? shown.ein : row?.ein;
   return {
     legalName: row?.legalName ?? "Unknown",
-    ein: row?.ein ? decryptEin(row.ein, config.encryptionKey) : null,
+    ein: ein ? decryptEin(ein, config.encryptionKey) : null,
     address: asAddress(row?.address),
   };
 }
 
 /** What a W-2 PDF prints from: boxes 1-6 in cents, the state and local lines, the form count. */
-export interface W2PrintFigures extends W2BoxesCents {
+export interface W2PrintFigures extends W2BoxesCents, EinMark {
   formCount: number;
   stateLines: readonly {
     state: string;
@@ -1447,18 +1458,26 @@ export interface W2PrintFigures extends W2BoxesCents {
 
 /**
  * The box 15 ID of each state (decrypted, render time only; null = blank).
+ * `ein` is the stored EIN the W-2 shows, for the IL/NY default.
  * StateIdUnreadableError / EinUnreadableError when a value does not decrypt.
  */
-export type Box15Resolver = (states: readonly string[]) => Promise<Map<string, string | null>>;
+export type Box15Resolver = (
+  states: readonly string[],
+  ein: string | null,
+) => Promise<Map<string, string | null>>;
 
 /** The W-2's state and local lines as the PDF prints them (IDs decrypted by `box15`). */
 async function pdfLines(
   figures: W2PrintFigures,
   box15: Box15Resolver,
+  ein: string | null,
 ): Promise<{ stateLines: W2StateLineInput[]; localLines: W2LocalLineInput[] }> {
   // Render time only. A value that does not decrypt throws
   // StateIdUnreadableError / EinUnreadableError (409, never a 500).
-  const ids = await box15(figures.stateLines.map((l) => l.state));
+  const ids = await box15(
+    figures.stateLines.map((l) => l.state),
+    ein,
+  );
   return {
     stateLines: figures.stateLines.map((l) => ({
       state: l.state,
@@ -1517,8 +1536,8 @@ export async function w2InputWithBoxes(
   );
   if (opts.requireBundledForm && !hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
   const boxes = readableBoxes((await withRenderChecks(db, year, [figures]))[0] as W2Figures);
-  const input = await w2InputFromFigures(deps, employeeId, year, boxes, () =>
-    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines)),
+  const input = await w2InputFromFigures(deps, employeeId, year, boxes, (_states, stored) =>
+    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines), { stored }),
   );
   return { input, boxes };
 }
@@ -1526,9 +1545,12 @@ export async function w2InputWithBoxes(
 /**
  * PAY-223 (brief §5.3): the W-2 PDF input for `figures` — the current
  * figures (w2InputWithBoxes) or a frozen version's. Identity fields (box a
- * SSN, box e name, box f address, boxes b/c employer) come from current
- * data and are decrypted here, at render time only (D-1); box 15 comes from
- * `box15`. not_found when the employee row is gone.
+ * SSN, box e name, box f address, box c employer) come from current data and
+ * are decrypted here, at render time only (D-1); box 15 comes from `box15`.
+ * PAY-299: box b (and the IL/NY default) is the EIN the figures name, read
+ * once, so the PDF agrees with their hash even when the EIN changes meanwhile;
+ * W2EinUnknownError when nobody can tell which it is. not_found when the
+ * employee row is gone.
  */
 export async function w2InputFromFigures(
   deps: { db: Pick<Db, "select">; config: AppConfig },
@@ -1548,10 +1570,11 @@ export async function w2InputFromFigures(
   // Spec 24 (PAY-116) PR-4: a decrypt failure here (after the probe passed)
   // is a typed hold — AddressUnreadableError / SsnUnreadableError, 409.
   const boxFAddress = await w2EmployeeAddressAt(db, employeeId, year, config.encryptionKey);
+  const ein = await einOfFigures(db, year, figures.einDigest ?? null);
 
   return {
     taxYear: year,
-    employer: await employerBlock(db, config),
+    employer: await employerBlock(db, config, { ein }),
     employee: {
       legalName: employee.legalName,
       ssn: employee.taxId ? formatSsn(decryptSsn(employee.taxId, config.encryptionKey)) : null,
@@ -1560,7 +1583,7 @@ export async function w2InputFromFigures(
     // Box d control number = the employee ID (D5).
     controlNumber: String(employee.id),
     ...w2BoxStrings(figures),
-    ...(await pdfLines(figures, box15)),
+    ...(await pdfLines(figures, box15, ein)),
     formCount: figures.formCount,
   };
 }
@@ -1608,6 +1631,7 @@ async function w3StateInput(
   deps: Deps,
   year: number,
   figures: readonly ReadableW2Figures[],
+  ein: W2Ein,
 ): Promise<Partial<W3Input>> {
   const boxes = w3StateBoxes(sumStateLines(figures));
   const local = { box18LocalWages: null, box19LocalTax: null };
@@ -1623,7 +1647,7 @@ async function w3StateInput(
     };
   }
   const numbered = state === "X" ? [] : numberedStates(figures.flatMap((f) => f.stateLines));
-  const ids = await resolveStateIds(deps.db, deps.config.encryptionKey, year, numbered);
+  const ids = await resolveStateIds(deps.db, deps.config.encryptionKey, year, numbered, ein);
   return { ...boxes, box15StateId: ids.get(state) ?? null, ...local };
 }
 
@@ -1662,12 +1686,15 @@ export async function w3InputFor(
   if (unprintable.length > 0) throw new W2BlockedError(unprintable);
   const readable = readableFigures(checked);
   const totals = w3Totals(readable);
+  // One read for box e and box 15.
+  const ein = await einOnW2s(db, year);
+  if (ein.unknown) throw new W2BlockedError(["ein_unreadable"]);
   return {
     taxYear: year,
-    employer: await employerBlock(db, config),
+    employer: await employerBlock(db, config, { ein: ein.stored }),
     employeeCount: totals.employeeCount,
     ...w2BoxStrings(totals),
-    ...(year < STATE_BOXES_FROM_YEAR ? {} : await w3StateInput(deps, year, readable)),
+    ...(year < STATE_BOXES_FROM_YEAR ? {} : await w3StateInput(deps, year, readable, ein)),
   };
 }
 

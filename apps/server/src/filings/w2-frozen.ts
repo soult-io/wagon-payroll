@@ -9,10 +9,12 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
-import { currentEinDefaultId, decryptFrozenStateId } from "../company/state-ids.js";
+import type { W2Input } from "@payroll/documents";
+import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
+import { W2EinUnknownError } from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
-import type { Box15Resolver } from "./annual.js";
+import { type Box15Resolver, w2InputFromFigures } from "./annual.js";
 import { errorClass } from "./shared.js";
 import {
   type FrozenFigures,
@@ -158,26 +160,38 @@ export async function loadVerified(
 
 /**
  * Box 15 of a frozen version: the entered ID as posted (frozen ciphertext,
- * decrypted here), the current EIN digits for the IL/NY default, else blank.
+ * decrypted here), the version's own EIN for the IL/NY default, else blank.
  */
-export function frozenBox15(
-  deps: { db: ReadDb; config: AppConfig },
-  verified: VerifiedVersion,
-): Box15Resolver {
-  return async () => {
-    const key = deps.config.encryptionKey;
+function frozenBox15(verified: VerifiedVersion, key: string): Box15Resolver {
+  return async (_states, ein) => {
     const out = new Map<string, string | null>();
-    let ein: string | null | undefined;
     for (const l of verified.figures.stateLines) {
       if (l.stateIdSource === "entered") {
         out.set(l.state, decryptFrozenStateId(verified.box15[l.state] as string, key));
-      } else if (l.stateIdSource === "ein_default") {
-        if (ein === undefined) ein = await currentEinDefaultId(deps.db, key);
-        out.set(l.state, ein);
       } else {
-        out.set(l.state, null);
+        out.set(l.state, l.stateIdSource === "ein_default" ? einDefaultId(ein, key) : null);
       }
     }
     return out;
   };
+}
+
+/**
+ * The PDF input of a frozen version, with the EIN it was given with (PAY-299).
+ * VersionUnreadableError when nobody can tell which EIN that was: a copy with
+ * another one would not be what the employee received.
+ */
+export async function frozenW2Input(
+  deps: { db: ReadDb; config: AppConfig },
+  employeeId: number,
+  year: number,
+  verified: VerifiedVersion,
+): Promise<W2Input> {
+  const box15 = frozenBox15(verified, deps.config.encryptionKey);
+  try {
+    return await w2InputFromFigures(deps, employeeId, year, verified.figures, box15);
+  } catch (err) {
+    if (err instanceof W2EinUnknownError) throw new VersionUnreadableError();
+    throw err;
+  }
 }

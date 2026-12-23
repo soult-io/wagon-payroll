@@ -14,6 +14,7 @@ import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { w2FiledFigures, w2FurnishedFigures, w2Furnishings } from "@payroll/db";
 import { decryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
+import { einOnFile } from "./w2-ein.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -83,7 +84,7 @@ export async function findStoredCiphertext(
  * `fromYear` up to (not incl.) `untilYear`: true when the newest one that
  * shows it has it as an entered number, false when as the EIN default or when
  * none shows it. A copy with another number, a blank or an unreadable one
- * does not count. Newest by furnishing: a W-2 that goes back to earlier
+ * does not count, nor one on the default with an earlier EIN (PAY-299). Newest by furnishing: a W-2 that goes back to earlier
  * figures gets no new frozen row.
  */
 export async function givenAsEnteredNumber(
@@ -100,7 +101,8 @@ export async function givenAsEnteredNumber(
   const copies = await db
     .select({
       ciphertext: stateCiphertext(w2FurnishedFigures, stateCode),
-      einDefault: sql<boolean>`${w2FurnishedFigures.figures} @> ${einDefaultPattern}::jsonb`,
+      onDefault: sql<boolean>`${w2FurnishedFigures.figures} @> ${einDefaultPattern}::jsonb`,
+      einDigest: sql<string | null>`${w2FurnishedFigures.figures} ->> 'einDigest'`,
     })
     .from(w2Furnishings)
     .innerJoin(
@@ -119,6 +121,9 @@ export async function givenAsEnteredNumber(
       ),
     )
     .orderBy(desc(w2Furnishings.id));
-  const showsIt = copies.find((c) => c.einDefault || matches(c.ciphertext, key, plain));
-  return showsIt !== undefined && !showsIt.einDefault;
+  const current = await einOnFile(db);
+  const byDefault = (c: (typeof copies)[number]) =>
+    c.onDefault && !current.unknown && c.einDigest === current.digest;
+  const showsIt = copies.find((c) => byDefault(c) || matches(c.ciphertext, key, plain));
+  return showsIt !== undefined && !byDefault(showsIt);
 }

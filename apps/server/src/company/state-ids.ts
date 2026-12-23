@@ -20,7 +20,6 @@
  *   PAY-294: a number W-2s already show is saved without changing them.
  */
 
-import { createHash } from "node:crypto";
 import { and, asc, eq, gt, lte, desc, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
 import { EIN_DEFAULT_STATES } from "@payroll/shared";
@@ -28,6 +27,10 @@ import { decryptField, encryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 import { FILING_CLOSE_LOCK } from "../filings/shared.js";
 import { findStoredCiphertext, givenAsEnteredNumber, storesSameValue } from "./state-id-reuse.js";
+import { digestOf, einOnW2s, storedEin, type W2Ein } from "./w2-ein.js";
+
+/** The EIN a W-2 shows, as box 15 needs it. */
+type ShownEin = Pick<W2Ein, "stored" | "unknown">;
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -93,15 +96,6 @@ export function maskEinDefault(einStored: string, key: string): string {
   } catch {
     return MASK;
   }
-}
-
-/**
- * The company's stored (encrypted) EIN, or null when there is none. An empty
- * string is no EIN: the IL/NY default must never print blank digits. The one
- * place every box 15 path decides "has an EIN".
- */
-export function storedEin(value: string | null | undefined): string | null {
-  return value === undefined || value === null || value === "" ? null : value;
 }
 
 function isEinDefaultState(stateCode: string): boolean {
@@ -190,15 +184,19 @@ interface StoredBox15 {
  * One company read and one state-ID query: per state, the box 15 source for
  * a W-2 of `taxYear` (the row with the greatest from_tax_year ≤ the year;
  * else the IL/NY EIN default) and the stored value. Nothing is decrypted.
+ * PAY-299: the default is `ein`, the EIN the W-2s being read or printed show;
+ * without it, the year's (einOnW2s). An EIN nobody can name is still the
+ * default: the W-2 is held for it, its source does not change.
  */
 async function storedBox15(
   db: Pick<Db, "select">,
   taxYear: number,
   states: readonly string[],
+  shown?: ShownEin,
 ): Promise<Map<string, StoredBox15>> {
   const out = new Map<string, StoredBox15>();
   if (states.length === 0) return out;
-  const [owner] = await db.select({ id: company.id, ein: company.ein }).from(company).limit(1);
+  const [owner] = await db.select({ id: company.id }).from(company).limit(1);
   const rows = owner
     ? await db
         .select({
@@ -209,14 +207,14 @@ async function storedBox15(
         .from(companyStateIds)
         .where(eq(companyStateIds.companyId, owner.id))
     : [];
-  const ein = storedEin(owner?.ein);
+  const ein = shown ?? (await einOnW2s(db, taxYear));
   for (const state of new Set(states)) {
     const own = rows.filter((r) => r.stateCode === state);
     const source = stateIdSourceFor(
       state,
       taxYear,
       own.map((r) => r.fromTaxYear),
-      ein !== null,
+      ein.stored !== null || ein.unknown === true,
     );
     let stored: string | null = null;
     if (source === "entered") {
@@ -225,7 +223,7 @@ async function storedBox15(
         .reduce((a, b) => (b.fromTaxYear > a.fromTaxYear ? b : a));
       stored = current.stateId;
     } else if (source === "ein_default") {
-      stored = ein;
+      stored = ein.stored;
     }
     out.set(state, { source, stored });
   }
@@ -243,9 +241,10 @@ export async function resolveStateIds(
   key: string,
   taxYear: number,
   states: readonly string[],
+  ein: ShownEin,
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
-  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states)) {
+  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
     out.set(state, source !== null && stored !== null ? decryptBox15(stored, source, key) : null);
   }
   return out;
@@ -268,9 +267,10 @@ export async function probeStateIds(
   taxYear: number,
   states: readonly string[],
   fits: (plain: string) => boolean,
+  ein: ShownEin,
 ): Promise<Map<string, Box15Problem>> {
   const out = new Map<string, Box15Problem>();
-  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states)) {
+  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
     if (source === null || stored === null) continue;
     try {
       if (!fits(decryptBox15(stored, source, key))) out.set(state, "state_id_too_long");
@@ -310,13 +310,11 @@ export async function stateIdFacts(
   db: Pick<Db, "select">,
   taxYear: number,
   states: readonly string[],
+  ein?: ShownEin,
 ): Promise<Record<string, StateIdFact>> {
   const out: Record<string, StateIdFact> = {};
-  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states)) {
-    const digest =
-      source === "entered" && stored !== null
-        ? createHash("sha256").update(stored, "utf8").digest("hex")
-        : null;
+  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
+    const digest = source === "entered" && stored !== null ? digestOf(stored) : null;
     out[state] = { source, digest };
   }
   return out;
@@ -350,17 +348,11 @@ export function decryptFrozenStateId(stored: string, key: string): string {
 }
 
 /**
- * PAY-223 (D-2): the IL/NY EIN default box 15 prints on an earlier version —
- * the CURRENT EIN digits (as box b), or null when the company has no EIN.
- * EinUnreadableError on a decrypt failure.
+ * The IL/NY EIN default as box 15 prints it: the digits of the stored EIN the
+ * W-2 shows, null when it shows none. EinUnreadableError on a decrypt failure.
  */
-export async function currentEinDefaultId(
-  db: Pick<Db, "select">,
-  key: string,
-): Promise<string | null> {
-  const [owner] = await db.select({ ein: company.ein }).from(company).limit(1);
-  const ein = storedEin(owner?.ein);
-  return ein === null ? null : decryptBox15(ein, "ein_default", key);
+export function einDefaultId(stored: string | null, key: string): string | null {
+  return stored === null ? null : decryptBox15(stored, "ein_default", key);
 }
 
 /**
