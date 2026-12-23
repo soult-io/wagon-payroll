@@ -255,9 +255,8 @@ describe("(e) one year filed, the next one open", () => {
     await changeEin(env, EIN_A); // no W-2 given: company.ein only
     await allShow(id, null);
     expect(await copies(env, id)).toEqual([["admin_print", false, einHash(id, NY, null)]]);
-    // Reading taken, reported: "every W-2 prints the EIN its own figures name".
-    // By the letter of einByDigest(null) with an empty table this version would
-    // show the EIN added later, which this copy never had.
+    // Product Lead ruling 1: the version's digest equals the year's, so it
+    // prints the year's EIN (none), not the one added later.
     expect(await shownAt(env, versionD(id, 1))).toEqual(showing(null));
   });
 });
@@ -307,8 +306,7 @@ describe("(b) a year filed by an earlier release", () => {
   }
 
   it("the original could not be read and the filing kept no EIN: the W-2s are on hold, the list still answers", async () => {
-    // Reading taken, reported: ruling 4 with "the check probes the EIN of the
-    // year being printed". The literal einOnW2s would throw here.
+    // Product Lead ruling 2.
     const id = await noLogin(env, "Fil Ed", [...NY_2025, ...NY]);
     await filingRow(env, 2025, "filed");
     const ct = await changeEin(env, EIN_B);
@@ -328,6 +326,35 @@ describe("(b) a year filed by an earlier release", () => {
     }
     expect((await held(env, id))[0]).toBe(false); // 2026 prints the EIN on file
   });
+
+  it.each(["NY", "IL"])(
+    "2026 filed with a %s line on the default, no recorded EIN, unknown original: the line stays on the default, the W-2 is on hold for the EIN only",
+    async (state) => {
+      const id = await noLogin(env, "Fil Ed", [run("2026-03", st(state))]);
+      await givePaper(env, id);
+      const before = await w2Row(env, id);
+      await filingRow(env, 2026, "filed");
+      await onlyUnknownBefore(await changeEin(env, EIN_B));
+      const row = await w2Row(env, id); // throws unless the list answers 200
+      expect(row.stateLines).toMatchObject([{ state, stateIdSource: "ein_default" }]);
+      expect(row.stateLines).toEqual(before.stateLines);
+      const [blocked, issues] = await held(env, id);
+      expect(blocked).toBe(true);
+      expect(issues.filter((i) => i.startsWith("block"))).toEqual(["block ein_unreadable -"]);
+      expect(issues.join()).not.toContain("missing_state_id");
+      expect([row.corrected, row.correctionToFurnish]).toEqual([false, false]);
+      for (const url of [packet(id), copyD(id), w3Url()]) {
+        const res = await pdf(env, url);
+        expect([url, res.statusCode, res.json()]).toEqual([
+          url,
+          409,
+          { error: "w2_not_ready", issues: ["ein_unreadable"] },
+        ]);
+      }
+      await daily(env);
+      expect((await copies(env, id)).length).toBe(1);
+    },
+  );
 
   /** [unknown, recorded ct] with `ct` on file. */
   async function onlyUnknownBefore(ct: string): Promise<void> {

@@ -14,7 +14,6 @@
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { company, taxFilings, w2Eins, w2FiledFigures } from "@payroll/db";
-import { isEncrypted } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 
 type ReadDb = Pick<Db, "select">;
@@ -27,6 +26,18 @@ export interface W2Ein {
   stored: string | null;
   /** Nobody can tell which EIN it is: the W-2s are on hold (ein_unreadable). */
   unknown?: true;
+}
+
+/** The form encryptField writes, as the w2_eins check accepts it. */
+const CIPHERTEXT = /^enc:v1:[A-Za-z0-9_-]{50,}$/;
+
+/**
+ * The company's stored (encrypted) EIN, or null when there is none. An empty
+ * string is no EIN: the IL/NY default must never print blank digits. The one
+ * place every box 15 path decides "has an EIN".
+ */
+export function storedEin(value: string | null | undefined): string | null {
+  return value === undefined || value === null || value === "" ? null : value;
 }
 
 /** No stored EIN matches the figures. Fixed message: no value, digest or year. */
@@ -42,7 +53,7 @@ interface EinRow {
   ciphertext: string | null;
 }
 
-interface FiledEin {
+interface EinAsFiled {
   digest: string | null;
   status: string;
   ciphertext: string | null;
@@ -53,10 +64,11 @@ interface EinState {
   onFile: string | null;
   rows: EinRow[];
   /** null: the year is not filed. "none": filed, without figures as filed. */
-  filed: FiledEin | "none" | null;
+  filed: EinAsFiled | "none" | null;
 }
 
-function digestOf(stored: string): string {
+/** The mark of a stored value: SHA-256 hex of its ciphertext, never of plain text. */
+export function digestOf(stored: string): string {
   return createHash("sha256").update(stored, "utf8").digest("hex");
 }
 
@@ -80,10 +92,9 @@ async function readState(db: ReadDb, year: number | null): Promise<EinState> {
     .from(company)
     .limit(1);
   if (!row) return { onFile: null, rows: [], filed: null };
-  const asFiled = row.filed === null ? "none" : (JSON.parse(row.filed) as FiledEin);
+  const asFiled = row.filed === null ? "none" : (JSON.parse(row.filed) as EinAsFiled);
   return {
-    // An empty string is no EIN (storedEin in state-ids.ts).
-    onFile: row.onFile || null,
+    onFile: storedEin(row.onFile),
     rows: JSON.parse(row.rows) as EinRow[],
     filed: row.isFiled ? asFiled : null,
   };
@@ -98,7 +109,7 @@ function storedFor(state: EinState, digest: string | null): string | null {
     return original.ciphertext;
   }
   const known = [...state.rows.map((r) => r.ciphertext), state.onFile];
-  const match = known.find((ct) => ct !== null && digestOf(ct) === digest);
+  const match = known.find((ct) => ct !== null && CIPHERTEXT.test(ct) && digestOf(ct) === digest);
   if (!match) throw new W2EinUnknownError();
   return match;
 }
@@ -110,13 +121,12 @@ function onFileEin({ onFile, rows }: EinState): W2Ein {
     return { digest: null, stored: onFile };
   }
   // A digest of plain text could be reversed by trying every EIN: never hash one.
-  if (!isEncrypted(onFile)) return { digest: null, stored: null, unknown: true };
+  if (!CIPHERTEXT.test(onFile)) return { digest: null, stored: null, unknown: true };
   return { digest: digestOf(onFile), stored: onFile };
 }
 
-/** The EIN of the W-2s of `year`: as filed once the W-2/W-3 is marked filed, else the one on file. */
-export async function einOnW2s(db: ReadDb, year: number): Promise<W2Ein> {
-  const state = await readState(db, year);
+/** The EIN of the W-2s of the year `state` was read for. */
+function einOfYear(state: EinState): W2Ein {
   if (state.filed === null) return onFileEin(state);
   const filed = state.filed === "none" ? null : state.filed;
   const digest = filed?.digest ?? null;
@@ -130,9 +140,14 @@ export async function einOnW2s(db: ReadDb, year: number): Promise<W2Ein> {
   }
 }
 
-/** The mark of the EIN on file now, whatever is filed. */
-export async function currentEinDigest(db: ReadDb): Promise<string | null> {
-  return onFileEin(await readState(db, null)).digest;
+/** The EIN of the W-2s of `year`: as filed once the W-2/W-3 is marked filed, else the one on file. */
+export async function einOnW2s(db: ReadDb, year: number): Promise<W2Ein> {
+  return einOfYear(await readState(db, year));
+}
+
+/** The EIN on file now, whatever is filed. */
+export async function einOnFile(db: ReadDb): Promise<W2Ein> {
+  return onFileEin(await readState(db, null));
 }
 
 /** The stored EIN a digest names, or null for no EIN. W2EinUnknownError when nobody can tell. */
@@ -150,8 +165,9 @@ export async function einOfFigures(
   year: number,
   digest: string | null,
 ): Promise<string | null> {
-  const ofYear = await einOnW2s(db, year);
-  if (ofYear.digest !== digest) return einByDigest(db, digest);
-  if (ofYear.unknown) throw new W2EinUnknownError();
+  const state = await readState(db, year);
+  const ofYear = einOfYear(state);
+  // An unknown EIN of the year says nothing about a W-2 that names its own.
+  if (ofYear.digest !== digest || ofYear.unknown) return storedFor(state, digest);
   return ofYear.stored;
 }

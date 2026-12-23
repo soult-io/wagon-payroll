@@ -147,6 +147,19 @@ export async function changeEin(env: Env222, typed: string, q = query(env)): Pro
   return ct;
 }
 
+/**
+ * EINs on file that are not in the encrypted format (Product Lead ruling 5).
+ * The nine digits of the first two could be found by trying them all against
+ * a digest. The app reads the first one as if it were decrypted.
+ */
+export const NOT_ENCRYPTED = [
+  ["plain text", EIN_B],
+  ["plain digits", digits(EIN_B)],
+  ["the prefix and plain text", `enc:v1:${EIN_B}`],
+  ["the prefix and a short rest", `enc:v1:${"A".repeat(49)}`],
+  ["the prefix alone", "enc:v1:"],
+] as const;
+
 // ------------------------------------------------------------------ oracle
 
 export type Frozen299 = Frozen & { einDigest?: string };

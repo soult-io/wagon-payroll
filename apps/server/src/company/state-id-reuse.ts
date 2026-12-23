@@ -14,7 +14,7 @@ import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { w2FiledFigures, w2FurnishedFigures, w2Furnishings } from "@payroll/db";
 import { decryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
-import { currentEinDigest } from "./w2-ein.js";
+import { einOnFile } from "./w2-ein.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -121,8 +121,9 @@ export async function givenAsEnteredNumber(
       ),
     )
     .orderBy(desc(w2Furnishings.id));
-  const current = await currentEinDigest(db);
-  const byDefault = (c: (typeof copies)[number]) => c.onDefault && c.einDigest === current;
+  const current = await einOnFile(db);
+  const byDefault = (c: (typeof copies)[number]) =>
+    c.onDefault && !current.unknown && c.einDigest === current.digest;
   const showsIt = copies.find((c) => byDefault(c) || matches(c.ciphertext, key, plain));
   return showsIt !== undefined && !byDefault(showsIt);
 }

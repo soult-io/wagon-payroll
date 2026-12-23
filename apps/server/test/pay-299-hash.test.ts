@@ -65,11 +65,12 @@ const YEARS = [
 ] as const;
 
 describe.each(YEARS)("%s", (_n, year, figures, pinned) => {
-  it("guard: without the key the hash is byte-identical to 5fa4e21, also when it is undefined", async () => {
+  it("guard: without the key the hash is byte-identical to 5fa4e21, also when it is undefined or null", async () => {
     const hash = await hashFn();
     expect(hashOf(1, year, figures)).toBe(pinned); // the auditor's own hash agrees
     expect(hash(1, year, figures)).toBe(pinned);
     expect(hash(1, year, { ...figures, einDigest: undefined })).toBe(pinned);
+    expect(hash(1, year, { ...figures, einDigest: null })).toBe(pinned); // ruling 5
   });
 
   it("with the key the hash covers it", async () => {
@@ -111,7 +112,9 @@ describe("frozen figures", () => {
   it("guard: no key at all while the W-2 shows the original EIN", async () => {
     const frozen = await frozenFn();
     expect(frozen(V2)).toStrictEqual(V2);
-    expect(Object.keys(frozen({ ...V2, einDigest: undefined }))).not.toContain("einDigest");
+    for (const einDigest of [undefined, null]) {
+      expect(Object.keys(frozen({ ...V2, einDigest }))).not.toContain("einDigest");
+    }
   });
 
   it("the key is kept when present, and nothing else is let in", async () => {

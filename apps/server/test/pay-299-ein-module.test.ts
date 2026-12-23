@@ -23,6 +23,7 @@ import {
   type EinModule,
   einModule,
   type EinRow,
+  NOT_ENCRYPTED,
   reset299,
   storeCompanyEin,
   storeEinRows,
@@ -126,6 +127,25 @@ describe("einOnW2s, a year not marked filed: the EIN on file", () => {
         { digest: sha256(now), stored: now },
       ]).toContainEqual(run.result);
     }
+  });
+});
+
+describe.each(NOT_ENCRYPTED)("the EIN on file is %s", (_n, value) => {
+  it.each([
+    ["a recorded original", () => recorded(a)],
+    ["a missing original", () => MISSING],
+    ["an unknown original", () => UNKNOWN],
+  ])("%s: an open year names no digest and says the EIN is unknown", async (_name, original) => {
+    await state([original(), recorded(b)], value);
+    const got = await on();
+    expect(got).toMatchObject({ digest: null, unknown: true });
+    expect(JSON.stringify(got)).not.toContain(sha256(value));
+  });
+
+  it("no digest leads to it; the stored EINs still answer to theirs", async () => {
+    await state([recorded(a), recorded(b)], value);
+    await refused(sha256(value));
+    expect([await by(null), await by(sha256(b))]).toEqual([a, b]);
   });
 });
 

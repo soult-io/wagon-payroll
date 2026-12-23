@@ -21,8 +21,10 @@ import {
   EIN_B,
   einHash,
   givePaper,
+  NOT_ENCRYPTED,
   owed,
   reset299,
+  storeCompanyEin,
 } from "./pay-299-harness.js";
 import { enterStateId } from "./w2-state-harness.js";
 import { st } from "./w2-state-oracle.js";
@@ -109,6 +111,18 @@ describe.each(["NY", "IL"])("%s: the EIN on file is typed as the state's number"
     expect(await numbers()).toEqual([]);
     expect(await owed(env, dee)).toBe(false);
   });
+
+  it.each(NOT_ENCRYPTED)(
+    "the EIN on file is %s after a change: the newest copy, on the default with the old EIN, does not count, and the older copy with the number decides",
+    async (_n, value) => {
+      const { ct } = await giveEntered();
+      await give("Dee Fault");
+      await changeEin(env, EIN_B); // so w2_eins has rows
+      await storeCompanyEin(env, value);
+      expect(await type(digits(EIN_B))).toBe(false);
+      expect(await numbers()).toEqual([ct]);
+    },
+  );
 
   it("no copy shows the new EIN: the default applies, and the copies with the old one are corrected once", async () => {
     const dee = await give("Dee Fault");

@@ -20,7 +20,6 @@
  *   PAY-294: a number W-2s already show is saved without changing them.
  */
 
-import { createHash } from "node:crypto";
 import { and, asc, eq, gt, lte, desc, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
 import { EIN_DEFAULT_STATES } from "@payroll/shared";
@@ -28,7 +27,10 @@ import { decryptField, encryptField } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 import { FILING_CLOSE_LOCK } from "../filings/shared.js";
 import { findStoredCiphertext, givenAsEnteredNumber, storesSameValue } from "./state-id-reuse.js";
-import { einOnW2s, type W2Ein } from "./w2-ein.js";
+import { digestOf, einOnW2s, storedEin, type W2Ein } from "./w2-ein.js";
+
+/** The EIN a W-2 shows, as box 15 needs it. */
+type ShownEin = Pick<W2Ein, "stored" | "unknown">;
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -94,15 +96,6 @@ export function maskEinDefault(einStored: string, key: string): string {
   } catch {
     return MASK;
   }
-}
-
-/**
- * The company's stored (encrypted) EIN, or null when there is none. An empty
- * string is no EIN: the IL/NY default must never print blank digits. The one
- * place every box 15 path decides "has an EIN".
- */
-export function storedEin(value: string | null | undefined): string | null {
-  return value === undefined || value === null || value === "" ? null : value;
 }
 
 function isEinDefaultState(stateCode: string): boolean {
@@ -199,7 +192,7 @@ async function storedBox15(
   db: Pick<Db, "select">,
   taxYear: number,
   states: readonly string[],
-  shown?: W2Ein,
+  shown?: ShownEin,
 ): Promise<Map<string, StoredBox15>> {
   const out = new Map<string, StoredBox15>();
   if (states.length === 0) return out;
@@ -248,7 +241,7 @@ export async function resolveStateIds(
   key: string,
   taxYear: number,
   states: readonly string[],
-  ein?: W2Ein,
+  ein: ShownEin,
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
@@ -274,7 +267,7 @@ export async function probeStateIds(
   taxYear: number,
   states: readonly string[],
   fits: (plain: string) => boolean,
-  ein?: W2Ein,
+  ein: ShownEin,
 ): Promise<Map<string, Box15Problem>> {
   const out = new Map<string, Box15Problem>();
   for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
@@ -317,14 +310,11 @@ export async function stateIdFacts(
   db: Pick<Db, "select">,
   taxYear: number,
   states: readonly string[],
-  ein?: W2Ein,
+  ein?: ShownEin,
 ): Promise<Record<string, StateIdFact>> {
   const out: Record<string, StateIdFact> = {};
   for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
-    const digest =
-      source === "entered" && stored !== null
-        ? createHash("sha256").update(stored, "utf8").digest("hex")
-        : null;
+    const digest = source === "entered" && stored !== null ? digestOf(stored) : null;
     out[state] = { source, digest };
   }
   return out;

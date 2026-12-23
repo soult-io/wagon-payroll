@@ -1536,12 +1536,8 @@ export async function w2InputWithBoxes(
   );
   if (opts.requireBundledForm && !hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
   const boxes = readableBoxes((await withRenderChecks(db, year, [figures]))[0] as W2Figures);
-  const { einDigest = null } = boxes;
   const input = await w2InputFromFigures(deps, employeeId, year, boxes, (_states, stored) =>
-    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines), {
-      digest: einDigest,
-      stored,
-    }),
+    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines), { stored }),
   );
   return { input, boxes };
 }

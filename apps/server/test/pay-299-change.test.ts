@@ -17,9 +17,11 @@ import {
   CA_ID,
   caRun,
   ciphertext,
+  copyD,
   filingRow,
   held,
   mails,
+  markFiled,
   noLogin,
   online,
   openFiling,
@@ -58,6 +60,7 @@ import {
   hashOf,
   myW2,
   newestFrozen,
+  NOT_ENCRYPTED,
   owed,
   reset299,
   shownAt,
@@ -439,6 +442,111 @@ describe("(b) data from the previous release", () => {
       ],
     ]);
   });
+});
+
+describe("(b) the EIN on file is not in the encrypted format after a change", () => {
+  /** Rows of every table that keeps a W-2, a digest or a mail. */
+  const kept = async () => {
+    const out: string[] = [];
+    for (const t of [
+      "w2_furnishings",
+      "w2_furnished_figures",
+      "w2_filed_figures",
+      ...(await tableOf("w2_eins")),
+      "email_outbox",
+    ]) {
+      out.push(JSON.stringify((await env.t.pglite.query(`SELECT * FROM ${t} ORDER BY id`)).rows));
+    }
+    return out;
+  };
+  const tableOf = async (t: string) => {
+    const sql = "SELECT to_regclass($1)::text AS t";
+    const { rows } = await env.t.pglite.query<{ t: string | null }>(sql, [`public.${t}`]);
+    return rows[0]?.t ? [t] : [];
+  };
+
+  it.each(NOT_ENCRYPTED)(
+    "%s: open years are on hold, every PDF and record is refused, nothing is written or digested, earlier versions still print",
+    async (_n, value) => {
+      const g = await giveOut([run("2025-03", st("NY")), ...NY]);
+      const [onl, pap] = [g.onl.employeeId, g.pap.employeeId];
+      await givePaper(env, pap, 2025);
+      const nell = await noLogin(env, "Nell New", NY);
+      await changeEin(env, EIN_B);
+      await daily(env);
+      const b = (await companyEin(env)) as string;
+      const filing = await filingId();
+      await storeCompanyEin(env, value);
+      const before = await kept();
+
+      for (const [id, year] of [
+        [onl, 2026],
+        [pap, 2025],
+        [pap, 2026],
+        [nell, 2026],
+      ] as const) {
+        const row = await w2Row(env, id, year);
+        const issues = row.issues as { code: string; severity: string }[];
+        const blocks = issues.filter((i) => i.severity === "block").map((i) => i.code);
+        expect([id, year, row.blocked, blocks]).toEqual([id, year, true, ["ein_unreadable"]]);
+        expect([row.corrected, row.correctionToFurnish]).toEqual([false, false]);
+        // The line keeps its source: the W-2 is held for the EIN, not for a state number.
+        const sources = (row.stateLines as { stateIdSource: unknown }[]).map(
+          (l) => l.stateIdSource,
+        );
+        expect(sources).toEqual(year < 2026 ? [] : ["ein_default"]);
+        for (const url of [packet(id, year), copyD(id, year), w3Url(year)]) {
+          const res = await pdf(env, url);
+          expect([url, res.statusCode, res.json()]).toEqual([
+            url,
+            409,
+            { error: "w2_not_ready", issues: ["ein_unreadable"] },
+          ]);
+        }
+        const given = await env.t.app.inject({
+          method: "POST",
+          url: `/api/admin/annual-forms/w2/${id}/furnished-on-paper?year=${year}`,
+          headers: env.admin,
+        });
+        expect(given.statusCode).toBe(409);
+      }
+      expect((await pdf(env, myW2(), g.onl.session)).statusCode).toBe(409);
+      expect((await markFiled(env, filing)).statusCode).toBe(409);
+
+      expect(await shownAt(env, versionD(onl, 1))).toEqual(showing(EIN_A, D));
+      expect(await shownAt(env, versionD(onl, 2))).toEqual(showing(EIN_B, D));
+      expect(await shownAt(env, myW2(1), g.onl.session)).toEqual(showing(EIN_A, D));
+      expect(await shownAt(env, myW2(2), g.onl.session)).toEqual(
+        showing(EIN_B, { ...D, corrected: true }),
+      );
+      expect(await shownAt(env, versionD(pap, 1, 2025))).toEqual(showing(EIN_A));
+
+      const mailed =
+        "SELECT 1 FROM email_outbox WHERE event_type IN ('w2_changed', 'w2_available')";
+      const count = async () => (await env.t.pglite.query(mailed)).rows.length;
+      const n = await count();
+      await daily(env);
+      expect(await count()).toBe(n);
+      const after = await kept();
+      // Only an admin warning about the hold may be added to the outbox.
+      expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+      expect(after.join()).not.toContain(sha256(value));
+
+      // The stored EIN is back: the copies stand as they were.
+      await storeCompanyEin(env, b);
+      await daily(env);
+      expect((await copies(env, onl)).length).toBe(2);
+      expect([await owed(env, onl), await owed(env, pap)]).toEqual([false, true]);
+    },
+  );
+
+  /** The open 2026 W-2/W-3 (the daily step may have made it). */
+  async function filingId(): Promise<number> {
+    const { rows } = await env.t.pglite.query<{ id: number }>(
+      "SELECT id FROM tax_filings WHERE form_type = 'w2_w3' AND year = 2026",
+    );
+    return rows[0]?.id ?? filingRow(env);
+  }
 });
 
 describe("(d) amounts and the EIN change before one daily step", () => {

@@ -12,9 +12,10 @@
  *   admin counts every method (D-8). kind, postedOn (company-local date) and
  *   the CORRECTED mark come from that first row (D-F2).
  * - A version renders from its FROZEN figures (D-1: the hash input only);
- *   identity fields (SSN, name, address, EIN) come from current data at
- *   render time; box 15 from the frozen entered-ID ciphertext (OD-3 A,
- *   decrypted here only), the current EIN (IL/NY default, D-2), or blank.
+ *   identity fields (SSN, name, address) come from current data at render
+ *   time. PAY-299: the EIN (box b, and box 15 for the IL/NY default) is the
+ *   one the version was given with (company/w2-ein.ts). Box 15 is else the
+ *   frozen entered-ID ciphertext (OD-3 A, decrypted here only), or blank.
  * - Read-time integrity check: the frozen figures must re-hash to their key
  *   and each entered line's ciphertext must match its digest; otherwise the
  *   version is refused and one fixed line is logged (error class only).
