@@ -16,7 +16,9 @@
  * plus formCount and the state lines (v2, Spec 24 PR-2 brief §4, from
  * 2026); it never leaves the database. No state ID VALUE enters any hash:
  * v2 covers what box 15 prints by its source and, for an entered ID, the
- * SHA-256 of the stored ciphertext (PR-3 R3).
+ * SHA-256 of the stored ciphertext (PR-3 R3). PAY-299: both versions cover
+ * the EIN the W-2 shows by `einDigest` (company/w2-ein.ts), a key that is
+ * absent while it is the original EIN, so every earlier hash stands.
  */
 
 import { createHash } from "node:crypto";
@@ -45,8 +47,22 @@ export function hashVersionFor(taxYear: number): 1 | 2 {
   return taxYear >= STATE_BOXES_FROM_YEAR ? 2 : 1;
 }
 
+/** The mark of the EIN a W-2 shows; no key (or null) = the original EIN. */
+export interface EinMark {
+  einDigest?: string | null | undefined;
+}
+
+/** `{ einDigest }` when the figures carry one, else nothing. Fixed TypeError on a malformed one. */
+function einMark({ einDigest }: EinMark): { einDigest?: string } {
+  if (einDigest === undefined || einDigest === null) return {};
+  if (typeof einDigest !== "string" || !/^[0-9a-f]{64}$/.test(einDigest)) {
+    throw new TypeError("W-2 figures: malformed EIN digest");
+  }
+  return { einDigest };
+}
+
 /** The figures a furnishing hash covers (W2Figures with printable boxes). */
-export interface W2HashFigures extends W2BoxesCents {
+export interface W2HashFigures extends W2BoxesCents, EinMark {
   formCount: number;
   stateLines: readonly {
     state: string;
@@ -76,7 +92,11 @@ const BOX_KEYS = [
  * never leaves the database (no API body, no log); a keyed HMAC is a later
  * change with its own hash_version.
  */
-export function w2BoxesHash(employeeId: number, taxYear: number, boxes: W2BoxesCents): string {
+export function w2BoxesHash(
+  employeeId: number,
+  taxYear: number,
+  boxes: W2BoxesCents & EinMark,
+): string {
   for (const key of BOX_KEYS) {
     if (!Number.isSafeInteger(boxes[key])) {
       throw new TypeError("w2BoxesHash: boxes must be integer cents");
@@ -92,6 +112,7 @@ export function w2BoxesHash(employeeId: number, taxYear: number, boxes: W2BoxesC
     box4: boxes.box4Cents,
     box5: boxes.box5Cents,
     box6: boxes.box6Cents,
+    ...einMark(boxes),
   });
 }
 
@@ -155,6 +176,7 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
     box5: int(figures.box5Cents),
     box6: int(figures.box6Cents),
     formCount: int(figures.formCount),
+    ...einMark(figures),
     stateLines,
     // Spec 24 emits no local lines; PAY-171 extends the canonical object.
     localLines: [],
@@ -375,6 +397,8 @@ export interface FrozenFigures {
   stateLines: FrozenStateLine[];
   /** Spec 24 emits no local lines (PAY-171 extends the hash and this together). */
   localLines: never[];
+  /** PAY-299: absent = the original EIN. */
+  einDigest?: string;
 }
 
 /** Fixed-message TypeError for frozenFigures: never echoes the offending value. */
@@ -412,6 +436,7 @@ export function frozenFigures(f: W2HashFigures): FrozenFigures {
     box5Cents: frozenInt(f.box5Cents),
     box6Cents: frozenInt(f.box6Cents),
     formCount: frozenInt(f.formCount),
+    ...einMark(f),
     stateLines: f.stateLines.map((l) => {
       if (typeof l.state !== "string") throw notFrozenCents();
       return {
@@ -492,7 +517,12 @@ export async function frozenColumns(
 }> {
   const hashVersion = hashVersionFor(taxYear);
   if (hashVersion === 1) {
-    const figures = frozenFigures({ ...boxesOf(source), formCount: 1, stateLines: [] });
+    const figures = frozenFigures({
+      ...boxesOf(source),
+      ...einMark(source),
+      formCount: 1,
+      stateLines: [],
+    });
     return { hashVersion, figures, box15Ciphertexts: null };
   }
   const figures = frozenFigures(source);

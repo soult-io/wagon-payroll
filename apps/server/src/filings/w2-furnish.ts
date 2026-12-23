@@ -48,7 +48,6 @@ import {
   type W2Figures,
   w2AvailableOn,
   w2FiguresForYear,
-  w2InputFromFigures,
   w2InputWithBoxes,
   w2StateLinesByEmployee,
 } from "./annual.js";
@@ -70,7 +69,7 @@ import {
   w2FiguresHash,
 } from "./w2-furnish-core.js";
 import {
-  frozenBox15,
+  frozenW2Input,
   loadVerified,
   VersionNotAvailableError,
   VersionUnreadableError,
@@ -237,8 +236,7 @@ async function inForceInput(
       hashVersion: hashVersionFor(year),
       boxesHash: inForce.boxesHash,
     });
-    const box15 = frozenBox15(deps, verified);
-    return await w2InputFromFigures(deps, employeeId, year, verified.figures, box15);
+    return await frozenW2Input(deps, employeeId, year, verified);
   } catch (err) {
     if (err instanceof VersionNotAvailableError || err instanceof VersionUnreadableError) {
       throw new W2BlockedError([]);

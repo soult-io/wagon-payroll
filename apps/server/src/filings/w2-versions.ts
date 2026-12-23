@@ -35,11 +35,10 @@ import {
   isW2Blocked,
   type W2Figures,
   w2AvailableOn,
-  w2InputFromFigures,
 } from "./annual.js";
 import { FilingServiceError } from "./shared.js";
 import { onlineW2Windows } from "./w2-consent.js";
-import { frozenBox15, loadVerified, VersionNotAvailableError } from "./w2-frozen.js";
+import { frozenW2Input, loadVerified, VersionNotAvailableError } from "./w2-frozen.js";
 import {
   type CopyFigures,
   copyHash,
@@ -296,13 +295,7 @@ export async function renderMyW2Version(
     if (!v?.frozen) throw new VersionNotAvailableError();
     const verified = await loadVerified(tx, employeeId, year, v);
     const txDeps = { db: tx, config: deps.config };
-    const input = await w2InputFromFigures(
-      txDeps,
-      employeeId,
-      year,
-      verified.figures,
-      frozenBox15(txDeps, verified),
-    );
+    const input = await frozenW2Input(txDeps, employeeId, year, verified);
     return renderW2EmployeePacket(input, { corrected: v.corrected });
   });
 }
@@ -323,13 +316,7 @@ export async function renderW2VersionCopyD(
   const v = (await allVersions(deps.db, employeeId, year, deps.config.appTz))[n - 1];
   if (!v?.frozen) throw new VersionNotAvailableError();
   const verified = await loadVerified(deps.db, employeeId, year, v);
-  const input = await w2InputFromFigures(
-    deps,
-    employeeId,
-    year,
-    verified.figures,
-    frozenBox15(deps, verified),
-  );
+  const input = await frozenW2Input(deps, employeeId, year, verified);
   return renderW2AdminCopyD(input);
 }
 
