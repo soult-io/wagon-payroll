@@ -564,7 +564,7 @@ describe("recording the filing", () => {
     [
       "a missing state number",
       ["missing_state_id"],
-      "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, even if that page says we're using your EIN for New York or Illinois. Then mark the form as filed. If it's only your EIN, or there's no number, contact support.",
+      "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, even if that page says we're using your EIN for New York or Illinois. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed. If it's only your EIN, or there's no number, contact support.",
     ],
     ["an unreadable SSN first", ["missing_state_id", "ssn_unreadable"], "Social Security number"],
     ["an unreadable EIN first", ["missing_state_id", "ein_unreadable"], "EIN"],
@@ -604,8 +604,11 @@ describe("page wiring, read from the source", () => {
   const view = () => src("views/admin/AdminConfigView.vue");
   const dialog = () => src("components/EinChangeDialog.vue");
   const stateNumbers = () => src("components/StateTaxAccountNumbers.vue");
-  const template = (source: string) =>
-    source.slice(source.indexOf("<template>")).replace(/<!--.*?-->/g, "");
+  /** The template without its comments. */
+  const template = (source: string) => {
+    const [first, ...rest] = source.slice(source.indexOf("<template>")).split("<!--");
+    return [first, ...rest.map((part) => part.slice(part.indexOf("-->") + 3))].join("");
+  };
   const found = (source: string, pattern: RegExp) => source.match(pattern)?.[1] ?? "(not found)";
   /** From a function's definition to the next one. */
   const body = (source: string, name: string) =>

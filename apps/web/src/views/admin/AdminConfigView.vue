@@ -506,6 +506,7 @@ async function loadCompany({ keepForm = false } = {}): Promise<boolean> {
     };
     return true;
   } catch (err) {
+    if (turn !== companyTurn) return true;
     notify.error(err, "Could not load company profile");
     return false;
   } finally {
@@ -577,10 +578,14 @@ async function putCompany(payload: CompanyPayload) {
       fromDialog: false,
     });
   } catch (err) {
-    if (turn !== companyTurn) return;
     const refusal = err instanceof ApiError ? einRefusal(err) : null;
     if (!refusal) {
       notify.error(err, "Could not save company profile");
+      return;
+    }
+    // The page was left: no dialog can open.
+    if (turn !== companyTurn) {
+      notify.error(new Error("Nothing was saved."), "Could not save company profile");
       return;
     }
     einAsk.value = { state: refusal, payload };

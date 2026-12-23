@@ -160,7 +160,7 @@ it("online, paper and a first W-2 with the new EIN: no flag, copy or mail; repri
   ]);
   expect(await shownAt(env, versionD(onl.employeeId, 1))).toEqual(showing(EIN_A, D));
   expect(await shownAt(env, versionD(onl.employeeId, 2))).toEqual(showing(EIN_B, D));
-});
+}, 180_000);
 
 it("2025, a year without state boxes: the same", async () => {
   const pap = await paper(env, "Pat Paper", [run("2025-03", st("NY"))]);

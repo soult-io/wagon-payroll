@@ -343,7 +343,7 @@ export const EIN_UNSURE_TEXT =
 
 /** The same, when the profile could not be read again either. */
 export const EIN_UNSURE_RELOAD_TEXT =
-  "We can't tell whether your changes were saved. Reload this page, then check the current EIN under the EIN field before you try again.";
+  "We can't tell whether your changes were saved. Reload this page, open the Company tab, then check the current EIN under the EIN field before you try again.";
 
 // ------------------------------------------------------- after a save or not
 

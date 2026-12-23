@@ -248,10 +248,66 @@ test("no answer, and the profile can't be read again: the note asks to reload th
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
       page.getByText(
-        "We can't tell whether your changes were saved. Reload this page, then check the current EIN under the EIN field before you try again.",
+        "We can't tell whether your changes were saved. Reload this page, open the Company tab, then check the current EIN under the EIN field before you try again.",
       ),
     ).toBeVisible();
     await expect(page.locator("#ein")).toHaveValue(EIN);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the page was left before the refusal: a message says that nothing was saved", async ({
+  browser,
+}) => {
+  const { page } = await openCompany(browser, []);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/admin/company", async (route) => {
+    await held;
+    await route.fulfill(refused as { status: number; json: unknown });
+  });
+  try {
+    await page.locator("#ein").fill(EIN);
+    await saveButton(page).click();
+    await page.getByRole("link", { name: "Employees" }).first().click();
+    await expect(page).toHaveURL(/\/admin\/employees/);
+    answer();
+    await expect(page.getByText("Nothing was saved.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("an answer that is older than a newer save is dropped", async ({ browser }) => {
+  const { page, server } = await openCompany(browser, [refused, saved()]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    const dialog = await saveEin(page);
+    await page.route("**/api/admin/company", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await held;
+      await route.fulfill({ json: { company: profile({ einMasked: MASK }) } });
+    });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await saveButton(page).click();
+    await expect(page.locator("#einHelp1")).toContainText(NEW_MASK);
+    const late = page.waitForResponse(
+      (r) => r.url().endsWith("/api/admin/company") && r.request().method() === "GET",
+    );
+    release();
+    await (await late).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+    await expect(page.locator("#einHelp1")).toContainText(NEW_MASK);
+    await expect(page.getByText("Nothing was saved")).toHaveCount(0);
+    expect(server.mask).toBe(NEW_MASK);
   } finally {
     await page.close();
   }
