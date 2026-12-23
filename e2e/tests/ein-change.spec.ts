@@ -1,0 +1,242 @@
+/**
+ * PAY-299 part 2: the dialog for a changed company EIN, in a real browser. The
+ * profile API is answered here, so no test depends on W-2s being given out and
+ * nothing is saved. Strings: apps/server/test/pay-299b-web.test.ts.
+ */
+
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { LIVE_QA, loadEphemeralState, newAuthedPage } from "./qa.js";
+
+const EIN = "00-1234567";
+const MASK = "••••4321";
+const NEW_MASK = "••••4567";
+const TITLE = "Why are you changing your EIN?";
+const TYPED_WRONG = "The old number was typed wrong";
+const GIVEN = [{ taxYear: 2026, employees: 3, filed: false }];
+
+type Answer = { status: number; json: unknown } | "offline";
+
+const profile = (over = {}) => ({
+  id: 1,
+  legalName: "Example Co",
+  einMasked: MASK,
+  address: { line1: "1 Main St", city: "Springfield", state: "IL", zip: "62701", country: "US" },
+  einStatus: "readable",
+  w2sGiven: GIVEN,
+  ...over,
+});
+const refused: Answer = {
+  status: 409,
+  json: { error: "ein_reason_required", einStatus: "readable", w2sGiven: GIVEN },
+};
+const saved = (einChanged = true): Answer => ({
+  status: 200,
+  json: { company: profile({ einMasked: NEW_MASK }), einChanged },
+});
+
+/** Opens the Company tab; each PUT takes the next answer. */
+async function openCompany(browser: Browser, answers: Answer[]) {
+  test.skip(LIVE_QA, "live QA is read-only (spec 14 §3)");
+  const user = loadEphemeralState()?.admin;
+  test.skip(!user, "ephemeral state missing — run the journeys first");
+  if (!user) throw new Error("unreachable");
+  const page = await newAuthedPage(browser, user);
+  const sent: Record<string, unknown>[] = [];
+  let mask = MASK;
+  await page.route("**/api/admin/company", async (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { company: profile({ einMasked: mask }) } });
+    }
+    sent.push(route.request().postDataJSON());
+    const answer = answers.shift();
+    if (!answer || answer === "offline") return route.abort();
+    if (answer.status === 200) mask = NEW_MASK;
+    return route.fulfill(answer);
+  });
+  await page.route("**/api/admin/company/state-ids", (route) =>
+    route.fulfill({
+      json: {
+        stateIds: [],
+        defaults: [{ stateCode: "IL", idMasked: mask, source: "ein_default" }],
+        needed: [],
+        furnished: [],
+        furnishedBlank: [],
+        unreadable: [],
+      },
+    }),
+  );
+  await page.goto("/admin/config");
+  await page.getByRole("tab", { name: "Company" }).click();
+  await expect(page.locator("#legalName")).toHaveValue("Example Co");
+  return { page, sent };
+}
+
+const saveButton = (page: Page) => page.getByRole("button", { name: "Save company profile" });
+
+async function saveEin(page: Page) {
+  await page.locator("#ein").fill(EIN);
+  await saveButton(page).click();
+  const dialog = page.getByRole("dialog");
+  // PrimeVue moves focus to the title again when the opening animation ends.
+  await expect(dialog).not.toHaveClass(/p-dialog-enter-active/);
+  await expect(dialog.getByRole("heading", { name: TITLE })).toBeFocused();
+  return dialog;
+}
+
+test("typed wrong: keyboard, the reason, the new mask, and focus back on Save", async ({
+  browser,
+}) => {
+  const { page, sent } = await openCompany(browser, [refused, saved()]);
+  try {
+    await page.locator("#stateIdValue").fill("00000417");
+    const dialog = await saveEin(page);
+    const radios = dialog.getByRole("radio");
+    await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: /^(Save|Keep)/ })).toHaveCount(0);
+
+    await radios.first().focus();
+    await expect(radios.first()).not.toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(radios.first()).toBeChecked();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(radios.nth(1)).toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Keep the current EIN" })).toBeVisible();
+    await page.keyboard.press("ArrowUp");
+    await expect(radios.first()).toBeFocused();
+    expect(sent).toHaveLength(1);
+    for (const digits of ["1234567", "4321"]) await expect(dialog).not.toContainText(digits);
+
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(saveButton(page)).toBeFocused();
+    expect(sent[1]).toEqual({ ...sent[0], einChangeReason: "typed_wrong" });
+    await expect(page.locator("#ein")).toHaveValue("");
+    await expect(page.locator("#einHelp1")).toContainText(NEW_MASK);
+    await expect(page.getByTestId("state-id-default")).toContainText(NEW_MASK);
+    await expect(page.locator("#stateIdValue")).toHaveValue("00000417");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Escape keeps what was typed; Keep clears only the EIN", async ({ browser }) => {
+  const { page, sent } = await openCompany(browser, [refused, refused]);
+  try {
+    await page.locator("#legalName").fill("Example Company");
+    let dialog = await saveEin(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(saveButton(page)).toBeFocused();
+    await expect(page.locator("#ein")).toHaveValue(EIN);
+    await expect(page.getByText("Everything you typed is still here.")).toBeVisible();
+
+    dialog = await saveEin(page);
+    await dialog.getByText("We got a new EIN, or the business changed").click();
+    await dialog.getByRole("button", { name: "Keep the current EIN" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(saveButton(page)).toBeFocused();
+    await expect(page.locator("#ein")).toHaveValue("");
+    await expect(page.locator("#legalName")).toHaveValue("Example Company");
+    const note = page.getByText("Your other changes aren't saved yet.");
+    await expect(note).toBeVisible();
+    await page.locator("#legalName").fill("Example Co");
+    await expect(note).toBeHidden();
+    expect(sent).toHaveLength(2);
+  } finally {
+    await page.close();
+  }
+});
+
+test("no answer: the error takes focus, and a retry that finds it saved says so", async ({
+  browser,
+}) => {
+  const { page } = await openCompany(browser, [refused, "offline", saved(false)]);
+  try {
+    const dialog = await saveEin(page);
+    await dialog.getByText(TYPED_WRONG).click();
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog.getByTestId("ein-error")).toBeFocused();
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Everyone whose W-2 shows a different EIN")).toBeVisible();
+    await expect(page.getByText("No W-2s were corrected")).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("no answer, then Cancel: the page keeps the EIN and shows what is on file", async ({
+  browser,
+}) => {
+  const { page } = await openCompany(browser, [refused, "offline"]);
+  try {
+    const dialog = await saveEin(page);
+    await dialog.getByText(TYPED_WRONG).click();
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog.getByTestId("ein-error")).toBeFocused();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("We can't tell whether your changes were saved.")).toBeVisible();
+    await expect(page.locator("#ein")).toHaveValue(EIN);
+    await expect(saveButton(page)).toBeFocused();
+  } finally {
+    await page.close();
+  }
+});
+
+test("refused again with another EIN status: the dialog and the reason follow the new answer", async ({
+  browser,
+}) => {
+  const missing = {
+    status: 409,
+    json: { error: "ein_reason_required", einStatus: "missing", w2sGiven: GIVEN },
+  };
+  const { page, sent } = await openCompany(browser, [refused, missing, saved()]);
+  try {
+    const dialog = await saveEin(page);
+    await dialog.getByText(TYPED_WRONG).click();
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog.getByTestId("ein-error")).toBeFocused();
+    await expect(
+      dialog.getByRole("heading", { name: "Add your EIN to W-2s already given out?" }),
+    ).toBeVisible();
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent.map((s) => s["einChangeReason"])).toEqual([
+      undefined,
+      "typed_wrong",
+      "not_on_file",
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
+for (const width of [375, 320]) {
+  test(`${width} px: nothing scrolls sideways, buttons stacked with Save on top`, async ({
+    browser,
+  }) => {
+    const { page } = await openCompany(browser, [refused]);
+    try {
+      await page.setViewportSize({ width, height: 640 });
+      const dialog = await saveEin(page);
+      await dialog.getByText(TYPED_WRONG).click();
+      await expect(dialog.getByText("Did you already file your 2026 W-2s")).toBeInViewport();
+      const overflow = await dialog.evaluate((el) =>
+        [el, ...Array.from(el.querySelectorAll(".p-dialog-content, .p-dialog-footer"))].some(
+          (e) => e.scrollWidth > e.clientWidth,
+        ),
+      );
+      expect(overflow).toBe(false);
+      const save = await dialog.getByRole("button", { name: /^Save and/ }).boundingBox();
+      const cancel = await dialog.getByRole("button", { name: "Cancel" }).boundingBox();
+      if (!save || !cancel) throw new Error("buttons not shown");
+      expect(save.y + save.height).toBeLessThanOrEqual(cancel.y);
+      expect(save.width).toBe(cancel.width);
+      expect(Math.min(save.height, cancel.height)).toBeGreaterThanOrEqual(44);
+    } finally {
+      await page.close();
+    }
+  });
+}
