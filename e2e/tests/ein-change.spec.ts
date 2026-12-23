@@ -42,22 +42,23 @@ async function openCompany(browser: Browser, answers: Answer[]) {
   if (!user) throw new Error("unreachable");
   const page = await newAuthedPage(browser, user);
   const sent: Record<string, unknown>[] = [];
-  let mask = MASK;
+  // What is on file; a test may change it, as another save would.
+  const server = { mask: MASK };
   await page.route("**/api/admin/company", async (route) => {
     if (route.request().method() === "GET") {
-      return route.fulfill({ json: { company: profile({ einMasked: mask }) } });
+      return route.fulfill({ json: { company: profile({ einMasked: server.mask }) } });
     }
     sent.push(route.request().postDataJSON());
     const answer = answers.shift();
     if (!answer || answer === "offline") return route.abort();
-    if (answer.status === 200) mask = NEW_MASK;
+    if (answer.status === 200) server.mask = NEW_MASK;
     return route.fulfill(answer);
   });
   await page.route("**/api/admin/company/state-ids", (route) =>
     route.fulfill({
       json: {
         stateIds: [],
-        defaults: [{ stateCode: "IL", idMasked: mask, source: "ein_default" }],
+        defaults: [{ stateCode: "IL", idMasked: server.mask, source: "ein_default" }],
         needed: [],
         furnished: [],
         furnishedBlank: [],
@@ -68,7 +69,7 @@ async function openCompany(browser: Browser, answers: Answer[]) {
   await page.goto("/admin/config");
   await page.getByRole("tab", { name: "Company" }).click();
   await expect(page.locator("#legalName")).toHaveValue("Example Co");
-  return { page, sent };
+  return { page, sent, server };
 }
 
 const saveButton = (page: Page) => page.getByRole("button", { name: "Save company profile" });
@@ -159,7 +160,7 @@ test("no answer: the error takes focus, and a retry that finds it saved says so"
     await expect(dialog.getByTestId("ein-error")).toBeFocused();
     await dialog.getByRole("button", { name: "Try again" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("Everyone whose W-2 shows a different EIN")).toBeVisible();
+    await expect(page.getByText("We make a corrected W-2 for everyone")).toBeVisible();
     await expect(page.getByText("No W-2s were corrected")).toHaveCount(0);
   } finally {
     await page.close();
@@ -183,6 +184,80 @@ test("no answer, then Cancel: the page keeps the EIN and shows what is on file",
     await page.close();
   }
 });
+
+// Ruling 23: the first try may have gone through, so nothing may say it did not.
+const UNSURE =
+  "We can't tell whether your changes were saved. Check the current EIN under the EIN field before you try again.";
+for (const [name, unclear, refusal] of [
+  ["no answer, then a 400", "offline", { status: 400, json: { error: "invalid_body" } }],
+  [
+    "a 500, then a 403",
+    { status: 500, json: { error: "internal" } },
+    { status: 403, json: { error: "forbidden" } },
+  ],
+] as [string, Answer, Answer][]) {
+  test(`${name}: the choices are off, and the refusal says we can't tell`, async ({ browser }) => {
+    const { page, sent, server } = await openCompany(browser, [refused, unclear, refusal]);
+    try {
+      const dialog = await saveEin(page);
+      const buttons = dialog.locator(".p-dialog-footer").getByRole("button");
+      const error = dialog.getByTestId("ein-error");
+      const choicesOff = async () => {
+        await expect(dialog.getByRole("radio")).toHaveCount(3);
+        for (const radio of await dialog.getByRole("radio").all())
+          await expect.soft(radio).toBeDisabled();
+      };
+      await dialog.getByText(TYPED_WRONG).click();
+      await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+      await expect(error).toBeFocused();
+      await expect(buttons).toHaveText(["Cancel", "Try again"]);
+      await choicesOff();
+
+      server.mask = NEW_MASK; // the first try did go through
+      await buttons.filter({ hasText: "Try again" }).click();
+      await expect(error).toHaveText(UNSURE);
+      await expect(error).toBeFocused();
+      await expect(buttons).toHaveText(["Close"]);
+      await choicesOff();
+      await expect(page.getByText("Nothing was saved")).toHaveCount(0);
+      expect(sent[2]).toEqual(sent[1]);
+
+      await buttons.click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText(UNSURE)).toBeVisible();
+      await expect(page.getByText("Nothing was saved")).toHaveCount(0);
+      await expect(page.locator("#einHelp1")).toContainText(NEW_MASK);
+      await expect(page.locator("#ein")).toHaveValue(EIN);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+// Ruling 24: another save may have changed the EIN while the dialog was open.
+for (const [button, choice, kept] of [
+  ["Cancel", TYPED_WRONG, EIN],
+  ["Keep the current EIN", "I'm not sure", ""],
+] as const) {
+  test(`${button}: the help shows the EIN on file now, and the form is kept`, async ({
+    browser,
+  }) => {
+    const { page, server } = await openCompany(browser, [refused]);
+    try {
+      await page.locator("#legalName").fill("Example Company");
+      const dialog = await saveEin(page);
+      await dialog.getByText(choice).click();
+      server.mask = NEW_MASK;
+      await dialog.getByRole("button", { name: button }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator("#einHelp1")).toContainText(NEW_MASK);
+      await expect(page.locator("#ein")).toHaveValue(kept);
+      await expect(page.locator("#legalName")).toHaveValue("Example Company");
+    } finally {
+      await page.close();
+    }
+  });
+}
 
 test("refused again with another EIN status: the dialog and the reason follow the new answer", async ({
   browser,
@@ -208,6 +283,23 @@ test("refused again with another EIN status: the dialog and the reason follow th
       "typed_wrong",
       "not_on_file",
     ]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("no answer, then refused again: nothing was saved, and the owner can choose again", async ({
+  browser,
+}) => {
+  const { page } = await openCompany(browser, [refused, "offline", refused]);
+  try {
+    const dialog = await saveEin(page);
+    await dialog.getByText(TYPED_WRONG).click();
+    await dialog.getByRole("button", { name: "Save and correct W-2s" }).click();
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(dialog.getByTestId("ein-error")).toContainText("Nothing was saved.");
+    await dialog.getByText("I'm not sure").click();
+    await expect(dialog.getByRole("button", { name: "Keep the current EIN" })).toBeEnabled();
   } finally {
     await page.close();
   }

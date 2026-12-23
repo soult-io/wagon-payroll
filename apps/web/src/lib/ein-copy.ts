@@ -17,7 +17,7 @@ export interface CompanyPayload {
   ein?: string;
 }
 
-export type EinPart =
+type EinPart =
   | { kind: "text"; text: string }
   | { kind: "warn"; text: string }
   | { kind: "list"; heading: string; items: string[] };
@@ -82,8 +82,11 @@ export function einHelp(status: EinStatus, einMasked: string | null): [string, s
 
 // ------------------------------------------------------------------ dialog
 
-const EMAIL_ONE = "If they get their W-2 online, we email them.";
-const EMAIL_MANY = "We email employees who get their W-2 online.";
+const ONLINE_ONE =
+  "If they get their W-2 online, they usually have the corrected one by the next morning, and we email them.";
+const ONLINE_MANY =
+  "Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.";
+const CORRECT_ALL = "We make a corrected W-2 for everyone whose W-2 shows a different EIN.";
 const NO_PAPER_MAIL = "We don't mail paper W-2s.";
 const SSA_DATE = "Your SSA due date stays the same.";
 
@@ -146,8 +149,8 @@ function typedWrongParts(given: Given): EinPart[] {
       heading: "When you save",
       items: [
         given.one
-          ? `If the employee's W-2 shows a different EIN, they get a corrected W-2, usually by the next morning. ${EMAIL_ONE}`
-          : `Everyone whose W-2 shows a different EIN gets a corrected W-2, usually by the next morning. ${EMAIL_MANY}`,
+          ? `If the employee's W-2 shows a different EIN, we make a corrected one. ${ONLINE_ONE}`
+          : `${CORRECT_ALL} ${ONLINE_MANY}`,
         STATE_DEFAULTS,
         ...filedYearsNote(given),
       ],
@@ -163,7 +166,7 @@ function typedWrongParts(given: Given): EinPart[] {
 const NEW_EIN_PARTS: EinPart[] = [
   "Don't change it here yet. W-2s for wages you paid under your old EIN usually keep the old EIN, so a new EIN isn't a reason to correct the ones you gave out.",
   "This app puts one EIN on all of a year's W-2s. If you paid wages under both EINs in the same year, talk to a tax professional before you give out more W-2s or file more tax forms.",
-  "You can change the EIN here after you've filed the W-2s for the old EIN and marked them as filed.",
+  "Before you change the EIN here, finish and file the forms for what you paid under the old EIN: W-2s, Forms 941 and 940, and any Forms 1099-NEC. Save a copy of each. If you print Forms 941, 940 or 1099-NEC again after the change, they'll show the new EIN. Mark the W-2s as filed so they keep the old EIN.",
 ].map(text);
 
 const NOT_SURE_PARTS: EinPart[] = [
@@ -196,8 +199,8 @@ function missingParts(given: Given): EinPart[] {
     filedQuestion(given, "with no EIN or a wrong one"),
     text(
       given.one
-        ? `If you save, the employee gets a corrected W-2, usually by the next morning. ${EMAIL_ONE}`
-        : `If you save, each of these employees gets a corrected W-2, usually by the next morning. ${EMAIL_MANY}`,
+        ? `If you save, we make a corrected W-2 for the employee. ${ONLINE_ONE}`
+        : `If you save, we make a corrected W-2 for each of these employees. ${ONLINE_MANY}`,
     ),
     ...filedYearsNote(given).map(text),
     text(printCopies(given)),
@@ -214,8 +217,8 @@ function unreadableParts(given: Given): EinPart[] {
     filedQuestion(given),
     text(
       given.one
-        ? `If you save, the employee may get a corrected W-2, usually by the next morning. ${EMAIL_ONE}`
-        : `If you save, these employees may get a corrected W-2, usually by the next morning. ${EMAIL_MANY}`,
+        ? `If you save, the employee may need a corrected W-2. ${ONLINE_ONE}`
+        : `If you save, these employees may need a corrected W-2. ${ONLINE_MANY}`,
     ),
     text(STATE_DEFAULTS),
     ...filedYearsNote(given).map(text),
@@ -302,8 +305,16 @@ export interface EinFailure {
   text: string;
 }
 
-/** `status` null: no answer arrived. null: a 401, which goes to the login page (lib/api.ts). */
-export function einFailure(status: number | null, code: string | null): EinFailure | null {
+/**
+ * `status` null: no answer arrived. `unsure`: an earlier try got no answer, so
+ * a refusal now doesn't mean that nothing was saved. null: a 401, which goes to
+ * the login page (lib/api.ts).
+ */
+export function einFailure(
+  status: number | null,
+  code: string | null,
+  unsure = false,
+): EinFailure | null {
   if (status === 401) return null;
   if (status === null || status >= 500) {
     return {
@@ -317,6 +328,7 @@ export function einFailure(status: number | null, code: string | null): EinFailu
       text: "Nothing was saved. Something changed while this window was open. Read this again, then choose what to do.",
     };
   }
+  if (unsure) return { kind: "stop", text: EIN_UNSURE_TEXT };
   return {
     kind: "stop",
     text:
@@ -346,15 +358,16 @@ function filedYearsToast(before: EinStatus, years: string): string {
 }
 
 function correctionsToast(before: EinStatus, { open, openYears }: Given): EinToast {
-  const who =
-    before === "unreadable"
-      ? "Some employees may get a corrected W-2, usually by the next morning."
-      : "Everyone whose W-2 shows a different EIN gets a corrected one, usually by the next morning.";
-  const rows = open.length > 1 ? "rows" : "row";
+  const who = before === "unreadable" ? "Some employees may need a corrected W-2." : CORRECT_ALL;
+  // The Tax filings list opens on the current calendar year.
+  const rows =
+    open.length > 1
+      ? `set the year to All years, and select the W-2/W-3 rows for ${openYears}`
+      : `set the year to ${openYears}, and select the W-2/W-3 row`;
   const next = openYears
-    ? ` To see who needs a paper copy, open Tax filings and select the W-2/W-3 ${rows} for ${openYears}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`
+    ? ` To see who needs a paper copy, open Tax filings, ${rows}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`
     : "";
-  return { type: "stickyInfo", summary: "EIN saved", detail: `${who} ${EMAIL_MANY}${next}` };
+  return { type: "stickyInfo", summary: "EIN saved", detail: `${who} ${ONLINE_MANY}${next}` };
 }
 
 /**

@@ -5,8 +5,10 @@
  * no mail, a reprint shows that copy with its own mark), while the W-3,
  * Copy D and the figures as filed show the EIN as filed. A copy with an
  * older EIN than the filing is not covered: the list still flags it (spec
- * "4. Filed years"). payroll-calc-auditor, fail-first on 3c5b1e5; the
- * implementer may not edit this file. Synthetic data only.
+ * "4. Filed years"). Ruling 21 replaces the EIN condition: the timeline after
+ * the filing date decides, see the last block. payroll-calc-auditor,
+ * fail-first on 3c5b1e5 (ruling 21: on 3cf3ed8); the implementer may not edit
+ * this file. Synthetic data only. "guard:" = green before the change too.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -289,5 +291,238 @@ describe("the copy does not stand", () => {
     expect(await owed(env, id)).toBe(true);
     expect(await shownAt(env, packet(id))).toEqual(marked(EIN_A));
     await filedShows(filing, [id], EIN_A);
+  });
+});
+
+/**
+ * Ruling 21. Of the changes after the filing date, drop everything up to and
+ * including the last one that put the filed EIN back. A copy that differs from
+ * the filing only in the EIN stands when it shows one of the EINs left. EIN_A
+ * is the original in every case.
+ */
+describe("ruling 21: the EIN timeline after the filing date decides which copy stands", () => {
+  type Step = readonly [day: number, what: "give" | typeof EIN_A | typeof EIN_B | typeof EIN_C];
+  interface Case {
+    steps: Step[];
+    /** The filing date, and the EIN in force then. */
+    filed: readonly [day: number, ein: string];
+    stands: boolean;
+    /** What a reprint shows, and whether it is marked CORRECTED. */
+    reprint: readonly [ein: string, corrected: boolean];
+  }
+  const CASES: [string, Case][] = [
+    [
+      "filed A, then B, A; holds B: flagged",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [2, "give"],
+          [4, EIN_A],
+        ],
+        filed: [1, EIN_A],
+        stands: false,
+        reprint: [EIN_A, true],
+      },
+    ],
+    [
+      "filed A, then B, A, C; holds B: flagged",
+      {
+        steps: [
+          [2, EIN_B],
+          [2, "give"],
+          [3, EIN_A],
+          [4, EIN_C],
+        ],
+        filed: [1, EIN_A],
+        stands: false,
+        reprint: [EIN_A, true],
+      },
+    ],
+    [
+      "guard: filed A, then B, A, C; holds C: stands",
+      {
+        steps: [
+          [2, EIN_B],
+          [3, EIN_A],
+          [4, EIN_C],
+          [4, "give"],
+        ],
+        filed: [1, EIN_A],
+        stands: true,
+        reprint: [EIN_C, false],
+      },
+    ],
+    [
+      "guard: filed A, then B, A, B; holds B: stands",
+      {
+        steps: [
+          [2, EIN_B],
+          [2, "give"],
+          [3, EIN_A],
+          [4, EIN_B],
+        ],
+        filed: [1, EIN_A],
+        stands: true,
+        reprint: [EIN_B, false],
+      },
+    ],
+    [
+      "guard: filed A, then B, C; holds B: stands",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [2, "give"],
+          [3, EIN_C],
+        ],
+        filed: [1, EIN_A],
+        stands: true,
+        reprint: [EIN_B, true],
+      },
+    ],
+    [
+      "filed B, then A; holds A from before B: stands",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [4, EIN_A],
+        ],
+        filed: [2, EIN_B],
+        stands: true,
+        reprint: [EIN_A, false],
+      },
+    ],
+    [
+      "filed B, then A; first given A after it came back: stands",
+      {
+        steps: [
+          [2, EIN_B],
+          [4, EIN_A],
+          [4, "give"],
+        ],
+        filed: [2, EIN_B],
+        stands: true,
+        reprint: [EIN_A, false],
+      },
+    ],
+    [
+      "filed B, then A, C; holds A: stands",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [3, EIN_A],
+          [4, EIN_C],
+        ],
+        filed: [2, EIN_B],
+        stands: true,
+        reprint: [EIN_A, false],
+      },
+    ],
+    [
+      "guard: filed B, then C back; holds C, not the original, from before B: stands",
+      {
+        steps: [
+          [1, EIN_C],
+          [1, "give"],
+          [2, EIN_B],
+          [4, EIN_C],
+        ],
+        filed: [2, EIN_B],
+        stands: true,
+        reprint: [EIN_C, false],
+      },
+    ],
+    [
+      "guard: filed B, then C; holds the original A, never put back: flagged",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [4, EIN_C],
+        ],
+        filed: [2, EIN_B],
+        stands: false,
+        reprint: [EIN_B, true],
+      },
+    ],
+    [
+      "guard: filed B, then A, B; holds the original A: flagged",
+      {
+        steps: [
+          [0, "give"],
+          [2, EIN_B],
+          [3, EIN_A],
+          [4, EIN_B],
+        ],
+        filed: [2, EIN_B],
+        stands: false,
+        reprint: [EIN_B, true],
+      },
+    ],
+  ];
+
+  it.each(CASES)("%s", async (_n, { steps, filed: [on, asFiled], stands, reprint }) => {
+    const id = await noLogin(env, "Tim Line", NY);
+    const cts = new Map([[EIN_A, (await companyEin(env)) as string]]);
+    for (const [d, what] of steps) {
+      await goTo(d);
+      if (what === "give") await hand(id);
+      else {
+        await typo(env, what);
+        cts.set(what, (await companyEin(env)) as string);
+      }
+    }
+    await goTo(6);
+    const filing = await file(env, dateOf(on));
+    const before = await copies(env, id);
+    await daily(env);
+    expect([await owed(env, id), await copies(env, id)]).toEqual([!stands, before]);
+    const [ein, corrected] = reprint;
+    expect(await shownAt(env, packet(id))).toEqual(showing(ein, { ...D, corrected }));
+    await filedShows(
+      filing,
+      [id],
+      asFiled,
+      asFiled === EIN_A ? {} : { digest: sha256(cts.get(asFiled) as string) },
+    );
+    await givePaper(env, id);
+    expect(await owed(env, id)).toBe(false);
+  });
+
+  it("online, filed A, then B, A, marked filed before the daily step: flagged, no mail, the download shows A marked CORRECTED", async () => {
+    const onl = await online(env, "Olga Online", NY);
+    await daily(env);
+    await goTo(2);
+    await typo(env, EIN_B);
+    await daily(env);
+    await goTo(5);
+    await typo(env, EIN_A);
+    const filing = await file(env, dateOf(1));
+    await daily(env);
+    expect(await reached(env, onl)).toEqual([2, 1, true]);
+    await filedShows(filing, [onl.employeeId], EIN_A);
+    expect(await shownAt(env, myW2(), onl.session)).toEqual(marked(EIN_A));
+  });
+
+  it("online, filed B, then A, corrected back to A: stands, no further mail, the download shows A", async () => {
+    const onl = await online(env, "Olga Online", NY);
+    await daily(env);
+    await goTo(2);
+    await typo(env, EIN_B);
+    const digest = sha256((await companyEin(env)) as string);
+    await daily(env);
+    await goTo(5);
+    await typo(env, EIN_A);
+    await daily(env);
+    expect(await reached(env, onl)).toEqual([3, 2, false]);
+    await goTo(8);
+    const filing = await file(env, dateOf(2));
+    await daily(env);
+    expect(await reached(env, onl)).toEqual([3, 2, false]);
+    await filedShows(filing, [onl.employeeId], EIN_B, { digest });
+    expect(await shownAt(env, myW2(), onl.session)).toEqual(marked(EIN_A));
   });
 });

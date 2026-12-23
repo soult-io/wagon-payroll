@@ -59,6 +59,9 @@ export function markFiledRefusalText(issues: unknown): string | null {
   if (issues.includes("ein_unreadable")) {
     return "Not marked as filed. We can't read the EIN saved for your company. Go to Config → Company → Company profile, type the EIN in the EIN field, and select Save company profile. Then mark the form as filed. If you sent the form before today, keep your own copy of the EIN you sent: the app saves a number you retype after the filing date as not known. If this message comes back, contact support.";
   }
+  if (issues.includes("missing_state_id")) {
+    return "Not marked as filed. A state account number is missing. Go to Config → Company → State tax account numbers and add it, even if that page says we're using your EIN for New York or Illinois. Then mark the form as filed.";
+  }
   return null;
 }
 

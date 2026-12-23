@@ -69,7 +69,7 @@ import {
 import {
   einOfFigures,
   einOnW2s,
-  einsAfter,
+  einsAfterFiling,
   type W2Ein,
   W2EinUnknownError,
 } from "../company/w2-ein.js";
@@ -84,6 +84,7 @@ import {
   type EinMark,
   furnishCurrent,
   furnishingRows,
+  type GivenW2,
   givenCopyCheck,
   type InForceCopy,
   latestGivenCopies,
@@ -556,7 +557,7 @@ export function isW2Blocked(f: Pick<W2Figures, "issues">): boolean {
 }
 
 /** The block issue codes of the given W-2s, deduplicated, in first-seen order. */
-function blockCodes(figures: readonly Pick<W2Figures, "issues">[]): W2IssueCode[] {
+export function blockCodes(figures: readonly Pick<W2Figures, "issues">[]): W2IssueCode[] {
   const codes: W2IssueCode[] = [];
   for (const f of figures) {
     for (const i of f.issues) {
@@ -816,14 +817,14 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * PAY-222 part 2: mark each W-2 whose given copy shows a number that is blank
  * now and is otherwise the same: a corrected copy is never issued only to
  * blank a number (federal SME ruling 2026-12-22). PAY-299: the same for a copy
- * that shows an EIN saved after the filing date of a filed year.
+ * that shows an EIN put on file after the filing date of a filed year.
  */
 async function withCopiesInForce(
   db: ReadDb,
   year: number,
   figures: W2Figures[],
 ): Promise<W2Figures[]> {
-  const eins = await einsAfterFiling(db, year);
+  const eins = await einsSinceFiled(db, year);
   const affected = figures
     .filter((f) => eins.size > 0 || blankNumberStates(f).length > 0)
     .map((f) => f.employeeId);
@@ -832,21 +833,30 @@ async function withCopiesInForce(
   return figures.map((f) => {
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
-    const { boxesHash, figures: shown } = copy;
-    const blank = new Set(blankNumberStates(f));
-    if (shown?.einDigest && eins.has(shown.einDigest)) {
-      const stands = differsOnlyInEin(f.employeeId, year, shown, f, blank);
-      if (stands) return { ...f, inForce: { boxesHash } };
-    }
-    if (blank.size === 0) return f;
-    const check = givenCopyCheck(f.employeeId, year, copy, f, blank);
-    if (check === "unverified") return { ...f, inForce: { boxesHash, unverified: true } };
-    return check === "kept" ? { ...f, inForce: { boxesHash } } : f;
+    const inForce = copyInForce(year, copy, f, eins);
+    return inForce ? { ...f, inForce } : f;
   });
 }
 
-/** The marks of the EINs saved after the year's filing date; none while it is not filed. */
-async function einsAfterFiling(db: ReadDb, year: number): Promise<Set<string>> {
+function copyInForce(
+  year: number,
+  copy: GivenW2,
+  f: ReadableW2Figures,
+  eins: ReadonlySet<string | null>,
+): W2Figures["inForce"] {
+  const { boxesHash, figures: shown } = copy;
+  const blank = new Set(blankNumberStates(f));
+  if (shown && eins.has(shown.einDigest ?? null)) {
+    if (differsOnlyInEin(f.employeeId, year, shown, f, blank)) return { boxesHash };
+  }
+  if (blank.size === 0) return undefined;
+  const check = givenCopyCheck(f.employeeId, year, copy, f, blank);
+  if (check === "unverified") return { boxesHash, unverified: true };
+  return check === "kept" ? { boxesHash } : undefined;
+}
+
+/** The marks of the EINs that replaced the one the year was filed with; none while it is not filed. */
+async function einsSinceFiled(db: ReadDb, year: number): Promise<Set<string | null>> {
   const [filing] = await db
     .select({ filedOn: taxFilings.filedOn })
     .from(taxFilings)
@@ -858,7 +868,7 @@ async function einsAfterFiling(db: ReadDb, year: number): Promise<Set<string>> {
       ),
     )
     .limit(1);
-  return filing?.filedOn ? einsAfter(db, filing.filedOn, appTz()) : new Set();
+  return filing?.filedOn ? einsAfterFiling(db, year, filing.filedOn, appTz()) : new Set();
 }
 
 /** The states whose box 15 number prints: a released number is never decrypted. */

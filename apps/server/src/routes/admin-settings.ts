@@ -13,7 +13,8 @@ import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import type { Guards } from "../plugins/guards.js";
 import { refuseCrossSite } from "../plugins/fetch-site.js";
-import { companyView, saveCompanyProfile } from "../company/profile.js";
+import { companyView, EIN_CHANGE_REASONS, saveCompanyProfile } from "../company/profile.js";
+import { EIN_FORMAT } from "../crypto/sealed-value.js";
 import { saveW2Contact, w2ContactForAdmin } from "../filings/w2-consent.js";
 
 interface Deps {
@@ -28,7 +29,7 @@ const pagination = z.object({
 });
 
 /** IRS EIN format: XX-XXXXXXX (dash optional on input, normalized before storage). */
-const einSchema = z.string().regex(/^\d{2}-?\d{7}$/, "ein must match XX-XXXXXXX");
+const einSchema = z.string().regex(EIN_FORMAT, "ein must match XX-XXXXXXX");
 
 const companyAddressSchema = z.object({
   line1: z.string().min(1).max(200),
@@ -57,7 +58,7 @@ const w2ContactSchema = z.object({
 });
 
 /** PAY-299: why the EIN changes. A real new EIN is never sent: the page does not save it. */
-const einChangeReason = z.enum(["typed_wrong", "not_on_file"]);
+const einChangeReason = z.enum(EIN_CHANGE_REASONS);
 
 export function registerAdminSettingsRoutes(app: FastifyInstance, deps: Deps): void {
   const { db, config, guards } = deps;

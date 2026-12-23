@@ -38,6 +38,7 @@ import {
   everything,
   failWrite,
   filingId,
+  NAME,
   postFile,
   put,
   reset299b,
@@ -158,6 +159,31 @@ describe("a write of the save fails: 500, nothing saved, nothing shown; the next
       expect([...body, ...lines].filter((t) => t.includes(ADDRESS_OLD.line1))).toEqual([]);
     }
     expect(await typo(env, EIN_B)).toBe(true);
+  });
+
+  it.each([
+    ["name and address", {}],
+    ["with a new EIN", { ein: EIN_B }],
+  ])("ruling 25, the audit event, %s: no name, address or masked EIN either", async (_n, extra) => {
+    const before = await everything(env);
+    const heal = await failWrite(env, "audit_events", "INSERT", "NEW.action = 'company.update'");
+    const body: string[] = [];
+    let lines: string[];
+    try {
+      lines = await heard(async () => {
+        const res = await put(env, { legalName: "Renamed Corp", address: ADDRESS_NEW, ...extra });
+        expect(res.statusCode).toBe(500);
+        body.push(res.body);
+      });
+    } finally {
+      await heal();
+    }
+    expect(await everything(env)).toBe(before);
+    const shows = (texts: string[]) =>
+      ["Fixture Way", "Springfield", "Renamed Corp", NAME, "••••"].filter((v) =>
+        texts.some((t) => t.includes(v)),
+      );
+    expect({ answer: shows(body), log: shows(lines) }).toEqual({ answer: [], log: [] });
   });
 
   it("the company row, name and address only: the same", async () => {

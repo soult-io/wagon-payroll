@@ -19,7 +19,7 @@
  *   PAY-294: a number W-2s already show is saved without changing them.
  */
 
-import { and, asc, eq, gt, lte, desc, ne } from "drizzle-orm";
+import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
 import { EIN_DEFAULT_STATES } from "@payroll/shared";
 import { decryptField, encryptField } from "../crypto/field-encryption.js";

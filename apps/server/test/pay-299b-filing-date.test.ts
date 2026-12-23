@@ -18,11 +18,14 @@ import {
   noLogin,
   openFiling,
   packet,
+  pdf,
   release,
   sha256,
+  typeNumber,
   w2Row,
   w3Url,
 } from "./pay-222-p2-pr2-harness.js";
+import { pageStrings } from "./pay-223-harness.js";
 import { filedRows, recompute } from "./pay-236-harness.js";
 import {
   companyEin,
@@ -183,6 +186,37 @@ describe("what was on file before the first change", () => {
     expect(row?.figures.stateLines).toMatchObject([{ state: "NY", stateIdSource: null }]);
     expect(await w2Row(env, id)).toMatchObject({ blocked: false, correctionToFurnish: false });
   });
+
+  it.each([
+    ["NY", "004170417"],
+    ["IL", "000417041417"],
+  ])(
+    "ruling 22: none, and no %s number or release: refused with missing_state_id, nothing is recorded; filed once the number is entered",
+    async (state, number) => {
+      await env.t.pglite.exec("TRUNCATE payroll_runs CASCADE");
+      await insertRuns(env, id, [run("2026-03", st(state))]);
+      await setEin(env, null);
+      await noon(10);
+      await saveEin(env, EIN_A);
+      await noon(12);
+      const filing = await filingId(env);
+      const { worksheetHash } = await openFiling(env, filing);
+      const before = await everything(env);
+      const res = await postFile(env, filing, day(9), worksheetHash);
+      expect([res.statusCode, res.json()]).toMatchObject([409, { error: "w2_not_ready" }]);
+      expect((res.json() as { issues: string[] }).issues).toContain("missing_state_id");
+      expect(await everything(env)).toBe(before);
+
+      await typeNumber(env, number, state);
+      await file(env, day(9));
+      expect((await filedEin(env, filing)).map((r) => [r.status, r.ein])).toEqual([
+        ["missing", null],
+      ]);
+      const [page] = await pageStrings((await pdf(env, w3Url())).rawPayload);
+      expect(page).toEqual(expect.arrayContaining([state, number]));
+      for (const ein of [EIN_A, digits(EIN_A)]) expect(page).not.toContain(ein);
+    },
+  );
 
   it("an unreadable one: filed before it was typed again is refused, nothing is recorded; from that day on it is filed", async () => {
     await corruptEin(env);

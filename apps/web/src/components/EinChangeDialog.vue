@@ -42,6 +42,7 @@ const current = ref(props.state);
 const choice = ref<EinChoice | null>(null);
 const busy = ref(false);
 const failure = ref<EinFailure | null>(null);
+/** A save got no answer. From then on only Cancel and Try again are offered. */
 const unsure = ref(false);
 const errorBox = ref<HTMLElement | null>(null);
 const followUp = ref<HTMLElement | null>(null);
@@ -61,11 +62,11 @@ function close(closedWith: "cancel" | "keep"): void {
   emit("closed", { closedWith, unsure: unsure.value });
 }
 
-/** null when the session ended: lib/api.ts goes to the login page. */
-function readFailure(err: unknown): EinFailure | null {
+/** Follows a new 409; null when the session ended: lib/api.ts goes to the login page. */
+function applyFailure(err: unknown): EinFailure | null {
   if (!(err instanceof ApiError)) return einFailure(null, null);
   const refusal = einRefusal(err);
-  if (!refusal) return einFailure(err.status, null);
+  if (!refusal) return einFailure(err.status, null, unsure.value);
   current.value = refusal;
   choice.value = null;
   // The server still has another EIN, so no earlier try went through.
@@ -85,7 +86,7 @@ async function save(): Promise<void> {
     visible.value = false;
     emit("saved", { ...result, before: current.value });
   } catch (err) {
-    failure.value = readFailure(err);
+    failure.value = applyFailure(err);
     if (failure.value?.kind === "retry") unsure.value = true;
     await nextTick();
     errorBox.value?.focus();
@@ -130,7 +131,7 @@ async function save(): Promise<void> {
             name="einChoice"
             :input-id="`ein-choice-${c.value}`"
             :value="c.value"
-            :disabled="busy"
+            :disabled="busy || unsure"
             @update:model-value="onChoice"
           />
           <label :for="`ein-choice-${c.value}`">{{ c.label }}</label>

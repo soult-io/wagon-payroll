@@ -65,24 +65,24 @@ const E =
 
 /** The strings that differ between one employee in one year and everything else. */
 const ONE = {
-  a1: "If the employee's W-2 shows a different EIN, they get a corrected W-2, usually by the next morning. If they get their W-2 online, we email them.",
+  a1: "If the employee's W-2 shows a different EIN, we make a corrected one. If they get their W-2 online, they usually have the corrected one by the next morning, and we email them.",
   b1: "If the employee gets their W-2 on paper, print the corrected copy and give or mail it to them. We don't mail paper W-2s.",
   b2: "Wait until the employee has the corrected copy before you mark the W-2s as filed in this app. Your SSA due date stays the same.",
   missing:
-    "If you save, the employee gets a corrected W-2, usually by the next morning. If they get their W-2 online, we email them.",
+    "If you save, we make a corrected W-2 for the employee. If they get their W-2 online, they usually have the corrected one by the next morning, and we email them.",
   unreadable:
-    "If you save, the employee may get a corrected W-2, usually by the next morning. If they get their W-2 online, we email them.",
+    "If you save, the employee may need a corrected W-2. If they get their W-2 online, they usually have the corrected one by the next morning, and we email them.",
   unreadableB1:
     "If the employee needs a corrected copy on paper, print it and give or mail it to them. We don't mail paper W-2s.",
 };
 const MANY: typeof ONE = {
-  a1: "Everyone whose W-2 shows a different EIN gets a corrected W-2, usually by the next morning. We email employees who get their W-2 online.",
+  a1: "We make a corrected W-2 for everyone whose W-2 shows a different EIN. Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.",
   b1: "Print the corrected copies for employees who get their W-2 on paper, and give or mail them. We don't mail paper W-2s.",
   b2: "Wait until everyone has their corrected copy before you mark the W-2s as filed in this app. Your SSA due date stays the same.",
   missing:
-    "If you save, each of these employees gets a corrected W-2, usually by the next morning. We email employees who get their W-2 online.",
+    "If you save, we make a corrected W-2 for each of these employees. Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.",
   unreadable:
-    "If you save, these employees may get a corrected W-2, usually by the next morning. We email employees who get their W-2 online.",
+    "If you save, these employees may need a corrected W-2. Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.",
   unreadableB1:
     "If anyone needs a corrected copy on paper, print it and give or mail it to them. We don't mail paper W-2s.",
 };
@@ -209,7 +209,7 @@ describe("section 3: dialog, EIN readable", () => {
       [
         "Don't change it here yet. W-2s for wages you paid under your old EIN usually keep the old EIN, so a new EIN isn't a reason to correct the ones you gave out.",
         "This app puts one EIN on all of a year's W-2s. If you paid wages under both EINs in the same year, talk to a tax professional before you give out more W-2s or file more tax forms.",
-        "You can change the EIN here after you've filed the W-2s for the old EIN and marked them as filed.",
+        "Before you change the EIN here, finish and file the forms for what you paid under the old EIN: W-2s, Forms 941 and 940, and any Forms 1099-NEC. Save a copy of each. If you print Forms 941, 940 or 1099-NEC again after the change, they'll show the new EIN. Mark the W-2s as filed so they keep the old EIN.",
       ],
     ],
     [
@@ -366,15 +366,15 @@ describe("section 5: errors in the dialog", () => {
 
 describe("section 6: toasts", () => {
   const C1 =
-    "Everyone whose W-2 shows a different EIN gets a corrected one, usually by the next morning. We email employees who get their W-2 online.";
+    "We make a corrected W-2 for everyone whose W-2 shows a different EIN. Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.";
   const C1U =
-    "Some employees may get a corrected W-2, usually by the next morning. We email employees who get their W-2 online.";
+    "Some employees may need a corrected W-2. Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.";
   const C2_2026 =
-    "To see who needs a paper copy, open Tax filings and select the W-2/W-3 row for 2026. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
+    "To see who needs a paper copy, open Tax filings, set the year to 2026, and select the W-2/W-3 row. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const C2_2026_2027 =
-    "To see who needs a paper copy, open Tax filings and select the W-2/W-3 rows for 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
+    "To see who needs a paper copy, open Tax filings, set the year to All years, and select the W-2/W-3 rows for 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const C2_THREE =
-    "To see who needs a paper copy, open Tax filings and select the W-2/W-3 rows for 2025, 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
+    "To see who needs a paper copy, open Tax filings, set the year to All years, and select the W-2/W-3 rows for 2025, 2026 and 2027. Wait until everyone has their corrected copy before you mark the W-2s as filed.";
   const D_2025 =
     "Your 2025 W-2s are marked as filed, so this didn't correct them. If you filed them with a wrong EIN, you'll need two sets of Forms W-2c and W-3c, and each employee needs copies of their Forms W-2c. This app doesn't make those forms. See the IRS instructions for Forms W-2 and W-3, or ask a tax professional. If you also sent them to a state, ask that state how to correct them. If your business got a new EIN, that alone isn't a reason to correct them.";
   const D_2024_2025 =
@@ -556,6 +556,45 @@ describe("section 7: closing without a save", () => {
     ["the country", { address: { ...address, country: "CA" } }, {}, true],
   ])("other edits: %s", (_name, typed, stored, expected) => {
     expect(ein.hasOtherEdits({ ...payload, ...typed }, { ...saved, ...stored })).toBe(expected);
+  });
+});
+
+describe("recording the filing", () => {
+  it.each<[string, string[], string | null]>([
+    [
+      "a missing state number",
+      ["missing_state_id"],
+      "Not marked as filed. A state account number is missing. Go to Config → Company → State tax account numbers and add it, even if that page says we're using your EIN for New York or Illinois. Then mark the form as filed.",
+    ],
+    ["an unreadable SSN first", ["missing_state_id", "ssn_unreadable"], "Social Security number"],
+    ["an unreadable EIN first", ["missing_state_id", "ein_unreadable"], "EIN"],
+    [
+      "the SSN before the EIN",
+      ["missing_state_id", "ein_unreadable", "ssn_unreadable"],
+      "Social Security number",
+    ],
+    ["a code without its own text", ["state_id_too_long"], null],
+  ])("refused: %s", async (_name, issues, expected) => {
+    const { markFiledRefusalText } = (await import(
+      resolve(ROOT, "apps/web/src/lib/w2-issues.ts")
+    )) as typeof import("../../web/src/lib/w2-issues.js");
+    const got = markFiledRefusalText(issues);
+    if (expected === null || expected.startsWith("Not")) expect(got).toBe(expected);
+    else expect(got).toContain(`Not marked as filed. We can't read the ${expected} saved for`);
+  });
+
+  it("the note has a second paragraph on an EIN changed after the filing date, for the W-2/W-3 only", () => {
+    const view = readFileSync(
+      resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue"),
+      "utf8",
+    ).replace(/\s+/g, " ");
+    const [note = ""] =
+      view.match(/<Message(?:(?!<Message).)*mark-filed-identity-note.*?<\/Message>/) ?? [];
+    expect(note).toContain("filing.formType === 'w2_w3'");
+    expect([...note.matchAll(/<p\b[^>]*>(.*?)<\/p>/g)].map((m) => m[1]?.trim())).toEqual([
+      "Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.",
+      "Did you change or add your EIN here after the filing date? If not, skip this part. If you did, Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, or none was here and you sent none, the different EIN on Copy D is OK. You can record the filing if everything else matches. If the EIN you sent was wrong or missing, you still need to correct that with SSA. If you sent the new EIN or any other one, don't record the filing. Contact support.",
+    ]);
   });
 });
 

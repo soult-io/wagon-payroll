@@ -13,7 +13,7 @@
  * returned to a caller outside the filings modules.
  */
 
-import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { auditEvents, changeRequests, company, employees, type w2FiledFigures } from "@payroll/db";
 import type { AppConfig } from "../config.js";
 import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
@@ -165,6 +165,7 @@ export async function identitiesAsFiled(
   const changed = await changedSince(tx, employeeIds, filedOn, config.appTz);
 
   const key = config.encryptionKey;
+  // Refuses an unreadable EIN on file, also when another one was in force.
   sealedValue(employer?.ein, EIN_FORMAT, "ein_unreadable", key);
   const inForce = await einInForceOn(tx, filedOn, config.appTz);
   if (inForce?.unknown) throw new W2BlockedError(["ein_unreadable"]);

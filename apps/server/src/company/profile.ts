@@ -13,13 +13,14 @@ import { maskLast4 } from "../crypto/field-encryption.js";
 import type { Db } from "../db.js";
 import { FILING_CLOSE_LOCK } from "../filings/shared.js";
 import { notifyIfContactAddressChanged } from "../filings/w2-consent.js";
+import type { Tx } from "../payroll/locks.js";
 import { type W2sGiven, w2sGiven } from "../filings/w2-furnish.js";
 import { changeEin, type EinStatus, einStatus, isNewEin } from "./w2-ein.js";
 
 type CompanyRow = typeof company.$inferSelect;
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-export type EinChangeReason = "typed_wrong" | "not_on_file";
+export const EIN_CHANGE_REASONS = ["typed_wrong", "not_on_file"] as const;
+type EinChangeReason = (typeof EIN_CHANGE_REASONS)[number];
 
 export interface CompanyProfileInput {
   legalName: string;
@@ -73,18 +74,22 @@ async function checkReason(
   return { needed: true, refused: { einStatus: status, w2sGiven: given } };
 }
 
+async function orWriteError<T>(query: PromiseLike<T>): Promise<T> {
+  try {
+    return await query;
+  } catch {
+    throw new CompanyWriteError();
+  }
+}
+
 async function updateCompany(
   tx: Tx,
   id: number,
   set: Partial<typeof company.$inferInsert>,
 ): Promise<CompanyRow> {
-  let rows: CompanyRow[];
-  try {
-    rows = await tx.update(company).set(set).where(eq(company.id, id)).returning();
-  } catch {
-    throw new CompanyWriteError();
-  }
-  const [row] = rows;
+  const [row] = await orWriteError(
+    tx.update(company).set(set).where(eq(company.id, id)).returning(),
+  );
   if (!row) throw new CompanyWriteError();
   return row;
 }
@@ -131,17 +136,19 @@ export async function saveCompanyProfile(
       address: row.address,
       ...(einChanged ? { einMasked: maskLast4(row.ein, key) } : {}),
     });
-    await tx.insert(auditEvents).values({
-      actorId,
-      action: "company.update",
-      entity: "company",
-      entityId: String(before.id),
-      before: masked(before),
-      after: {
-        ...masked(after),
-        ...(reason.needed ? { einChangeReason: input.einChangeReason } : {}),
-      },
-    });
+    await orWriteError(
+      tx.insert(auditEvents).values({
+        actorId,
+        action: "company.update",
+        entity: "company",
+        entityId: String(before.id),
+        before: masked(before),
+        after: {
+          ...masked(after),
+          ...(reason.needed ? { einChangeReason: input.einChangeReason } : {}),
+        },
+      }),
+    );
     await notifyIfContactAddressChanged(tx, config, before, after);
     return { company: await companyView(tx, after, key), einChanged };
   });

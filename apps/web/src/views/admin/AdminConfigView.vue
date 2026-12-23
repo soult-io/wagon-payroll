@@ -6,7 +6,7 @@
  * Rates are shown to the admin as percents (6.2) and stored as decimals
  * (0.062) — the server contract is 0–1 numbers.
  */
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Button from "primevue/button";
 import Select from "primevue/select";
 import InputText from "primevue/inputtext";
@@ -593,7 +593,8 @@ function onEinSaved(result: { company: CompanyProfile; einChanged: boolean; befo
 async function onEinNotSaved(how: { closedWith: "cancel" | "keep"; unsure: boolean }) {
   const payload = einAsk.value?.payload;
   if (how.closedWith === "keep") companyForm.value.ein = "";
-  if (how.unsure) await loadCompany({ keepForm: true });
+  // Another admin, or a save without an answer, may have changed what is on file.
+  await loadCompany({ keepForm: true });
   // The form watcher clears the note; let it run first.
   await nextTick();
   const otherEdits = !!payload && !!company.value && hasOtherEdits(payload, company.value);
@@ -605,6 +606,11 @@ function onEinDialogHidden() {
   einAsk.value = null;
   saveCompanyButton.value?.$el.focus();
 }
+
+onBeforeUnmount(() => {
+  einAsk.value = null;
+  companyForm.value.ein = "";
+});
 
 // ------------------------------------------- PAY-208: W-2 contact (S10/S11)
 const w2ContactLoading = ref(true);

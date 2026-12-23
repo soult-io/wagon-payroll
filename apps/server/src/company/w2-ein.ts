@@ -11,8 +11,9 @@
  * can be replaced but never cleared: the API takes nine digits or nothing.
  *
  * The readers take company.ein and w2_eins in ONE statement, so a change is
- * seen whole or not at all. Only changeEin decrypts; nothing is logged or
- * returned to a caller outside the company and filings modules.
+ * seen whole or not at all. Only einStatus, isNewEin and changeEin decrypt;
+ * nothing is logged or returned to a caller outside the company and filings
+ * modules.
  */
 
 import { createHash } from "node:crypto";
@@ -247,15 +248,29 @@ export async function einInForceOn(
   return { digest: named ? digestOf(ciphertext) : null, stored: ciphertext };
 }
 
-/** The marks of the EINs put on file after the company-local day `filedOn`. */
-export async function einsAfter(
+/**
+ * The marks (null: the original EIN) of the EINs put on file after `year` was
+ * filed on the company-local day `filedOn`. When the EIN as filed came back
+ * later, only what followed its last return counts: before that, SSA and the
+ * company agree again and a copy with another EIN is wrong.
+ */
+export async function einsAfterFiling(
   db: ReadDb,
+  year: number,
   filedOn: string,
   timeZone: string,
-): Promise<Set<string>> {
-  const [, ...changes] = await timeline(db);
+): Promise<Set<string | null>> {
+  const [original, ...changes] = await timeline(db);
   const later = changes.filter((c) => localDate(c.at, timeZone) > filedOn);
-  return new Set(later.flatMap((c) => (c.ciphertext === null ? [] : [digestOf(c.ciphertext)])));
+  if (later.length === 0) return new Set();
+  const filed = (await einOnW2s(db, year)).stored;
+  const since = later.slice(later.map((c) => c.ciphertext).lastIndexOf(filed) + 1);
+  return new Set(
+    since.flatMap(({ ciphertext }) => {
+      if (ciphertext === null) return [];
+      return [ciphertext === original?.ciphertext ? null : digestOf(ciphertext)];
+    }),
+  );
 }
 
 export type EinStatus = "readable" | "missing" | "unreadable";
