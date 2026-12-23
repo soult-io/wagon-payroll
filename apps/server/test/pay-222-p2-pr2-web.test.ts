@@ -475,7 +475,9 @@ describe("5. W-3 card", () => {
     const text =
       "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. That's fine if California never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.";
     expect(filing.box15MissingIdText("CA")).toBe(text);
-    expect(filing.box15MissingIdText("CA", true)).toBe(text + KEPT_STAY);
+    expect(filing.box15MissingIdText("CA", true)).toBe(
+      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. W-2s you already gave out with the number on them stay as they are. That's fine if California never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.",
+    );
   });
 
   it("SSA line: late, held, both; Mark as filed disabled", () => {
@@ -606,16 +608,16 @@ describe("8.1 save confirm", () => {
     ]);
   });
 
-  it("number on, none saved or unreadable: even the same number corrects", () => {
+  it("number on, none saved or unreadable: only a different number corrects (PAY-294)", () => {
     const one =
-      "1 employee already has their 2026 W-2 with a California number on it. If you save a number, they get a corrected W-2, even if it's the same number: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy.";
+      "1 employee already has their 2026 W-2 with a California number on it. If you save a different number, they get a corrected W-2: if they get their W-2 online, we email them; if they get it on paper, you'll need to print and hand them a corrected copy. If it's the same number, they keep the W-2 they have.";
     expect(ask({ furnished: [count(1)] })?.paragraphs[1]).toBe(one);
     expect(
       ask({ stateIds: [savedRow("CA", 2026)], unreadable: [CA26], furnished: [count(1)] })
         ?.paragraphs[1],
     ).toBe(one);
     expect(ask({ furnished: [count(3)] })?.paragraphs[1]).toBe(
-      "3 employees already have their 2026 W-2 with a California number on it. If you save a number, each of them gets a corrected W-2, even if it's the same number: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others.",
+      "3 employees already have their 2026 W-2 with a California number on it. If you save a different number, each of them gets a corrected W-2: employees who get their W-2 online are emailed, and you'll need to print and hand out corrected copies for the others. If it's the same number, they keep the W-2 they have.",
     );
   });
 
@@ -692,7 +694,7 @@ describe("8.2 remove confirm", () => {
       HOLD,
     ]);
     expect(remove({ furnished: [count(5)], furnishedBlank: [count(3)] })[1]).toBe(
-      "2 employees already have their 2026 W-2 with a California number on them. If the saved number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
+      "2 employees already have their 2026 W-2 with a California number on it. If the saved number is right, keep it. If it's wrong, replace it with the right one, and we'll make corrected W-2s.",
     );
     expect(remove({ furnished: [count(2)], furnishedBlank: [count(2)] })).toHaveLength(2);
   });
