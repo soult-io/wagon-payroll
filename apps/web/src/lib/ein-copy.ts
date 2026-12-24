@@ -353,12 +353,22 @@ export interface EinToast {
   detail?: string;
 }
 
+const W2C_SETS =
+  "two sets of Forms W-2c and W-3c, and each employee needs copies of their Forms W-2c. This app doesn't make those forms. See the IRS instructions for Forms W-2 and W-3, or ask a tax professional.";
+const toState = (problem: string) =>
+  `If you also sent W-2s, payroll tax returns or unemployment reports to a state with ${problem}, ask the state agency you sent them to how to correct them.`;
+
+/** What to do about W-2s filed with a wrong EIN; also used by filed-ein-copy.ts. */
+export const WRONG_EIN_AT_SSA = `You'll need ${W2C_SETS}`;
+export const WRONG_EIN_AT_STATE = toState("the wrong EIN");
+export const WRONG_EIN_AT_IRS =
+  "If your Forms 941 also had the wrong EIN, ask the IRS or a tax professional how to fix them.";
+
 function filedYearsToast(before: EinStatus, years: string): string {
   const lead = `Your ${years} W-2s are marked as filed, so this didn't correct them.`;
-  const state = "If you also sent them to a state, ask that state how to correct them.";
   return before === "missing"
-    ? `${lead} If you filed them with no EIN or a wrong one, ask SSA (800-772-6270) or a tax professional how to correct them. This app doesn't make the forms for that. ${state}`
-    : `${lead} If you filed them with a wrong EIN, you'll need two sets of Forms W-2c and W-3c, and each employee needs copies of their Forms W-2c. This app doesn't make those forms. See the IRS instructions for Forms W-2 and W-3, or ask a tax professional. ${state} If your business got a new EIN, that alone isn't a reason to correct them.`;
+    ? `${lead} If you filed them with no EIN or a wrong one, ask SSA (800-772-6270) or a tax professional how to correct them. This app doesn't make the forms for that. ${toState("no EIN or a wrong one")}`
+    : `${lead} If you filed them with a wrong EIN, you'll need ${W2C_SETS} ${WRONG_EIN_AT_STATE} ${WRONG_EIN_AT_IRS} If your business got a new EIN, that alone isn't a reason to correct them.`;
 }
 
 function correctionsToast(before: EinStatus, { open, openYears }: Given): EinToast {

@@ -268,7 +268,7 @@ describe("in-year 940 row (PAY-22)", () => {
     // then close the year: the filed row must not be promoted or refreshed.
     const row2032 = await filingRow("940", 2032);
     if (!row2032) throw new Error("2032 940 row missing");
-    const filed = await markFiled(
+    const { filing: filed } = await markFiled(
       { db: t.db, config: t.config },
       row2032.id,
       // PAY-291: a filing date after today is refused; the year filed is 2032.
