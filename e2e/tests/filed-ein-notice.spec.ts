@@ -117,13 +117,16 @@ async function record(page: Page, setup: Setup, width?: number) {
   });
 
   await page.goto(`/admin/filings/${ID}`);
+  const open = page.getByRole("button", { name: "Mark as filed" });
+  await expect(open).toBeEnabled();
   if (setup.nextInHistory) {
+    // Only after the filing shows: a click during the app's first navigation
+    // replaces the history entry, and "back" no longer leads to the filing.
     await page.getByRole("link", { name: "Employees" }).first().click();
     await expect(page).toHaveURL(/\/admin\/employees/);
     await page.goBack();
+    await expect(open).toBeEnabled();
   }
-  const open = page.getByRole("button", { name: "Mark as filed" });
-  await expect(open).toBeEnabled();
   if (width) await page.setViewportSize({ width, height: 640 });
   await open.click();
   const form = page.getByRole("dialog", { name: "Mark as filed" });
