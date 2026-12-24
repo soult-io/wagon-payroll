@@ -36,6 +36,7 @@ import PageHeader from "../../components/PageHeader.vue";
 import BackButton from "../../components/BackButton.vue";
 import StatusChip from "../../components/StatusChip.vue";
 import MissingTaxConfigBanner from "../../components/MissingTaxConfigBanner.vue";
+import FiledEinDialog from "../../components/FiledEinDialog.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
 import {
   adminFilingsApi,
@@ -85,6 +86,7 @@ import {
   w2LoadErrorText,
   w2WarningsOnlyText,
 } from "../../lib/w2-issues";
+import { type FiledEinContent, filedEinContent } from "../../lib/filed-ein-copy";
 import {
   box15MissingIdState,
   box15MissingIdText,
@@ -742,6 +744,15 @@ async function onMarkFiledError(err: unknown) {
   }
 }
 
+/** PAY-304: the message about the EIN just recorded; only from the answer, never on a visit. */
+const filedEin = ref<FiledEinContent | null>(null);
+const filedEinVisible = ref(false);
+
+function onFiledEinHidden() {
+  filedEin.value = null;
+  (document.getElementById("filing-filed") ?? document.getElementById("filing-page"))?.focus();
+}
+
 async function submitFiled() {
   const iso = toIso(filedOn.value);
   if (!iso) return;
@@ -749,7 +760,7 @@ async function submitFiled() {
   fileRefusal.value = null;
   try {
     const shownHash = filing.value?.worksheetHash;
-    await adminFilingsApi.markFiled(filingId, {
+    const { filing: recorded, einAsFiled } = await adminFilingsApi.markFiled(filingId, {
       filedOn: iso,
       filingMethod: filingMethod.value,
       filingReference: filingReference.value.trim(),
@@ -758,18 +769,32 @@ async function submitFiled() {
     });
     // PAY-24: upload the confirmation document right after recording.
     const file = filedAttachment.value;
+    let uploadError: unknown = null;
     if (file) {
       try {
         await adminFilingsApi.uploadAttachment(filingId, file);
       } catch (err) {
-        notify.error(err, "Filing recorded — but the confirmation PDF upload failed");
+        uploadError = err ?? new Error("upload failed");
       }
     }
-    notify.success("Filing recorded", `${periodLabel()} marked as filed.`);
+    const message = filedEinContent(
+      einAsFiled,
+      { year: recorded.year, filedOn: iso },
+      uploadError !== null,
+    );
+    // The dialog says both; toasts would cover its button on a phone.
+    if (!message) {
+      if (uploadError) {
+        notify.error(uploadError, "Filing recorded — but the confirmation PDF upload failed");
+      }
+      notify.success("Filing recorded", `${periodLabel()} marked as filed.`);
+    }
     filedAttachment.value = null;
     attachInputKey.value += 1;
     fileDialog.value = false;
     await load();
+    filedEin.value = message;
+    filedEinVisible.value = message !== null;
   } catch (err) {
     await onMarkFiledError(err);
   } finally {
@@ -861,7 +886,14 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page stack">
+  <div id="filing-page" class="page stack" tabindex="-1">
+    <!-- Outside the branches below: load() removes everything in them. -->
+    <FiledEinDialog
+      v-if="filedEin"
+      v-model:visible="filedEinVisible"
+      :content="filedEin"
+      @hidden="onFiledEinHidden"
+    />
     <Skeleton v-if="loading" height="16rem" />
     <template v-else-if="missingConfigYear !== null">
       <PageHeader :title="`Forms W-2/W-3 — ${missingConfigYear}`">
@@ -916,10 +948,12 @@ onMounted(async () => {
         {{ markFiledHeldReason }}
       </p>
 
-      <Message v-if="filed" severity="success" :closable="false">
-        Filed {{ date(filing.filedOn) }}<template v-if="filing.filingMethod"> via {{ filing.filingMethod }}</template><template v-if="filing.filingReference"> · ref {{ filing.filingReference }}</template>.
-        The worksheet is frozen.
-      </Message>
+      <div v-if="filed" id="filing-filed" tabindex="-1">
+        <Message severity="success" :closable="false">
+          Filed {{ date(filing.filedOn) }}<template v-if="filing.filingMethod"> via {{ filing.filingMethod }}</template><template v-if="filing.filingReference"> · ref {{ filing.filingReference }}</template>.
+          The worksheet is frozen.
+        </Message>
+      </div>
 
       <section v-if="corrections.length" class="card table-scroll stack">
         <h3 style="margin: 0">Worksheet corrections</h3>
@@ -1846,6 +1880,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+#filing-page:focus {
+  outline: none;
+}
 .identity-note {
   margin: 0;
 }

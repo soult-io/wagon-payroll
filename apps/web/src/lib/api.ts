@@ -1407,6 +1407,13 @@ export interface DepositAttachment {
 // PAY-10 — quarterly Form 941 filings (admin, record-only)
 // ---------------------------------------------------------------------------
 
+/** PAY-304: the EIN recorded with a W-2/W-3 is not the one on file now. */
+export interface EinAsFiled {
+  status: "different" | "missing" | "not_recorded";
+  filedMasked: string | null;
+  currentMasked: string | null;
+}
+
 export type TaxFilingStatus = "not_started" | "ready" | "filed";
 export type TaxFormType = "941" | "940" | "w2_w3";
 
@@ -1700,7 +1707,11 @@ export const adminFilingsApi = {
       /** PAY-193: the worksheet hash shown; a changed worksheet is refused (409 worksheet_changed). */
       expectedWorksheetHash?: string;
     },
-  ) => post<{ filing: TaxFilingRow }>(`/api/admin/tax-filings/${id}/file`, input),
+  ) =>
+    post<{ filing: TaxFilingRow; einAsFiled?: EinAsFiled | null }>(
+      `/api/admin/tax-filings/${id}/file`,
+      input,
+    ),
   setFractionsOfCents: (id: number, amount: string) =>
     put<{ filing: TaxFilingRow }>(`/api/admin/tax-filings/${id}/fractions-of-cents`, { amount }),
   // PAY-25 — audited worksheet correction for filed filings
