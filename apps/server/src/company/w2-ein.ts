@@ -34,6 +34,8 @@ export interface W2Ein {
   stored: string | null;
   /** Nobody can tell which EIN it is: the W-2s are on hold (ein_unreadable). */
   unknown?: true;
+  /** PAY-304: a filed year's states whose box 15 number was left blank when it was recorded. */
+  filedBlankStates?: readonly string[];
 }
 
 /**
@@ -62,6 +64,7 @@ interface EinAsFiled {
   digest: string | null;
   status: string;
   ciphertext: string | null;
+  filedBlankStates: string[];
 }
 
 /** What one statement reads: the EIN on file, w2_eins by id, and the year's EIN as filed. */
@@ -77,7 +80,14 @@ export function digestOf(stored: string): string {
   return createHash("sha256").update(stored, "utf8").digest("hex");
 }
 
-/** JSON is read as text, so the result does not depend on the driver's parsers. */
+/**
+ * JSON is read as text, so the result does not depend on the driver's parsers.
+ * filedBlankStates comes from revision 1: only recording the filing asks what
+ * box 15 showed, and an earlier release can have written a later revision
+ * without the blank. The inner query writes `tax_filings.id` by hand: drizzle
+ * would print the column as "id" without its table, which there means
+ * w2_filed_figures.id.
+ */
 async function readState(db: ReadDb, year: number | null): Promise<EinState> {
   const isYear = sql`${taxFilings.formType} = 'w2_w3' AND ${taxFilings.status} = 'filed' AND ${taxFilings.year} = ${year}::int`;
   const [row] = await db
@@ -89,7 +99,11 @@ async function readState(db: ReadDb, year: number | null): Promise<EinState> {
       isFiled: sql<boolean>`EXISTS (SELECT 1 FROM ${taxFilings} WHERE ${isYear})`,
       filed: sql<string | null>`(SELECT json_build_object(
           'digest', ${w2FiledFigures.figures} ->> 'einDigest',
-          'status', ${w2FiledFigures.einStatus}, 'ciphertext', ${w2FiledFigures.einCiphertext})::text
+          'status', ${w2FiledFigures.einStatus}, 'ciphertext', ${w2FiledFigures.einCiphertext},
+          'filedBlankStates', (SELECT coalesce(json_agg(DISTINCT l ->> 'state'), '[]')
+            FROM w2_filed_figures f, jsonb_array_elements(f.figures -> 'stateLines') l
+            WHERE f.filing_id = tax_filings.id AND f.revision = 1
+              AND l ->> 'stateIdSource' IS NULL))::text
         FROM ${w2FiledFigures} JOIN ${taxFilings} ON ${eq(w2FiledFigures.filingId, taxFilings.id)}
         WHERE ${isYear}
         ORDER BY ${w2FiledFigures.revision} DESC, ${w2FiledFigures.employeeId} LIMIT 1)`,
@@ -134,6 +148,14 @@ function onFileEin({ onFile, rows }: EinState): W2Ein {
 function einOfYear(state: EinState): W2Ein {
   if (state.filed === null) return onFileEin(state);
   const filed = state.filed === "none" ? null : state.filed;
+  const ein = ofYearEin(state, filed);
+  return filed?.filedBlankStates.length
+    ? { ...ein, filedBlankStates: filed.filedBlankStates }
+    : ein;
+}
+
+/** The EIN of a filed year; `filed` null = filed without figures. */
+function ofYearEin(state: EinState, filed: EinAsFiled | null): W2Ein {
   const digest = filed?.digest ?? null;
   if (filed?.status === "recorded") return { digest, stored: filed.ciphertext };
   if (filed?.status === "missing") return { digest, stored: null };

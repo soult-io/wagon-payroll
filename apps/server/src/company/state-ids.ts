@@ -8,8 +8,9 @@
  *   printed in full (M4).
  * - `resolveStateIds`: the ID a W-2 of `taxYear` uses — the row with the
  *   greatest from_tax_year ≤ the year; else, for IL and NY, the digits of the
- *   EIN that W-2 shows; else none. Decrypts: render time only. A value that
- *   fails to decrypt throws StateIdUnreadableError, which carries no value.
+ *   EIN that W-2 shows (never for a state filed without a number, PAY-304);
+ *   else none. Decrypts: render time only. A value that fails to decrypt
+ *   throws StateIdUnreadableError, which carries no value.
  * - `writeStateId` / `deleteStateId`: the filed-year check (L9) and the write
  *   share one transaction that first takes the w2_w3 filing advisory lock
  *   (also taken by markFiled) and locks the w2_w3 tax_filings rows
@@ -30,7 +31,7 @@ import { findStoredCiphertext, givenAsEnteredNumber, storesSameValue } from "./s
 import { digestOf, einOnW2s, storedEin, type W2Ein } from "./w2-ein.js";
 
 /** The EIN a W-2 shows, as box 15 needs it. */
-type ShownEin = Pick<W2Ein, "stored" | "unknown">;
+type ShownEin = Pick<W2Ein, "stored" | "unknown" | "filedBlankStates">;
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -131,6 +132,8 @@ interface StoredBox15 {
   source: StateIdSource | null;
   /** The entered row's ciphertext, the EIN ciphertext (ein_default), or null. */
   stored: string | null;
+  /** PAY-304: the year was filed without this number, so the EIN default does not fill it. */
+  filedBlank?: true;
 }
 
 /**
@@ -163,11 +166,12 @@ async function storedBox15(
   const ein = shown ?? (await einOnW2s(db, taxYear));
   for (const state of new Set(states)) {
     const own = rows.filter((r) => r.stateCode === state);
+    const filedWithout = isEinDefaultState(state) && ein.filedBlankStates?.includes(state) === true;
     const source = stateIdSourceFor(
       state,
       taxYear,
       own.map((r) => r.fromTaxYear),
-      ein.stored !== null || ein.unknown === true,
+      !filedWithout && (ein.stored !== null || ein.unknown === true),
     );
     let stored: string | null = null;
     if (source === "entered") {
@@ -178,7 +182,8 @@ async function storedBox15(
     } else if (source === "ein_default") {
       stored = ein.stored;
     }
-    out.set(state, { source, stored });
+    const filedBlank = filedWithout && source === null;
+    out.set(state, { source, stored, ...(filedBlank ? { filedBlank } : {}) });
   }
   return out;
 }
@@ -253,6 +258,8 @@ export interface StateIdFact {
    * same ID does not change the digest (writeStateId, PAY-294).
    */
   digest: string | null;
+  /** PAY-304: the year was filed without this number. */
+  filedBlank?: true;
 }
 
 /**
@@ -266,9 +273,10 @@ export async function stateIdFacts(
   ein?: ShownEin,
 ): Promise<Record<string, StateIdFact>> {
   const out: Record<string, StateIdFact> = {};
-  for (const [state, { source, stored }] of await storedBox15(db, taxYear, states, ein)) {
+  for (const [state, fact] of await storedBox15(db, taxYear, states, ein)) {
+    const { source, stored, filedBlank } = fact;
     const digest = source === "entered" && stored !== null ? digestOf(stored) : null;
-    out[state] = { source, digest };
+    out[state] = { source, digest, ...(filedBlank ? { filedBlank } : {}) };
   }
   return out;
 }
@@ -358,7 +366,8 @@ function neededEntry(line: NumberLine, taxYear: number, filed: boolean): NeededS
  * The states on any W-2 line without a box 15 ID, one entry per (state,
  * year): released when the owner chose to leave the number blank (PAY-222
  * part 2), else tax_withheld when any such line shows box 17 > 0. A filed
- * year takes no number any more, so only its released states are listed.
+ * year takes no number any more, so only its released states (PAY-304: and
+ * those filed without a number) are listed.
  * Sorted by state code (code-point), then year. Pure.
  */
 export function neededStates(
