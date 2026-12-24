@@ -36,10 +36,6 @@ export function pieces(text: string): Piece[] {
     });
 }
 
-export function plainText(parts: Piece[]): string {
-  return parts.map((p) => (typeof p === "string" ? p : p.mask)).join("");
-}
-
 const NOT_SURE = "You're not sure.";
 const SAVED_COPY = "Look at the copy you saved when you filed. The EIN is in box b of each W-2.";
 const NO_COPY = "No copy? Ask SSA (800-772-6270) if they can tell you which EIN they received.";

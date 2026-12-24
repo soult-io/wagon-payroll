@@ -34,13 +34,15 @@ function content(notice: Notice, filing = FILING, uploadFailed = false): Content
   return got;
 }
 /** What a screen reader gets: the spoken form in place of each mask. */
+const plainText = (pieces: Pieces) =>
+  pieces.map((p) => (typeof p === "string" ? p : p.mask)).join("");
 const spokenText = (pieces: Pieces) =>
   pieces.map((p) => (typeof p === "string" ? p : p.spoken)).join("");
-const shown = (c: Content) => ({ ...c, lead: c.lead.map((p) => lib.plainText(p)) });
+const shown = (c: Content) => ({ ...c, lead: c.lead.map((p) => plainText(p)) });
 const everyText = (c: Content) =>
   [
     c.title,
-    ...c.lead.map((p) => lib.plainText(p)),
+    ...c.lead.map((p) => plainText(p)),
     c.subheading,
     ...c.items.flatMap((i) => [i.bold, i.text]),
   ].join("\n");
@@ -249,9 +251,9 @@ describe("section 5: masks as a screen reader gets them", () => {
     ["a mask last", "The EIN is ••••0417", "The EIN is ending in 0 4 1 7"],
     ["two masks", "••••1234 or ••••5678.", "ending in 1 2 3 4 or ending in 5 6 7 8."],
     ["no mask", "You're not sure.", "You're not sure."],
-  ])("pieces and plainText go round: %s", (_name, text, spoken) => {
+  ])("pieces keep the text: %s", (_name, text, spoken) => {
     const split = lib.pieces(text);
-    expect(lib.plainText(split)).toBe(text);
+    expect(plainText(split)).toBe(text);
     expect(spokenText(split)).toBe(spoken);
   });
 

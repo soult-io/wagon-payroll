@@ -18,7 +18,7 @@
  * Online copy (E1/E2) and the state filing checklist. Display logic and copy
  * live in lib/w2-filing.ts.
  */
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { STATE_ID_MIN_YEAR, type StateNumberGiven } from "@payroll/shared";
 import { useRoute } from "vue-router";
 import Button from "primevue/button";
@@ -747,6 +747,11 @@ async function onMarkFiledError(err: unknown) {
 /** PAY-304: the message about the EIN just recorded; only from the answer, never on a visit. */
 const filedEin = ref<FiledEinContent | null>(null);
 const filedEinVisible = ref(false);
+/** The page was left (browser Back) before the answer: no dialog can open. */
+let left = false;
+onBeforeUnmount(() => {
+  left = true;
+});
 
 function onFiledEinHidden() {
   filedEin.value = null;
@@ -783,7 +788,7 @@ async function submitFiled() {
       uploadError !== null,
     );
     // The dialog says both; toasts would cover its button on a phone.
-    if (!message) {
+    if (!message || left) {
       if (uploadError) {
         notify.error(uploadError, "Filing recorded — but the confirmation PDF upload failed");
       }
@@ -792,6 +797,7 @@ async function submitFiled() {
     filedAttachment.value = null;
     attachInputKey.value += 1;
     fileDialog.value = false;
+    if (left) return;
     await load();
     filedEin.value = message;
     filedEinVisible.value = message !== null;
@@ -1665,6 +1671,8 @@ onMounted(async () => {
         v-model:visible="fileDialog"
         modal
         header="Mark as filed"
+        :closable="!fileBusy"
+        :close-on-escape="!fileBusy"
         :style="{ width: '26rem' }"
         :breakpoints="{ '575px': '95vw' }"
       >
@@ -1743,7 +1751,7 @@ onMounted(async () => {
             {{ fileRefusal }}
           </Message>
           <div class="row dialog-actions">
-            <Button label="Cancel" text severity="secondary" @click="fileDialog = false" />
+            <Button label="Cancel" text severity="secondary" :disabled="fileBusy" @click="fileDialog = false" />
             <Button
               label="Record filing"
               icon="pi pi-check"

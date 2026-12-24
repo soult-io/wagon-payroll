@@ -29,6 +29,10 @@ interface Setup {
   uploadFails?: boolean;
   /** How the page's reload after the recording goes. */
   reload?: "ok" | "offline" | "no tax settings";
+  /** The upload answers when this resolves. */
+  held?: Promise<void>;
+  /** Puts another page of the app after this one in the browser's history. */
+  nextInHistory?: boolean;
 }
 
 const worksheet = {
@@ -85,7 +89,7 @@ async function authedPage(browser: Browser): Promise<Page> {
 
 /** Opens the filing (one page load) and records it. */
 async function record(page: Page, setup: Setup, width?: number) {
-  const { answer, formType = "w2_w3", uploadFails = false, reload = "ok" } = setup;
+  const { answer, formType = "w2_w3", uploadFails = false, reload = "ok", held } = setup;
   const sent: { filedOn?: string }[] = [];
   let uploads = 0;
   await page.unrouteAll();
@@ -99,9 +103,10 @@ async function record(page: Page, setup: Setup, width?: number) {
       json: { filing: filingRow(formType, filed), adjustments: [], corrections: [] },
     });
   });
-  await page.route(`**/api/admin/tax-filings/${ID}/attachments**`, (route) => {
+  await page.route(`**/api/admin/tax-filings/${ID}/attachments**`, async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: { attachments: [] } });
     uploads += 1;
+    await held;
     return uploadFails
       ? route.fulfill({ status: 500, json: { error: "internal" } })
       : route.fulfill({ status: 201, json: { attachment: {} } });
@@ -112,6 +117,11 @@ async function record(page: Page, setup: Setup, width?: number) {
   });
 
   await page.goto(`/admin/filings/${ID}`);
+  if (setup.nextInHistory) {
+    await page.getByRole("link", { name: "Employees" }).first().click();
+    await expect(page).toHaveURL(/\/admin\/employees/);
+    await page.goBack();
+  }
   const open = page.getByRole("button", { name: "Mark as filed" });
   await expect(open).toBeEnabled();
   if (width) await page.setViewportSize({ width, height: 640 });
@@ -260,6 +270,37 @@ for (const reload of ["offline", "no tax settings"] as const) {
     }
   });
 }
+
+test("while it saves the window can't be closed; leaving with the browser shows the short messages", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await record(page, {
+      answer: { einAsFiled: DIFFERENT },
+      uploadFails: true,
+      held,
+      nextInHistory: true,
+    });
+    const form = page.getByRole("dialog", { name: "Mark as filed" });
+    await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(form).toBeVisible();
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\/admin\/employees/);
+    release();
+    await expect(page.getByText("the confirmation PDF upload failed")).toBeVisible();
+    await expect(page.getByText("Filing recorded", { exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
 
 test("no message when there is nothing to say, and for Forms 940 and 941: the toasts as before", async ({
   browser,
