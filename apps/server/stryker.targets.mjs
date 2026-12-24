@@ -59,6 +59,8 @@ export const TARGETS = {
       "test/pay-222-p2-pr1-hold-warning.test.ts",
       "test/pay-222-p2-pr1-reconcile.test.ts",
       "test/pay-222-p2-pr1-round2.test.ts",
+      // PAY-304: deposits stay the same when a filed year has a blank state number.
+      "test/pay-304b-changes.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,
@@ -91,6 +93,8 @@ export const TARGETS = {
       "test/pay-294-*.test.ts",
       // PAY-299: which EIN a W-2 shows, and corrections when it changes.
       "test/pay-299*.test.ts",
+      // PAY-304: the EIN and state numbers as filed.
+      "test/pay-304*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",
