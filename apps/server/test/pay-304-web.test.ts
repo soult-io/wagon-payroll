@@ -3,7 +3,8 @@
  * recorded with another EIN than the one on file. Expected strings are typed
  * out from the final copy file, never imported. The web app has no test
  * runner, so its pure lib is tested here; the dialog itself is tested in
- * e2e/tests/filed-ein-notice.spec.ts.
+ * e2e/tests/filed-ein-notice.spec.ts. Item 2 (answers, notes, closing):
+ * pay-304c-web.test.ts.
  */
 
 import { readFileSync } from "node:fs";
@@ -72,6 +73,8 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
           text: "Look at the copy you saved when you filed. The EIN is in box b of each W-2. Don't use a new download from this app, because it shows the EIN we recorded. No copy? Ask SSA (800-772-6270) if they can tell you which EIN they received.",
         },
       ],
+      closing: null,
+      notes: [],
       uploadFailed: null,
     },
   ],
@@ -99,6 +102,8 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
           text: "Look at the copy you saved when you filed. The EIN is in box b of each W-2. Compare every digit with Copy D here. No copy? Ask SSA (800-772-6270) if they can tell you which EIN they received.",
         },
       ],
+      closing: null,
+      notes: [],
       uploadFailed: null,
     },
   ],
@@ -108,24 +113,18 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
     {
       title: "Filing recorded without an EIN",
       lead: [
-        "There's one more thing to do. It depends on what you sent to Social Security (SSA).",
-        "We had no EIN on file on January 20, 2027, your filing date, so we recorded your 2026 W-2s as filed without one. The EIN on file now, ••••5678, was added later.",
+        "There's one more thing to do.",
+        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the 2026 W-2s in this app, even though EIN ••••5678 is on file now.',
       ],
-      subheading: "What did you send?",
+      subheading: "What to do now",
       items: [
         {
-          bold: 'No EIN, or "Applied For".',
+          bold: "Ask about the W-2s you sent.",
           text: "Ask SSA (800-772-6270) or a tax professional whether you need to correct the W-2s, and how. This app doesn't make the forms for that. If you also sent W-2s, payroll tax returns or unemployment reports to a state without an EIN, ask that state agency too.",
         },
-        {
-          bold: "An EIN.",
-          text: "Our record doesn't match what you sent. Contact support. If the EIN you sent was wrong, you'll also need to correct it with SSA.",
-        },
-        {
-          bold: "You're not sure.",
-          text: "Look at the copy you saved when you filed. The EIN is in box b of each W-2. Don't use a new download from this app, because box b is blank there. No copy? Ask SSA (800-772-6270) if they can tell you which EIN they received.",
-        },
       ],
+      closing: null,
+      notes: [],
       uploadFailed: null,
     },
   ],
@@ -153,6 +152,8 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
           text: "Look at the copy you saved when you filed. The EIN is in box b of each W-2. Don't use a new download from this app, because it shows the EIN on file now. No copy? Ask SSA (800-772-6270) if they can tell you which EIN they received.",
         },
       ],
+      closing: null,
+      notes: [],
       uploadFailed: null,
     },
   ],
@@ -185,7 +186,9 @@ describe("sections 2 and 3: which text shows", () => {
   it.each(CASES)("%s: the year and the filing date come from the filing", (_name, notice) => {
     const text = everyText(content(notice, { year: 2025, filedOn: "2028-03-01" }));
     expect(text).toContain("2025 W-2s");
-    expect(text).toContain("March 1, 2028, your filing date");
+    // Item 2: the message after "none" names no date.
+    if (notice.status === "missing") expect(text).not.toContain("your filing date");
+    else expect(text).toContain("March 1, 2028, your filing date");
     expect(text).not.toMatch(/2026|2027/);
   });
 
@@ -225,8 +228,8 @@ describe("section 5: masks as a screen reader gets them", () => {
       "3.3",
       MISSING,
       [
-        "There's one more thing to do. It depends on what you sent to Social Security (SSA).",
-        "We had no EIN on file on January 20, 2027, your filing date, so we recorded your 2026 W-2s as filed without one. The EIN on file now, ending in 5 6 7 8, was added later.",
+        "There's one more thing to do.",
+        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the 2026 W-2s in this app, even though EIN ending in 5 6 7 8 is on file now.',
       ],
     ],
     [

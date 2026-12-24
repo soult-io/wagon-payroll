@@ -57,6 +57,7 @@ import {
   setClock,
   typo,
 } from "./pay-299b-harness.js";
+import { answer } from "./pay-304c-harness.js";
 import { insertRuns, setEin } from "./w2-state-harness.js";
 import { st } from "./w2-state-oracle.js";
 
@@ -230,7 +231,7 @@ it.each([
   ["no state line", [cleanRun()], false],
   ["New York left blank", NY, true],
 ] as const)(
-  "filed without an EIN, corrected to the one added later (%s): the copy keeps it, the filing stays blank",
+  "filed without an EIN (the owner's answer, PAY-304), corrected to the one added later (%s): the copy keeps it, the filing stays blank",
   async (_n, runs, box15) => {
     await setEin(env, null);
     const id = await noLogin(env, "Noah None", runs);
@@ -240,7 +241,8 @@ it.each([
     await saveEin(env, EIN_A, "not_on_file");
     await hand(id);
     await goTo(5);
-    const filing = await file(env, dateOf(1));
+    const sent = answer("none", box15 ? { NY: "blank" } : {});
+    const filing = await file(env, dateOf(1), 2026, sent);
     await daily(env);
     expect(await owed(env, id)).toBe(false);
     expect(await shownAt(env, packet(id))).toEqual(marked(EIN_A, { box15 }));

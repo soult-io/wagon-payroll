@@ -7,6 +7,9 @@
  * implementer may not edit this file. Synthetic data only. "guard:" = green
  * before the change too.
  *
+ * PAY-304 ruling 1: a filing dated before the first EIN asks the owner what box
+ * b and box 15 showed. "None" keeps the outcome tested here.
+ *
  * Company time zone Europe/Madrid (UTC+1 in January) unless a test says
  * otherwise. The clock runs from 2027-01-06 to 2027-01-20.
  */
@@ -54,6 +57,7 @@ import {
   setClock,
   typo,
 } from "./pay-299b-harness.js";
+import { answer, needs } from "./pay-304c-harness.js";
 import { insertRuns, setEin, voidRun } from "./w2-state-harness.js";
 import { st } from "./w2-state-oracle.js";
 
@@ -167,7 +171,7 @@ describe("what was on file before the first change", () => {
     await saveEin(env, EIN_A, "not_on_file");
     const a = await companyEin(env);
     await noon(12);
-    await filedWith(await file(env, day(9)), null, null);
+    await filedWith(await file(env, day(9), 2026, answer("none")), null, null);
     expect(await owed(env, id)).toBe(false);
     await unfile();
     await filedWith(await file(env, day(10)), EIN_A, a, { digest: true, box15: false });
@@ -180,7 +184,7 @@ describe("what was on file before the first change", () => {
     await noon(10);
     await saveEin(env, EIN_A, "not_on_file");
     await noon(12);
-    const filing = await file(env, day(9));
+    const filing = await file(env, day(9), 2026, answer("none", { NY: "blank" }));
     await filedWith(filing, null, null);
     const [row] = await filedRows(env as never, filing);
     expect(row?.figures.stateLines).toMatchObject([{ state: "NY", stateIdSource: null }]);
@@ -191,7 +195,7 @@ describe("what was on file before the first change", () => {
     ["NY", "004170417"],
     ["IL", "000417041417"],
   ])(
-    "ruling 22: none, and no %s number or release: refused with missing_state_id, nothing is recorded; filed once the number is entered",
+    "ruling 22, replaced by PAY-304 ruling 1: none, and no %s number or release: the owner is asked, nothing is recorded; filed once the number is entered",
     async (state, number) => {
       await env.t.pglite.exec("TRUNCATE payroll_runs CASCADE");
       await insertRuns(env, id, [run("2026-03", st(state))]);
@@ -203,12 +207,11 @@ describe("what was on file before the first change", () => {
       const { worksheetHash } = await openFiling(env, filing);
       const before = await everything(env);
       const res = await postFile(env, filing, day(9), worksheetHash);
-      expect([res.statusCode, res.json()]).toMatchObject([409, { error: "w2_not_ready" }]);
-      expect((res.json() as { issues: string[] }).issues).toContain("missing_state_id");
+      expect([res.statusCode, res.json()]).toEqual(needs({ states: [state] }));
       expect(await everything(env)).toBe(before);
 
       await typeNumber(env, number, state);
-      await file(env, day(9));
+      await file(env, day(9), 2026, answer("none"));
       expect((await filedEin(env, filing)).map((r) => [r.status, r.ein])).toEqual([
         ["missing", null],
       ]);
@@ -320,7 +323,10 @@ describe("ruling 12: EIN events without a row", () => {
   type Expected = typeof REFUSED | null | { ein: string; original?: true };
   const EIN_D = "00-0000004";
 
-  const CASES: [string, { none?: true; steps: Step[]; filed: number; want: Expected }][] = [
+  const CASES: [
+    string,
+    { none?: true; steps: Step[]; filed: number; sent?: object; want: Expected },
+  ][] = [
     [
       "nothing after the filing date, the last change by an older image: the EIN on file",
       {
@@ -506,6 +512,7 @@ describe("ruling 12: EIN events without a row", () => {
           ["new", "11T11", EIN_B],
         ],
         filed: 9,
+        sent: answer("none", {}, EIN_B),
         want: null,
       },
     ],
@@ -549,7 +556,7 @@ describe("ruling 12: EIN events without a row", () => {
       expect(await everything(env)).toBe(before);
       return;
     }
-    const filing = await file(env, day(c.filed));
+    const filing = await file(env, day(c.filed), 2026, c.sent);
     if (c.want === null) return filedWith(filing, null, null);
     const { ein, original } = c.want;
     await filedWith(filing, ein, cts.get(ein) as string, { digest: !original, box15: false });

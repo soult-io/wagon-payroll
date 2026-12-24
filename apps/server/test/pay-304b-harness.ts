@@ -63,7 +63,8 @@ import { setEin } from "./w2-state-harness.js";
 import { canonicalSha, expLines, expW3, type FxRun } from "./w2-state-oracle.js";
 
 export type BoxB = "on_file" | "none" | "other";
-export type Box15 = Partial<Record<"IL" | "NY", "ein" | "blank">>;
+/** "other" (PR 2, rulings 16 and 20): it showed a number we don't have; stored like "blank". */
+export type Box15 = Partial<Record<"IL" | "NY", "ein" | "blank" | "other">>;
 export interface Filer {
   employeeId: number;
   runs: readonly FxRun[];
@@ -134,7 +135,7 @@ function refuseImpossible(people: readonly Filer[], a: Answers, year: number): v
   const states = new Set(linesOf(people, year).map((l) => l.state));
   const asked = ["IL", "NY"].filter((s) => states.has(s) && !(s in (a.entered ?? {})));
   expect(Object.keys(a.box15).sort(), "one answer per asked state").toEqual(asked);
-  if (a.ein !== "on_file") expect(Object.values(a.box15)).not.toContain("ein");
+  expect(Object.values(a.box15)).not.toContain(a.ein === "on_file" ? "other" : "ein");
 }
 
 interface StoredRow {

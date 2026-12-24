@@ -10,7 +10,8 @@
  *
  * PAY-299 PR 2 (rulings 2, 12, 13): an EIN changed after the filing date on
  * the company page is recorded as the one in force on that date. It is not
- * recorded only when an earlier release saved the change.
+ * recorded only when an earlier release saved the change. PAY-304 ruling 1:
+ * when it is the first EIN, the owner is asked, and answers "none" here.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -31,6 +32,7 @@ import {
   denyChange,
   EIN_NEW,
   file291,
+  FILED_ON,
   giveRuns,
   held,
   type Held,
@@ -63,6 +65,7 @@ import {
   withdrawChange,
   moveClock,
 } from "./pay-291-harness.js";
+import { answer } from "./pay-304c-harness.js";
 import { monthly } from "./w2-state-oracle.js";
 
 const NAME_A = "Alder Synthetic";
@@ -166,7 +169,9 @@ async function fileAndCompare(path: Path, later: boolean): Promise<void> {
   }[path];
   expect([SSN_NEW, NAME_NEW, EIN_NEW]).toContain(value); // the edit did land
   await moveClock(env, AT.record);
-  const id = await file291(env, 2026);
+  const asked = path === "company PUT" && later && einBefore === null;
+  const sent = asked ? answer("none", {}, EIN_NEW) : undefined;
+  const id = await file291(env, 2026, FILED_ON, sent);
   expect((await idRows(env, id)).map(identity)).toEqual(expected(path, later, ha, hb));
 }
 
