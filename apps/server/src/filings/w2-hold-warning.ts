@@ -165,7 +165,8 @@ function numberIsBlank(
 ): boolean {
   const { code, state } = issue;
   if (state === undefined) return false;
-  if (code === "state_id_released") return !kept;
+  // Without a release, the number was left blank when the year was recorded as filed (PAY-304).
+  if (code === "state_id_released") return !kept && everReleased.has(state);
   return (
     isStateIdBlockCode(code) &&
     everReleased.has(state) &&

@@ -616,8 +616,23 @@ interface StatePlanContext {
   stateIds: Record<string, StateIdSource | null>;
   /** PR-3 R3: per state, the digest of the entered ID's ciphertext (or null). */
   stateIdDigests: Record<string, string | null>;
-  /** PAY-222 part 2: the states whose number is left blank, with why; their source and digest are null. */
+  /** The states whose number is left blank (PAY-222 part 2, PAY-304), with why; their source and digest are null. */
   released: Map<string, StateIdBlockCode>;
+}
+
+/** The states with tax withheld (or refunded) for the year on any one W-2. */
+function taxedStates(runs: StatePlanContext["runs"]): Set<string> {
+  const taxed = new Set<string>();
+  for (const list of runs.values()) {
+    const byState = new Map<string, number>();
+    for (const { workState, stateTaxCents } of list) {
+      if (workState !== null) {
+        byState.set(workState, (byState.get(workState) ?? 0) + stateTaxCents);
+      }
+    }
+    for (const [state, cents] of byState) if (cents !== 0) taxed.add(state);
+  }
+  return taxed;
 }
 
 /** Load the planner inputs of a year ≥ STATE_BOXES_FROM_YEAR; null before it. */
@@ -636,7 +651,13 @@ async function statePlanContext(
   const stateIds: Record<string, StateIdSource | null> = {};
   const stateIdDigests: Record<string, string | null> = {};
   const released = await activeReleases(db, year, facts);
+  // PAY-304: a filed year takes no number any more, so one left blank when it
+  // was recorded holds nothing, also when its tax changed since.
+  const taxed = taxedStates(runs);
   for (const [state, fact] of Object.entries(facts)) {
+    if (fact.leftBlank && taxed.has(state) && !released.has(state)) {
+      released.set(state, "missing_state_id");
+    }
     stateIds[state] = released.has(state) ? null : fact.source;
     stateIdDigests[state] = released.has(state) ? null : fact.digest;
   }
