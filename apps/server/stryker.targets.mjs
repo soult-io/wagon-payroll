@@ -61,6 +61,7 @@ export const TARGETS = {
       "test/pay-222-p2-pr1-round2.test.ts",
       // PAY-304: deposits stay the same when a filed year has a blank state number.
       "test/pay-304b-changes.test.ts",
+      "test/pay-304c-answers.test.ts",
     ],
     thresholds: { high: 85, low: 70, break: 72 },
     shards: 3,
