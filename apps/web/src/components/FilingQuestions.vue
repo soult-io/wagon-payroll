@@ -255,6 +255,9 @@ defineExpose({ checkAnswered, focusError });
 /* The theme's message colours are too pale for text this long. */
 .filing-questions :deep(.p-message) {
   color: var(--p-text-color);
+  /* It would still be growing when choose() scrolls it into view. */
+  animation: none;
+  transition: none;
 }
 .filing-questions h3 {
   font-size: 1rem;
