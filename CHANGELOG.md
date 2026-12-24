@@ -6,6 +6,42 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.40.0] - 2026-12-24
+
+**After you upgrade:** there's nothing to do. This version changes no amounts,
+and you can go back to 1.39.0.
+
+### Added
+
+- **The app tells you when the EIN it recorded with your W-2 filing isn't the one
+  on file now (PAY-304)** — when you mark your W-2s and W-3 as filed, the app
+  records the company EIN it had on your filing date. If you changed or added
+  your EIN after that date, a message now opens right after you record the
+  filing. It says what to do if you sent Social Security (SSA) a wrong EIN or
+  none. If you changed your EIN, it also says when there's nothing to fix. You
+  also get a message if the app records the EIN as not known. The message stays
+  open until you close it, and it isn't shown again.
+
+### Changed
+
+- **Fuller advice after you change or add your EIN (PAY-304)** — for a year you
+  already marked as filed, the message now also covers payroll tax returns and
+  unemployment reports you sent to a state. If you changed an EIN that was
+  wrong, it covers your Forms 941 too.
+- **The "Mark as filed" window stays open while it saves (PAY-304)** — you can't
+  close it by accident while the app records the filing and uploads your
+  confirmation PDF.
+
+### Known limits
+
+- The app compares dates, not times. If you file, change your EIN later the same
+  day, and only then mark the W-2s as filed, the app records the new EIN and
+  shows no message.
+- If you leave the page right after you record the filing, you may not see the
+  message. The filing is still recorded.
+- You can't change the EIN recorded with a filing in the app. If it doesn't match
+  what you sent, contact support.
+
 ## [1.39.0] - 2026-12-24
 
 **After you upgrade:** you can fix a mistyped company EIN in the app again, or
