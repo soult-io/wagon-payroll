@@ -57,7 +57,12 @@ import {
 import { closingFilings } from "./closing-filings.js";
 import { AnnualFiguresDefectError, applyRate, parseRate5, sumCents } from "./w2-boxes.js";
 import { freezeFiledFigures } from "./w2-filed.js";
-import { type IdentityCounts, identitiesAsFiled, identityCounts } from "./w2-filed-identity.js";
+import {
+  type EinAsFiledNotice,
+  type IdentityCounts,
+  identitiesAsFiled,
+  identityCounts,
+} from "./w2-filed-identity.js";
 import { FrozenFiguresRaceError } from "./w2-furnish-core.js";
 import {
   addDays,
@@ -819,6 +824,12 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const WORKSHEET_CHANGED_MESSAGE =
   "Not recorded yet. The figures on this page changed since you opened it, usually because a payroll was issued or changed. Check the updated figures. If they match what you filed, mark it as filed again. If you already filed different figures, the filed return may need a correction.";
 
+export interface FilingRecorded {
+  filing: TaxFilingRow;
+  /** PAY-304, W-2/W-3 only: null when the EIN as filed is the one on file. */
+  einAsFiled?: EinAsFiledNotice | null;
+}
+
 /**
  * Record a filing (D2 track-only). Filing is idempotent per row: an
  * already-filed row rejects with invalid_transition. Audit-logged in the
@@ -831,7 +842,7 @@ export async function markFiled(
   filingId: number,
   input: MarkFiledInput,
   actorId: string,
-): Promise<TaxFilingRow> {
+): Promise<FilingRecorded> {
   const { db } = deps;
   if (!DATE_RE.test(input.filedOn)) {
     throw new FilingServiceError("invalid_input", "filedOn must be YYYY-MM-DD");
@@ -862,11 +873,11 @@ export async function markFiled(
     if (locked === "worksheet_changed") return locked;
     // PAY-236: before the status change, in the same transaction — a filed
     // W-3 never exists without its employees' figures.
-    const w2Identities =
+    const frozen =
       locked.formType === "w2_w3"
         ? await freezeAsFiled(tx, deps.config, locked, input.filedOn)
         : undefined;
-    if (w2Identities === "worksheet_changed") return w2Identities;
+    if (frozen === "worksheet_changed") return frozen;
     const updated = await tx
       .update(taxFilings)
       .set({
@@ -893,10 +904,10 @@ export async function markFiled(
         filingMethod: method,
         filingReference: reference || null,
         // PAY-291: counts only, never a name or an id.
-        ...(w2Identities ? { w2Identities } : {}),
+        ...(frozen ? { w2Identities: frozen.counts } : {}),
       },
     });
-    return filed;
+    return { filing: filed, ...(frozen ? { einAsFiled: frozen.notice } : {}) };
   });
   // Outside the transaction: the refreshed worksheet is committed, so the
   // admin sees the new figures on reload.
@@ -947,19 +958,19 @@ async function fileableRowUnderLock(
  * recorded. The figures are read once and must add up to exactly that
  * worksheet; worksheet_changed (nothing written) when they, or a state ID,
  * changed since it was refreshed. PAY-291: each employee's name, SSN and the
- * EIN as filed on `filedOn` are kept with them; returns the audit counts.
+ * EIN as filed on `filedOn` are kept with them; returns the audit counts and the PAY-304 notice.
  */
 async function freezeAsFiled(
   tx: Tx,
   config: AppConfig,
   filing: TaxFilingRow,
   filedOn: string,
-): Promise<IdentityCounts | "worksheet_changed"> {
+): Promise<{ counts: IdentityCounts; notice: EinAsFiledNotice | null } | "worksheet_changed"> {
   const { worksheet, figures } = await w3WithFigures(tx, filing.year);
   const hash = worksheetHash(worksheet);
   if (hash !== filing.worksheetHash) return "worksheet_changed";
   const ids = figures.map((f) => f.employeeId);
-  const { identities, ein } = await identitiesAsFiled(tx, config, ids, filedOn);
+  const { identities, ein, notice } = await identitiesAsFiled(tx, config, ids, filedOn);
   // PAY-299: the figures name the EIN in force on the filing date. This read is
   // the one that is kept, so it must add up to the same W-3 too.
   const filed = ein === null ? { worksheet, figures } : await w3WithFigures(tx, filing.year, ein);
@@ -979,7 +990,7 @@ async function freezeAsFiled(
     if (err instanceof FrozenFiguresRaceError) return "worksheet_changed";
     throw err;
   }
-  return identityCounts(identities.values());
+  return { counts: identityCounts(identities.values()), notice };
 }
 
 async function lockedFilingRow(tx: Tx, filingId: number): Promise<TaxFilingRow | undefined> {

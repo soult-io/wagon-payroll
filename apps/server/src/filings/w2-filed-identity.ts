@@ -16,8 +16,9 @@
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { auditEvents, changeRequests, company, employees, type w2FiledFigures } from "@payroll/db";
 import type { AppConfig } from "../config.js";
+import { maskLast4 } from "../crypto/field-encryption.js";
 import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
-import { einInForceOn, type W2Ein } from "../company/w2-ein.js";
+import { einInForceOn, isNewEin, type W2Ein } from "../company/w2-ein.js";
 import type { Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import { W2BlockedError } from "./annual.js";
@@ -52,6 +53,29 @@ function sealedValue(
   const opened = openStored(stored, format, key);
   if (opened === null) throw new W2BlockedError([code]);
   return opened.ciphertext;
+}
+
+/** PAY-304: the EIN recorded as filed is not the one on file now. Masked, for the admin only. */
+export interface EinAsFiledNotice {
+  status: "different" | "missing" | "not_recorded";
+  filedMasked: string | null;
+  currentMasked: string | null;
+}
+
+/** `filed`: the recorded EIN; null = not known. Null when there is nothing to tell. */
+function einNotice(
+  filed: W2Ein | null,
+  onFile: string | null | undefined,
+  key: string,
+): EinAsFiledNotice | null {
+  const currentMasked = maskLast4(onFile, key);
+  if (filed === null) return { status: "not_recorded", filedMasked: null, currentMasked };
+  const current = onFile ? openStored(onFile, EIN_FORMAT, key) : null;
+  if (current === null) return null;
+  if (filed.stored === null) return { status: "missing", filedMasked: null, currentMasked };
+  // By number: an older image can have encrypted the same EIN again.
+  if (!isNewEin(filed.stored, current.plain, key)) return null;
+  return { status: "different", filedMasked: maskLast4(filed.stored, key), currentMasked };
 }
 
 /** The fields changed on a company-local day after `filedOn`. */
@@ -152,9 +176,13 @@ export async function identitiesAsFiled(
   config: Pick<AppConfig, "encryptionKey" | "appTz">,
   employeeIds: readonly number[],
   filedOn: string,
-): Promise<{ identities: Map<number, FiledIdentity>; ein: W2Ein | null }> {
+): Promise<{
+  identities: Map<number, FiledIdentity>;
+  ein: W2Ein | null;
+  notice: EinAsFiledNotice | null;
+}> {
   const out = new Map<number, FiledIdentity>();
-  if (employeeIds.length === 0) return { identities: out, ein: null };
+  if (employeeIds.length === 0) return { identities: out, ein: null, notice: null };
   const people = await tx
     .select({ id: employees.id, legalName: employees.legalName, taxId: employees.taxId })
     .from(employees)
@@ -180,7 +208,7 @@ export async function identitiesAsFiled(
       ...ein,
     });
   }
-  return { identities: out, ein: inForce };
+  return { identities: out, ein: inForce, notice: einNotice(inForce, employer?.ein, key) };
 }
 
 /**

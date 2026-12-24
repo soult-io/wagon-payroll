@@ -157,8 +157,7 @@ export function registerAdminFilingRoutes(app: FastifyInstance, deps: Deps): voi
     const id = intParam((req.params as { id: string }).id);
     if (!id) return reply.code(400).send({ error: "invalid_id" });
     try {
-      const filing = await markFiled({ db, config }, id, body.data, req.authUser!.id);
-      return { filing };
+      return await markFiled({ db, config }, id, body.data, req.authUser!.id);
     } catch (err) {
       return serviceError(err, reply);
     }
