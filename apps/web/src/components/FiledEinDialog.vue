@@ -63,7 +63,7 @@ Masked.props = ["parts"];
           </li>
         </ul>
       </div>
-      <Message v-if="content.uploadFailed" severity="warn" :closable="false">{{ content.uploadFailed }}</Message>
+      <Message v-if="content.uploadFailed" severity="warn" :closable="false" :pt="{ root: { role: 'note', 'aria-live': 'off' } }">{{ content.uploadFailed }}</Message>
     </div>
 
     <template #footer>
