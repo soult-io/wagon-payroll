@@ -630,7 +630,9 @@ function taxedStates(runs: StatePlanContext["runs"]): Set<string> {
         byState.set(workState, (byState.get(workState) ?? 0) + stateTaxCents);
       }
     }
-    for (const [state, cents] of byState) if (cents !== 0) taxed.add(state);
+    for (const [state, cents] of byState) {
+      if (Number.isSafeInteger(cents) && cents !== 0) taxed.add(state);
+    }
   }
   return taxed;
 }
@@ -655,7 +657,7 @@ async function statePlanContext(
   // was recorded holds nothing, also when its tax changed since.
   const taxed = taxedStates(runs);
   for (const [state, fact] of Object.entries(facts)) {
-    if (fact.leftBlank && taxed.has(state) && !released.has(state)) {
+    if (fact.filedBlank && taxed.has(state) && !released.has(state)) {
       released.set(state, "missing_state_id");
     }
     stateIds[state] = released.has(state) ? null : fact.source;
@@ -829,7 +831,7 @@ async function figuresIn(db: ReadDb, year: number, shown?: W2Ein): Promise<W2Fig
   );
 }
 
-/** The states whose box 15 number is blank now: released, or none on file. [] before STATE_BOXES_FROM_YEAR. */
+/** The states whose box 15 number is blank now: released, filed without one, or none on file. [] before STATE_BOXES_FROM_YEAR. */
 export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
   return f.stateLines.filter((l) => l.stateIdSource === null).map((l) => l.state);
 }

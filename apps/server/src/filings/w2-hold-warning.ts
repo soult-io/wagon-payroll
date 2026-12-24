@@ -164,15 +164,10 @@ function numberIsBlank(
   everReleased: ReadonlySet<string>,
 ): boolean {
   const { code, state } = issue;
-  if (state === undefined) return false;
-  // Without a release, the number was left blank when the year was recorded as filed (PAY-304).
-  if (code === "state_id_released") return !kept && everReleased.has(state);
-  return (
-    isStateIdBlockCode(code) &&
-    everReleased.has(state) &&
-    given !== undefined &&
-    !showsStateNumber(given, state)
-  );
+  // A state never released has nothing to warn about, also when it was filed without a number (PAY-304).
+  if (state === undefined || !everReleased.has(state)) return false;
+  if (code === "state_id_released") return !kept;
+  return isStateIdBlockCode(code) && given !== undefined && !showsStateNumber(given, state);
 }
 
 async function missingNumbers(

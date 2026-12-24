@@ -81,7 +81,7 @@ export function stateNumbersGiven(
     const without = new Set([...states, ...blankNumberStates(f)]);
     const check = givenCopyCheck(f.employeeId, year, copy, f, without);
     if (check === "blank") continue;
-    // A copy in force by its EIN alone (PAY-299) has no change to correct.
+    // inForce naming this copy means it differs only in the EIN (PAY-299): nothing to correct.
     const otherChange = check === "changed" && f.inForce?.boxesHash !== copy.boxesHash;
     for (const state of states) {
       if (showsStateNumber(copy, state)) out.push({ state, employeeId: f.employeeId, otherChange });
