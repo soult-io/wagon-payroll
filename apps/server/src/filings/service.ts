@@ -36,6 +36,7 @@ import {
 } from "@payroll/db";
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
+import type { SentAnswers } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
@@ -60,7 +61,6 @@ import { freezeFiledFigures } from "./w2-filed.js";
 import {
   FilingAnswersError,
   fittingAnswers,
-  type SentAnswers,
   statesLeftBlank,
   statesToAsk,
 } from "./w2-filed-answers.js";

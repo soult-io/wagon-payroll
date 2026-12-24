@@ -4,12 +4,11 @@
  * string and condition. Pure: no Vue, no I/O. EINs come masked from the server.
  */
 
-import { joinLabels, stateName } from "@payroll/shared";
+import { joinLabels, type SentAnswers, stateName } from "@payroll/shared";
 import { useDates } from "../composables/useDates";
 import type { EinAsFiled } from "./api";
 import { WRONG_EIN_AT_IRS, WRONG_EIN_AT_SSA, WRONG_EIN_AT_STATE } from "./ein-copy";
 import { askAboutW2c, GIVE_W2C, NO_W2C_FORM, ssaNotForNumber } from "./ein-state-copy";
-import type { SentAnswers } from "./filing-questions";
 
 /** Text, or a mask with what a screen reader says instead of the dots. */
 export type Piece = string | { mask: string; spoken: string };

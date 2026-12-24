@@ -5,30 +5,26 @@
  * I/O. EINs come masked from the server.
  */
 
-import { stateName } from "@payroll/shared";
+import {
+  type FilingAsk,
+  type SentAnswers,
+  type SentEin,
+  type SentStateNumber,
+  stateName,
+} from "@payroll/shared";
 import { useDates } from "../composables/useDates";
-import { askAboutW2c, NO_W2C_FORM, ssaNotForNumber } from "./ein-state-copy";
+import { askAboutW2c, GIVE_W2C, NO_W2C_FORM, ssaNotForNumber } from "./ein-state-copy";
 
-export type BoxB = "on_file" | "none" | "other" | "unsure";
-export type Box15 = "ein" | "blank" | "other" | "unsure";
-
-/** The `ask` of a 409 filing_answers_needed. */
-export interface FilingAsk {
-  einMasked: string;
-  states: string[];
-}
+export type { FilingAsk, SentAnswers };
+export type BoxB = SentEin | "unsure";
+export type Box15 = SentStateNumber | "unsure";
 
 export interface FilingAnswers {
   ein: BoxB | null;
   box15: Partial<Record<string, Box15>>;
 }
 
-/** The `sent` of the request that records the filing. */
-export interface SentAnswers {
-  einMasked: string;
-  ein: Exclude<BoxB, "unsure">;
-  box15: Partial<Record<string, Exclude<Box15, "unsure">>>;
-}
+export const NO_ANSWERS: FilingAnswers = { ein: null, box15: {} };
 
 export interface Choice<T> {
   value: T;
@@ -41,6 +37,49 @@ export interface Guidance {
   bold: string | null;
   lead: string;
   items: { bold: string; text: string }[];
+}
+
+/** The steps of the "Mark as filed" window. */
+export type FileStep = "form" | "questions" | "check";
+export const FILE_TITLES: Record<FileStep, string> = {
+  form: "Mark as filed",
+  questions: "What did you send to SSA?",
+  check: "Check your answers",
+};
+
+export const COPY_D_LINK = "Open a Copy D (new tab)";
+export const CHECK_LEAD =
+  "Please read this once more. After you select Record filing, you can't change these answers in the app.";
+export const DATE_CHANGED =
+  "You changed the filing date, so we cleared your answers. If we still need them, we'll ask again.";
+export const NOT_RECORDED = {
+  summary: "Filing not recorded",
+  detail: "When you're ready, select Mark as filed.",
+};
+export const ANSWER_AGAIN =
+  "Nothing was recorded. Something changed while this window was open, so please answer again.";
+export const NOT_NEEDED =
+  "Nothing was recorded. We don't need those answers any more. Check the details above, then select Record filing again.";
+export const CANT_TELL =
+  'We can\'t tell whether that was recorded. Close this window and reload the page. If it says "Filed" at the top, it was recorded.';
+
+/** The same when the page was left meanwhile. */
+export const CANT_TELL_LEFT = {
+  summary: "We can't tell whether that was recorded",
+  detail: 'Open the filing again. If it says "Filed" at the top, it was recorded.',
+};
+
+/** Said to a screen reader after a choice: what appeared below it. */
+export function statusText(a: { question: boolean; guidance: boolean; warning: boolean }): string {
+  return [
+    a.question ? "The next question is shown below." : "",
+    a.guidance
+      ? "We can't record this answer yet. What to do next is shown below the choices."
+      : "",
+    a.warning ? "Please check this answer. The reason is shown below the choices." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 const NOT_YET = "We can't record this yet.";
@@ -176,7 +215,7 @@ function addNumberText(state: string, year: number): string {
     state === "IL"
       ? ` If it was a temporary number, ask Illinois which number to use now, and add that one too, with "Use from tax year" set to ${next}.`
       : "";
-  return `Close this window. Go to Config → Company → State tax account numbers and add the ${s} number exactly as you sent it, with "Use from tax year" set to ${year}, even if that page says we're using your EIN for ${s}. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed.${temporary} If the number you sent was wrong, also add the right one, with "Use from tax year" set to ${next}. Then give each employee affected a Form W-2c (a corrected W-2) with the right number, and ${askAboutW2c(state)} ${ssaNotForNumber(state)} ${NO_W2C_FORM}`;
+  return `Close this window. Go to Config → Company → State tax account numbers and add the ${s} number exactly as you sent it, with "Use from tax year" set to ${year}, even if that page says we're using your EIN for ${s}. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed.${temporary} If the number you sent was wrong, also add the right one, with "Use from tax year" set to ${next}. Then ${GIVE_W2C} with the right number, and ${askAboutW2c(state)} ${ssaNotForNumber(state)} ${NO_W2C_FORM}`;
 }
 
 export function box15Guidance(a: {
@@ -219,6 +258,11 @@ export function checkBothText(
 }
 
 // ------------------------------------------------------------------- sending
+
+/** An answer on screen can't be recorded; its guidance says what to do. */
+export function notSure(answers: FilingAnswers, ask: FilingAsk): boolean {
+  return answers.ein === "unsure" || ask.states.some((state) => answers.box15[state] === "unsure");
+}
 
 /** The questions on screen without an answer: "ein", then state codes. */
 export function openQuestions(answers: FilingAnswers, ask: FilingAsk): string[] {

@@ -59,7 +59,9 @@ const emit = defineEmits<{ hidden: [] }>();
     </div>
 
     <template #footer>
-      <Button label="Close" class="filed-ein-close" @click="visible = false" />
+      <div class="filed-ein-footer">
+        <Button label="Close" class="filed-ein-close" @click="visible = false" />
+      </div>
     </template>
   </Dialog>
 </template>
@@ -85,10 +87,23 @@ const emit = defineEmits<{ hidden: [] }>();
 .filed-ein-body li + li {
   margin-top: 0.5rem;
 }
+.filed-ein-body :deep(.p-message) {
+  color: var(--p-text-color);
+}
+.filed-ein-body .filed-ein-subhead + p {
+  margin-top: -1rem;
+}
 .filed-ein-subhead {
   font-size: 1rem;
   font-weight: 600;
   margin: 0 0 0.25rem;
+}
+.filed-ein-footer {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  padding-top: 1rem;
+  border-top: 1px solid var(--p-content-border-color);
 }
 @media (max-width: 575px) {
   .filed-ein-close {

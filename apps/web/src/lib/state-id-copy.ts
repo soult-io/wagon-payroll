@@ -4,13 +4,8 @@
  * filed years. Pure: no Vue, no I/O. Counts only, never a number.
  */
 
-import {
-  EIN_DEFAULT_STATES,
-  stateName,
-  W2C_NOT_TO_SSA,
-  w2cWhenNumberArrivesText,
-} from "@payroll/shared";
-import { askAboutW2c, blankNumberText, GIVE_W2C, ssaNotForNumber, usesEin } from "./ein-state-copy";
+import { stateName, usesEin, W2C_NOT_TO_SSA, w2cWhenNumberArrivesText } from "@payroll/shared";
+import { askAboutW2c, blankNumberText, GIVE_W2C, ssaNotForNumber } from "./ein-state-copy";
 import type { StateIdFurnished, StateIdList, StateIdNeeded, StateIdRow } from "./api";
 import {
   affectedEmployees,
@@ -108,8 +103,7 @@ function afterRemoveText(
   const earlier = list.stateIds.some(
     (r) => r.stateCode === row.stateCode && r.fromTaxYear < row.fromTaxYear,
   );
-  const einDefault =
-    list.hasEin && (EIN_DEFAULT_STATES as readonly string[]).includes(row.stateCode);
+  const einDefault = list.hasEin && usesEin(row.stateCode);
   if (!earlier && !einDefault) {
     return `If you remove it, W-2s that show ${s} tax withheld, including ones you already gave out, go on hold until you add a number again or choose to send them without it.`;
   }

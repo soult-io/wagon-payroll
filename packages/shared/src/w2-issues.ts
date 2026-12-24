@@ -5,7 +5,7 @@
  * only: never from a server message, never with an amount.
  */
 
-import { EIN_DEFAULT_STATES } from "./state-ids.js";
+import { usesEin } from "./state-ids.js";
 import { stateName } from "./states.js";
 import { longIsoDate } from "./w2-access.js";
 
@@ -166,7 +166,7 @@ export function w2IssueText(
     employee: ctx.legalName,
     year: ctx.year,
     state: issue.state ? stateName(issue.state) : "",
-    usesEin: (EIN_DEFAULT_STATES as readonly string[]).includes(issue.state ?? ""),
+    usesEin: usesEin(issue.state ?? ""),
     date: issue.date ? longIsoDate(issue.date) : "",
     filed: ctx.filed ?? false,
     kept: ctx.kept ?? false,

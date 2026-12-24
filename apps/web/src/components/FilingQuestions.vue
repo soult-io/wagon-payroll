@@ -20,7 +20,9 @@ import {
   boxBChoices,
   boxBGuidance,
   boxBHelp,
+  CHECK_LEAD,
   type Choice,
+  COPY_D_LINK,
   checkBothText,
   type FilingAnswers,
   type FilingAsk,
@@ -30,6 +32,7 @@ import {
   openQuestions,
   questionLead,
   sentAnswers,
+  statusText,
   summaryRows,
 } from "../lib/filing-questions";
 import MaskedText from "./MaskedText.vue";
@@ -104,15 +107,11 @@ const describedBy = (id: string) =>
 
 function statusAfter(id: string, count: number): string {
   const q = questions.value.find((x) => x.id === id);
-  return [
-    questions.value.length > count ? "The next question is shown below." : "",
-    q?.guidance
-      ? "We can't record this answer yet. What to do next is shown below the choices."
-      : "",
-    q?.warning ? "Please check this answer. The reason is shown below the choices." : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return statusText({
+    question: questions.value.length > count,
+    guidance: Boolean(q?.guidance),
+    warning: Boolean(q?.warning),
+  });
 }
 
 async function choose(id: string, value: string): Promise<void> {
@@ -122,6 +121,8 @@ async function choose(id: string, value: string): Promise<void> {
       ? answerBoxB(answers.value, value as BoxB, props.ask.einMasked)
       : { ...answers.value, box15: { ...answers.value.box15, [id]: value as Box15 } };
   missed.value = missed.value.filter((x) => x !== id);
+  // Emptied first: the same sentence again would not be read out.
+  status.value = "";
   await nextTick();
   status.value = statusAfter(id, count);
   const next = questions.value.length > count ? questions.value[1]?.id : undefined;
@@ -166,7 +167,7 @@ defineExpose({ checkAnswered, focusError });
           <p v-for="text in q.help" :key="text">{{ text }}</p>
         </div>
         <p v-if="q.id === 'ein' && copyDUrl" class="small">
-          <a :href="copyDUrl" target="_blank" rel="noopener">Open a Copy D (new tab)</a>
+          <a :href="copyDUrl" target="_blank" rel="noopener">{{ COPY_D_LINK }}</a>
         </p>
         <p v-if="missed.includes(q.id)" :id="`filing-missed-${q.id}`" class="missed">
           {{ openQuestionError(q.id) }}
@@ -223,7 +224,7 @@ defineExpose({ checkAnswered, focusError });
     </div>
 
     <div v-else class="stack" data-testid="filing-check">
-      <p>Please read this once more. After you select Record filing, you can't change these answers in the app.</p>
+      <p>{{ CHECK_LEAD }}</p>
       <dl>
         <div v-for="row in summary" :key="row.label">
           <dt>{{ row.label }}</dt>
@@ -251,6 +252,10 @@ defineExpose({ checkAnswered, focusError });
 .filing-questions li + li {
   margin-top: 0.5rem;
 }
+/* The theme's message colours are too pale for text this long. */
+.filing-questions :deep(.p-message) {
+  color: var(--p-text-color);
+}
 .filing-questions h3 {
   font-size: 1rem;
   font-weight: 600;
@@ -275,7 +280,7 @@ defineExpose({ checkAnswered, focusError });
   opacity: 0.8;
 }
 .missed {
-  color: var(--p-red-600, #dc2626);
+  color: var(--p-red-700, #b91c1c);
   font-weight: 600;
 }
 dl > div {

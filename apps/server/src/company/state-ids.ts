@@ -22,7 +22,7 @@
 
 import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { auditEvents, company, companyStateIds, taxFilings } from "@payroll/db";
-import { EIN_DEFAULT_STATES } from "@payroll/shared";
+import { EIN_DEFAULT_STATES, usesEin } from "@payroll/shared";
 import { decryptField, encryptField } from "../crypto/field-encryption.js";
 import { einDigits } from "../crypto/sealed-value.js";
 import type { Db } from "../db.js";
@@ -94,10 +94,6 @@ export function maskEinDefault(einStored: string, key: string): string {
   }
 }
 
-function isEinDefaultState(stateCode: string): boolean {
-  return (EIN_DEFAULT_STATES as readonly string[]).includes(stateCode);
-}
-
 /**
  * Which source a W-2 of `taxYear` takes its box 15 ID from, given the
  * state's row start years and whether the company has an EIN. Pure.
@@ -109,7 +105,7 @@ export function stateIdSourceFor(
   hasEin: boolean,
 ): StateIdSource | null {
   if (rowYears.some((y) => y <= taxYear)) return "entered";
-  if (hasEin && isEinDefaultState(stateCode)) return "ein_default";
+  if (hasEin && usesEin(stateCode)) return "ein_default";
   return null;
 }
 
@@ -166,7 +162,7 @@ async function storedBox15(
   const ein = shown ?? (await einOnW2s(db, taxYear));
   for (const state of new Set(states)) {
     const own = rows.filter((r) => r.stateCode === state);
-    const filedWithout = isEinDefaultState(state) && ein.filedBlankStates?.includes(state) === true;
+    const filedWithout = usesEin(state) && ein.filedBlankStates?.includes(state) === true;
     const source = stateIdSourceFor(
       state,
       taxYear,
@@ -522,7 +518,7 @@ async function einDefaultCovers(
   normalized: string,
   otherYears: readonly number[],
 ): Promise<boolean> {
-  if (!isEinDefaultState(target.stateCode)) return false;
+  if (!usesEin(target.stateCode)) return false;
   if (otherYears.some((y) => y < target.fromTaxYear)) return false;
   const [owner] = await tx
     .select({ ein: company.ein })

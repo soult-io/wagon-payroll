@@ -15,6 +15,7 @@
 
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { auditEvents, changeRequests, company, employees, type w2FiledFigures } from "@payroll/db";
+import type { SentEin } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import { maskLast4 } from "../crypto/field-encryption.js";
 import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
@@ -22,7 +23,6 @@ import { einInForceOn, einOnFile, isNewEin, type W2Ein } from "../company/w2-ein
 import type { Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import { W2BlockedError } from "./annual.js";
-import type { SentEin } from "./w2-filed-answers.js";
 
 export type FiledIdentity = Pick<
   typeof w2FiledFigures.$inferSelect,
@@ -205,7 +205,8 @@ export async function identitiesAsFiled(
   // Refuses an unreadable EIN on file, also when another one was in force.
   sealedValue(employer?.ein, EIN_FORMAT, "ein_unreadable", key);
   const inForce = await einInForceOn(tx, filedOn, config.appTz);
-  const asked = inForce !== null && !inForce.unknown && inForce.stored === null && employer?.ein;
+  const asked =
+    inForce !== null && !inForce.unknown && inForce.stored === null && Boolean(employer?.ein);
   const shown = asked && sentEin && sentEin !== "none" ? await einOnFile(tx) : inForce;
   if (shown?.unknown) throw new W2BlockedError(["ein_unreadable"]);
   // What is recorded; null = not known. The figures show `shown`.

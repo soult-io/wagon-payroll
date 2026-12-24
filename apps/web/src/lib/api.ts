@@ -7,7 +7,7 @@
  * non-2xx so views can toast uniformly.
  */
 
-import type { SentAnswers } from "./filing-questions";
+import type { SentAnswers } from "@payroll/shared";
 import type { StateNumberGiven, W2IssueCode } from "@payroll/shared";
 
 // ---------------------------------------------------------------------------

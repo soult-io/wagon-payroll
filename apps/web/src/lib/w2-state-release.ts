@@ -19,10 +19,11 @@ import {
   type StateNumberGiven,
   stateIdHolds,
   stateName,
+  usesEin,
   W2C_NOT_TO_SSA_OR_HERE,
   w2cWhenNumberArrivesText,
 } from "@payroll/shared";
-import { askAboutW2c, blankNumberText, GIVE_W2C, NO_W2C_FORM, usesEin } from "./ein-state-copy";
+import { askAboutW2c, blankNumberText, GIVE_W2C, NO_W2C_FORM } from "./ein-state-copy";
 import type { W2FiguresRow, W2Issue } from "./api";
 import { box15MissingKept, KEPT_W2S_STAY, lineStates } from "./w2-filing";
 import { w2IssueLabel } from "./w2-issues";
