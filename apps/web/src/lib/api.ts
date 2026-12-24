@@ -7,6 +7,7 @@
  * non-2xx so views can toast uniformly.
  */
 
+import type { SentAnswers } from "./filing-questions";
 import type { StateNumberGiven, W2IssueCode } from "@payroll/shared";
 
 // ---------------------------------------------------------------------------
@@ -1706,6 +1707,8 @@ export const adminFilingsApi = {
       filingReference: string;
       /** PAY-193: the worksheet hash shown; a changed worksheet is refused (409 worksheet_changed). */
       expectedWorksheetHash?: string;
+      /** PAY-304: what the W-2s showed; asked with a 409 filing_answers_needed. */
+      sent?: SentAnswers;
     },
   ) =>
     post<{ filing: TaxFilingRow; einAsFiled?: EinAsFiled | null }>(
@@ -1763,6 +1766,8 @@ export const adminFilingsApi = {
       formerEmployeeAccess: FormerEmployeeW2Access[];
       /** PAY-222 part 2: W-2s with a blank or held number whose given copy shows it. */
       stateNumberGiven: StateNumberGiven[];
+      /** PAY-304: the year is filed and nobody can say with which EIN. */
+      einNotRecorded: boolean;
     }>(`/api/admin/annual-forms/w2?year=${year}`),
   // PAY-222 part 2: send the year's W-2s held only for this state's account number, number blank
   w2ReleaseStateId: (year: number, state: string) =>

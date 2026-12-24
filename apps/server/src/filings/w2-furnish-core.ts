@@ -796,6 +796,30 @@ export async function furnishCurrent(
 }
 
 /**
+ * PAY-304: the given W-2 differs from the figures as filed, but only in its EIN
+ * and in state numbers that are blank on one of the two.
+ */
+export function differsInEinOrBlanks(
+  employeeId: number,
+  taxYear: number,
+  given: GivenW2,
+  filed: W2HashFigures,
+): boolean {
+  const { figures } = given;
+  if (figures === null || given.boxesHash === w2FiguresHash(employeeId, taxYear, filed)) {
+    return false;
+  }
+  const blank = new Set(
+    [...figures.stateLines, ...filed.stateLines]
+      .filter((l) => l.stateIdSource === null)
+      .map((l) => l.state),
+  );
+  const hash = (f: W2HashFigures) =>
+    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, blank), einDigest: null });
+  return hash(figures) === hash(filed);
+}
+
+/**
  * PAY-299: the given W-2 differs from the figures as filed only in its EIN
  * (and in numbers of `states` left blank): it was corrected before the year was
  * marked filed with an earlier date, and stays the employee's W-2.

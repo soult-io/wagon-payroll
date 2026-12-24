@@ -1,31 +1,19 @@
 <script setup lang="ts">
 /**
  * PAY-304: stays open after a W-2/W-3 was recorded with another EIN than the
- * one on file now. It sends nothing. Every string comes from
+ * one on file now, or with answers about what was sent. It sends nothing. Every string comes from
  * lib/filed-ein-copy.ts; EINs are masked.
  */
-import { h } from "vue";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import Message from "primevue/message";
-import { type FiledEinContent, type Piece, pieces } from "../lib/filed-ein-copy";
+import type { FiledEinContent } from "../lib/filed-ein-copy";
+import MaskedText from "./MaskedText.vue";
 
 defineProps<{ content: FiledEinContent }>();
 const visible = defineModel<boolean>("visible", { required: true });
 /** The dialog is gone from the page. */
 const emit = defineEmits<{ hidden: [] }>();
-
-/** The dots are for the eye; a screen reader gets the digits. */
-const Masked = (props: { parts: Piece[] }) =>
-  props.parts.map((p) =>
-    typeof p === "string"
-      ? p
-      : [
-          h("span", { class: "filed-ein-mask", "aria-hidden": "true" }, p.mask),
-          h("span", { class: "filed-ein-spoken" }, p.spoken),
-        ],
-  );
-Masked.props = ["parts"];
 </script>
 
 <template>
@@ -52,16 +40,20 @@ Masked.props = ["parts"];
 
     <div class="stack filed-ein-body">
       <div id="filed-ein-lead" class="stack">
-        <p v-for="(parts, i) in content.lead" :key="i"><Masked :parts="parts" /></p>
+        <p v-for="(parts, i) in content.lead" :key="i"><MaskedText :text="parts" /></p>
       </div>
       <div>
         <h3 class="filed-ein-subhead">{{ content.subheading }}</h3>
         <ul>
           <li v-for="(item, i) in content.items" :key="i">
-            <strong><Masked :parts="pieces(item.bold)" /></strong>
-            <Masked :parts="pieces(` ${item.text}`)" />
+            <strong><MaskedText :text="item.bold" /></strong>{{ " " }}<MaskedText :text="item.text" />
           </li>
         </ul>
+      </div>
+      <p v-if="content.closing">{{ content.closing }}</p>
+      <div v-for="note in content.notes" :key="note.heading" class="stack">
+        <h3 class="filed-ein-subhead">{{ note.heading }}</h3>
+        <p v-for="text in note.paragraphs" :key="text">{{ text }}</p>
       </div>
       <Message v-if="content.uploadFailed" severity="warn" :closable="false" :pt="{ root: { role: 'note', 'aria-live': 'off' } }">{{ content.uploadFailed }}</Message>
     </div>
@@ -97,17 +89,6 @@ Masked.props = ["parts"];
   font-size: 1rem;
   font-weight: 600;
   margin: 0 0 0.25rem;
-}
-:deep(.filed-ein-mask) {
-  white-space: nowrap;
-}
-:deep(.filed-ein-spoken) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 @media (max-width: 575px) {
   .filed-ein-close {

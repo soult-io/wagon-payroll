@@ -47,6 +47,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hasTemplate, renderW2AdminCopyD, renderW3Pdf } from "@payroll/documents";
 import type { Db } from "../db.js";
+import { einNotRecorded } from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import type { Guards } from "../plugins/guards.js";
 import {
@@ -273,6 +274,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
         figures,
         await givenCopiesOf(db, q.data.year, figures),
       ),
+      einNotRecorded: await einNotRecorded(db, q.data.year),
       // PAY-208 (2.2d): employees who must agree to the current terms to
       // get this year's W-2 online; the W-2 contact (A6) is on file.
       reconsentNeeded: outdated.size,
