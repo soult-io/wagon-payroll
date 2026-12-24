@@ -174,8 +174,11 @@ export function registerAdminFilingRoutes(app: FastifyInstance, deps: Deps): voi
 
   app.post("/api/admin/tax-filings/:id/file", { preHandler: admin }, async (req, reply) => {
     const body = filedBody.safeParse(req.body);
-    if (!body.success)
-      return reply.code(400).send({ error: "invalid_body", details: body.error.issues });
+    if (!body.success) {
+      // Codes and our own field names only: zod's text repeats unknown key names.
+      const details = body.error.issues.map(({ code, path }) => ({ code, path }));
+      return reply.code(400).send({ error: "invalid_body", details });
+    }
     const id = intParam((req.params as { id: string }).id);
     if (!id) return reply.code(400).send({ error: "invalid_id" });
     try {

@@ -173,13 +173,18 @@ function releasedStillNeeded(
   }
   // PAY-304: the app may not know what was sent, so it only says what it shows.
   const ein = usesEin(n.stateCode);
+  const lacking = needsW2c(n, furnishedBlank);
+  // A W-2 given out with the number keeps it, so only Copy D is sure to be blank.
+  const blank = lacking
+    ? `the ${s} number is left blank on Copy D.`
+    : `the ${s} number on them is left blank.`;
   const filed = ein
-    ? `Your ${y} W-2s are marked as filed. In this app, the ${s} number on them is left blank.`
+    ? `Your ${y} W-2s are marked as filed. In this app, ${blank}`
     : `Your ${y} W-2s are marked as filed with the ${s} number left blank.`;
   const whatToDo = ein
     ? blankNumberText(n.stateCode)
     : `When you get the number, ${w2cWhenNumberArrivesText(s)}`;
-  return needsW2c(n, furnishedBlank)
+  return lacking
     ? {
         text: `${filed} ${whatToDo}`,
         severity: "warn",

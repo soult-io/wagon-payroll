@@ -800,7 +800,10 @@ function closeFileDialog(): void {
 
 function onFileDialogHidden(): void {
   clearQuestions();
-  document.getElementById("mark-filed-button")?.focus();
+  const button = document.getElementById("mark-filed-button");
+  if (button) button.focus();
+  // The message about the EIN can be open by now and keeps the focus.
+  else if (!filedEinVisible.value) focusFiled();
 }
 
 function onFiledAttachmentPick(event: Event) {
@@ -819,15 +822,22 @@ async function explainRefusal(err: ApiError): Promise<boolean> {
   return fileRefusal.value !== null;
 }
 
+/** PAY-304: the page was left, so no window can say it. */
+function tellAfterLeaving(err: unknown, refusal: ApiError | null): void {
+  // The server's text for this one is about a page loaded before the questions existed.
+  if (refusal?.code === "filing_answers_needed") {
+    notify.stickyInfo(NOT_RECORDED.summary, NOT_RECORDED.detail);
+  } else if (refusal || fileStep.value !== "check") {
+    notify.error(err, "Could not record the filing");
+  } else {
+    notify.stickyInfo(CANT_TELL_LEFT.summary, CANT_TELL_LEFT.detail);
+  }
+}
+
 /** Why the form was not marked as filed: what to fix, refreshed figures, or a plain error. */
 async function onMarkFiledError(err: unknown) {
   const refusal = err instanceof ApiError && err.status < 500 ? err : null;
-  // PAY-304: the page was left, so no window can say it.
-  if (left) {
-    if (refusal || fileStep.value !== "check") notify.error(err, "Could not record the filing");
-    else notify.stickyInfo(CANT_TELL_LEFT.summary, CANT_TELL_LEFT.detail);
-    return;
-  }
+  if (left) return tellAfterLeaving(err, refusal);
   if (!refusal && fileStep.value === "check") return onNoClearAnswer();
   if (refusal && (await explainRefusal(refusal))) return;
   const changed = refusal?.code === "worksheet_changed";
@@ -835,11 +845,17 @@ async function onMarkFiledError(err: unknown) {
     err,
     changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
   );
+  // Recorded meanwhile, in another tab or by another admin.
+  const alreadyFiled = refusal?.code === "invalid_transition";
   // PAY-193: show the refreshed figures so the admin can review them.
-  if (changed) {
+  if (changed || alreadyFiled) {
     fileDialog.value = false;
     clearQuestions();
     await load();
+  }
+  if (alreadyFiled) {
+    await nextTick();
+    focusFiled();
   }
 }
 
@@ -852,9 +868,13 @@ onBeforeUnmount(() => {
   left = true;
 });
 
+function focusFiled(): void {
+  (document.getElementById("filing-filed") ?? document.getElementById("filing-page"))?.focus();
+}
+
 function onFiledEinHidden() {
   filedEin.value = null;
-  (document.getElementById("filing-filed") ?? document.getElementById("filing-page"))?.focus();
+  focusFiled();
 }
 
 /** `sent`: the owner's answers about the W-2s as sent (PAY-304); null on the first try. */

@@ -549,7 +549,7 @@ const NOTES: Record<string, Note> = {
   "N4-NY": {
     heading: "New York number in box 15",
     paragraphs: [
-      "We left the New York number blank here because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.",
+      "The New York number is blank in our record of this filing because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.",
       "If the number you sent was right and your employees' copies show it too, you don't need to correct it. If only their copies don't, ask a tax professional how to fix them. If the number you sent was wrong, give each employee affected a Form W-2c (a corrected W-2) with the right number, and ask New York whether it wants one too. This app doesn't make Form W-2c.",
       "If you also sent New York returns or reports with the wrong number, ask New York how to correct them.",
     ],
@@ -557,7 +557,7 @@ const NOTES: Record<string, Note> = {
   "N4-IL": {
     heading: "Illinois number in box 15",
     paragraphs: [
-      "We left the Illinois number blank here because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.",
+      "The Illinois number is blank in our record of this filing because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.",
       "If the number you sent was right and your employees' copies show it too, you don't need to correct it. If only their copies don't, ask a tax professional how to fix them. If the number you sent was wrong, give each employee affected a Form W-2c (a corrected W-2) with the right number, and ask Illinois whether it wants one too. If it does, file it online, not on paper. This app doesn't make Form W-2c.",
       "If you also sent Illinois returns or reports with the wrong number, ask Illinois how to correct them.",
     ],
@@ -631,7 +631,7 @@ describe("the message after recording", () => {
       title: "Filing recorded without an EIN",
       lead: [
         "There's one more thing to do.",
-        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the 2026 W-2s in this app, even though EIN ••••1234 is on file now.',
+        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on Copy D of the 2026 W-2s in this app, even though EIN ••••1234 is on file now.',
       ],
       subheading: "What to do now",
       items: [{ bold: "Ask about the W-2s you sent.", text: SENT_NONE }],
@@ -646,7 +646,7 @@ describe("the message after recording", () => {
       title: "Filing recorded. Keep a copy of what you sent.",
       lead: [
         "We recorded that you sent your 2026 W-2s to Social Security (SSA). You told us box b had a different EIN from the one on file here. We didn't record that number.",
-        "The 2026 W-2s and W-3 in this app show the EIN on file now, ••••1234, which isn't the one you sent. Don't use them as a copy of what you sent, and don't give them to employees.",
+        "Copy D of the 2026 W-2s and the W-3 in this app show the EIN on file now, ••••1234, which isn't the one you sent. Don't use any 2026 W-2 or W-3 from this app as a copy of what you sent, and don't give one to employees.",
         "Keep your own copy of the W-2s and W-3 you sent for at least 4 years.",
       ],
       subheading: "Was the EIN you sent the right one?",
@@ -776,7 +776,7 @@ describe("Config: a filed year with the number left blank", () => {
 
   it.each(STATES)("still needed, %s: some W-2 lacks the number", (state) => {
     const expected = {
-      text: `Your 2026 W-2s are marked as filed. In this app, the ${NAME[state]} number on them is left blank. ${T[state]}`,
+      text: `Your 2026 W-2s are marked as filed. In this app, the ${NAME[state]} number is left blank on Copy D. ${T[state]}`,
       severity: "warn",
       canAdd: false,
     };

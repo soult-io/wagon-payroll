@@ -95,7 +95,7 @@ function missing(current: string, year: number): Body {
     title: "Filing recorded without an EIN",
     lead: [
       "There's one more thing to do.",
-      `We recorded your ${year} W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the ${year} W-2s in this app, even though EIN ${current} is on file now.`,
+      `We recorded your ${year} W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on Copy D of the ${year} W-2s in this app, even though EIN ${current} is on file now.`,
     ],
     subheading: "What to do now",
     items: [{ bold: "Ask about the W-2s you sent.", text: SENT_NONE }],
@@ -135,7 +135,7 @@ function anotherEin(current: string, year: number): Body {
     title: "Filing recorded. Keep a copy of what you sent.",
     lead: [
       `We recorded that you sent your ${year} W-2s to Social Security (SSA). You told us box b had a different EIN from the one on file here. We didn't record that number.`,
-      `The ${year} W-2s and W-3 in this app show the EIN on file now, ${current}, which isn't the one you sent. Don't use them as a copy of what you sent, and don't give them to employees.`,
+      `Copy D of the ${year} W-2s and the W-3 in this app show the EIN on file now, ${current}, which isn't the one you sent. Don't use any ${year} W-2 or W-3 from this app as a copy of what you sent, and don't give one to employees.`,
       "Keep your own copy of the W-2s and W-3 you sent for at least 4 years.",
     ],
     subheading: "Was the EIN you sent the right one?",
@@ -209,7 +209,7 @@ function someNumberNote(ein: SentAnswers["ein"], state: string): string[] {
   const s = stateName(state);
   const temporary = ein === "none" ? TEMPORARY_NUMBER[state] : undefined;
   return [
-    `We left the ${s} number blank here because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.`,
+    `The ${s} number is blank in our record of this filing because we didn't record the one you sent. Keep your own copy, because the blank isn't a copy of what you sent.`,
     `If the number you sent was right and your employees' copies show it too, you don't need to correct it. If only their copies don't, ask a tax professional how to fix them. If the number you sent was wrong, ${GIVE_W2C} with the right number, and ${askAboutW2c(state)} ${NO_W2C_FORM}`,
     `If you also sent ${s} returns or reports with the wrong number, ask ${s} how to correct them.`,
     ...(temporary ? [temporary] : []),

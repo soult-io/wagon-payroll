@@ -6,7 +6,6 @@
  */
 
 import {
-  EIN_DEFAULT_STATES,
   isStateIdBlock,
   isStateIdBlockCode,
   joinLabels,
@@ -99,7 +98,7 @@ export interface StateHoldItem {
 
 function fixText(hold: StateIdHold, year: number, onGivenW2: boolean): string {
   const s = stateName(hold.state);
-  if ((EIN_DEFAULT_STATES as readonly string[]).includes(hold.state)) {
+  if (usesEin(hold.state)) {
     return `Try to fix the number first. For ${s}, it's usually your EIN, plus any extra digits ${s} gave you. Check your EIN under Config → Company → Company profile, and your ${s} number under State tax account numbers.`;
   }
   if (onGivenW2) {

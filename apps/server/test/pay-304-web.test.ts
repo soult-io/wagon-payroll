@@ -114,7 +114,7 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
       title: "Filing recorded without an EIN",
       lead: [
         "There's one more thing to do.",
-        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the 2026 W-2s in this app, even though EIN ••••5678 is on file now.',
+        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on Copy D of the 2026 W-2s in this app, even though EIN ••••5678 is on file now.',
       ],
       subheading: "What to do now",
       items: [
@@ -229,7 +229,7 @@ describe("section 5: masks as a screen reader gets them", () => {
       MISSING,
       [
         "There's one more thing to do.",
-        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on the 2026 W-2s in this app, even though EIN ending in 5 6 7 8 is on file now.',
+        'We recorded your 2026 W-2s as sent to Social Security (SSA) without an EIN, because you told us box b had none, or "Applied For". Box b stays blank on Copy D of the 2026 W-2s in this app, even though EIN ending in 5 6 7 8 is on file now.',
       ],
     ],
     [

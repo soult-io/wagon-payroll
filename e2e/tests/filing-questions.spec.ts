@@ -53,6 +53,8 @@ interface Setup {
   filed?: { einNotRecorded: boolean };
   /** The record route answers from the second request on when this resolves. */
   held?: Promise<void>;
+  /** How long the page's reload of a recorded filing takes, in ms. */
+  reloadMs?: number;
 }
 
 const worksheet = {
@@ -113,6 +115,8 @@ const refused = (error: string, more: object): Answer => ({
 });
 const needed = (...states: string[]): Answer =>
   refused("filing_answers_needed", { ask: { einMasked: MASK, states } });
+/** Another tab or admin recorded the filing meanwhile: the page finds it filed. */
+const ALREADY_FILED = refused("invalid_transition", { message: "filing is already recorded" });
 const recorded = (status: "missing" | "not_recorded" | null): Answer => ({
   status: 200,
   json: {
@@ -151,9 +155,12 @@ async function openFiling(browser: Browser, setup: Setup) {
       },
     }),
   );
-  await page.route(`**/api/admin/tax-filings/${ID}**`, (route) =>
-    route.fulfill({ json: { filing: filingRow(filed), adjustments: [], corrections: [] } }),
-  );
+  await page.route(`**/api/admin/tax-filings/${ID}**`, async (route) => {
+    if (filed && setup.reloadMs) await new Promise((r) => setTimeout(r, setup.reloadMs));
+    return route.fulfill({
+      json: { filing: filingRow(filed), adjustments: [], corrections: [] },
+    });
+  });
   await page.route(`**/api/admin/tax-filings/${ID}/attachments**`, (route) =>
     route.fulfill({ json: { attachments: [] } }),
   );
@@ -162,7 +169,7 @@ async function openFiling(browser: Browser, setup: Setup) {
     if (sent.length > 1) await setup.held;
     const answer = answers.shift();
     if (!answer || answer === "offline") return route.abort();
-    if (answer.status === 200) filed = true;
+    if (answer.status === 200 || answer === ALREADY_FILED) filed = true;
     return route.fulfill(answer);
   });
   await page.goto(`/admin/filings/${ID}`);
@@ -628,6 +635,92 @@ test("a W-2 that isn't ready, refused from the check step: back on the form with
     await expect.poll(() => focusedText(page)).toMatch(/^Not marked as filed\. A state account/);
     expect(await toasts(page).allInnerTexts()).toEqual([]);
   } finally {
+    await page.close();
+  }
+});
+
+for (const [name, reloadMs] of [
+  ["before the window is gone", 0],
+  ["after the window is gone", 1000],
+] as const) {
+  test(`recorded meanwhile in another tab, reloaded ${name}: an error, and the page shows it as filed`, async ({
+    browser,
+  }) => {
+    const { page, sent } = await openFiling(browser, {
+      answers: [needed("NY"), ALREADY_FILED],
+      reloadMs,
+    });
+    try {
+      const dialog = await toQuestions(page);
+      await choice(dialog, "ein", ON_FILE).check();
+      await choice(dialog, "NY", SAME_EIN).check();
+      await press(dialog, "Continue");
+      await press(await at(page, CHECK), "Record filing");
+
+      await expect(
+        page.locator(".p-toast-message-error").filter({ hasText: "Could not record the filing" }),
+      ).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.locator("#filing-filed")).toBeVisible();
+      await expect(openButton(page)).toHaveCount(0);
+      await expect(page.locator("#filing-filed")).toBeFocused();
+      const said = await toasts(page).allInnerTexts();
+      expect(said).toHaveLength(1);
+      expect(said.join()).not.toContain("Filing not recorded");
+      expect(sent).toHaveLength(2);
+      // Nothing moves the focus away later.
+      await page.waitForTimeout(500);
+      await expect(page.locator("#filing-filed")).toBeFocused({ timeout: 1 });
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("the page was left while the answers were sent, and they are refused: not recorded, and what to do", async ({
+  browser,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const OUT_OF_DATE =
+    "Nothing was recorded. This page is out of date. Reload it, then mark the form as filed again.";
+  const { page, sent } = await openFiling(browser, {
+    answers: [
+      needed("NY"),
+      refused("filing_answers_needed", {
+        message: OUT_OF_DATE,
+        ask: { einMasked: MASK, states: ["IL", "NY"] },
+      }),
+    ],
+    held,
+  });
+  try {
+    // A page after this one in the history, to leave to while the window is open.
+    await page.getByRole("link", { name: "Employees" }).first().click();
+    await expect(page).toHaveURL(/\/admin\/employees/);
+    await page.goBack();
+    const dialog = await toQuestions(page);
+    await choice(dialog, "ein", ON_FILE).check();
+    await choice(dialog, "NY", SAME_EIN).check();
+    await press(dialog, "Continue");
+    await press(await at(page, CHECK), "Record filing");
+    await expect.poll(() => sent.length).toBe(2);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/admin\/employees/);
+    await expect(page.locator("#filing-page")).toHaveCount(0);
+    expect(await toasts(page).allInnerTexts()).toEqual([]);
+
+    release();
+    const toast = toasts(page).filter({ hasText: "Filing not recorded" });
+    await expect(toast).toContainText("When you're ready, select Mark as filed.");
+    await expect(toasts(page)).toHaveCount(1);
+    await expect(page.locator(".p-toast-message-error")).toHaveCount(0);
+    await expect(page.getByText("This page is out of date")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    release();
     await page.close();
   }
 });

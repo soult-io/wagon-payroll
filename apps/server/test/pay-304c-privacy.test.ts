@@ -139,6 +139,29 @@ it.each([
   expect(await allTables(env)).toEqual(before);
 });
 
+const UNKNOWN = `Typed ${EIN_A}`;
+it.each([
+  ["beside the answers", { ...answer("on_file", { NY: "ein" }), [UNKNOWN]: "x" }],
+  ["among the states", { ...answer("on_file"), box15: { NY: "ein", [UNKNOWN]: "blank" } }],
+])(
+  "an unknown field name %s: 400, and the name isn't repeated in the answer or the log",
+  async (_n, sent) => {
+    await person(env, "Fil Ed", NY);
+    await firstEin(env);
+    const id = await filingId(env);
+    const { worksheetHash: hash } = await openFiling(env, id);
+    let body = "";
+    let status = 0;
+    const lines = await heard(async () => {
+      const res = await tryFile(env, id, { sent, hash });
+      ({ body, statusCode: status } = res);
+    });
+    expect([status, JSON.parse(body)]).toMatchObject([400, { error: "invalid_body" }]);
+    expect([body, ...lines].filter((t) => t.includes("Typed"))).toEqual([]);
+    expect(await leaked([body, ...lines])).toEqual([]);
+  },
+);
+
 describe("a write fails while the answers are recorded: nothing shown, nothing kept, the next try works", () => {
   it.each(
     (["on_file", "other"] as const).flatMap((ein) =>
