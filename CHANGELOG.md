@@ -6,6 +6,60 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.39.0] - 2026-12-24
+
+**After you upgrade:** you can fix a mistyped company EIN in the app again, or
+add one that was missing. For those two cases, the warning in 1.38.0 no longer
+applies. If your business got a new EIN, talk to a tax professional before you
+change it in the app.
+
+**Going back to an older version:** once you've changed your EIN in this version,
+or entered your first one, don't go back to an older version. It could send
+employees a corrected W-2 with nothing new on it.
+
+### Added
+
+- **Fixing a mistyped EIN now corrects the W-2s you already gave out (PAY-299)**
+  — if you change your company EIN before you mark the year as filed, the app
+  makes a corrected W-2 for everyone whose W-2 shows a different EIN. Employees
+  who get their W-2 online usually have it by the next morning, and the app
+  emails them. You print and hand out the paper copies. It works the same way if
+  you gave out W-2s with no EIN and add it later. If you left your New York or
+  Illinois account number blank, the corrected W-2 shows the new EIN there too.
+  If you already sent the W-2s to Social Security (SSA), mark the year as filed
+  before you change your EIN. If you haven't, wait until everyone has their
+  corrected W-2 before you mark it as filed.
+- **The app asks why your EIN is changing (PAY-299)** — if you already gave out
+  W-2s for a year you haven't marked as filed, it saves a different EIN only to
+  fix a number that was typed wrong. If your business got a new EIN, it tells
+  you not to change it yet, because W-2s for wages paid under the old EIN
+  usually keep it. If you gave out W-2s for such a year and the app has no EIN
+  for you, or can't read the one it has, it asks you to confirm instead. If it
+  couldn't read the old one, employees may get a corrected W-2 even if you type
+  the same number. If you gave out no W-2s for such a year, the app saves the EIN
+  without asking.
+
+### Changed
+
+- **A filing you record later keeps the EIN you had on the filing date
+  (PAY-299)** — if you change your EIN after you filed your W-2s with SSA, and
+  only then mark the year as filed, enter the date you really filed. The app
+  records the EIN it had on that date. If it can't tell which one that was, it
+  may refuse the filing or record the EIN as not known.
+- **Your W-2s for a filed year aren't corrected when you change your EIN
+  (PAY-299)** — the app tells you what to do if you filed them with a wrong EIN.
+  It doesn't make Forms W-2c or W-3c.
+
+### Known limits
+
+- If you changed your EIN in an older version after you gave out W-2s for a year
+  you hadn't marked as filed, the app doesn't know that those W-2s show the old
+  number. It doesn't correct them for that change, and they show the newer
+  number when they are opened again. The same goes for W-2s of a year you marked
+  as filed before version 1.35.0.
+- Forms 941, 940 and 1099-NEC always print the EIN the app has now, also when
+  you print them again for an earlier period.
+
 ## [1.38.0] - 2026-12-23
 
 **Before you upgrade:** until part two of PAY-299 is released, don't change your
