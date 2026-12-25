@@ -13,7 +13,9 @@ import {
   WORKSHEET_W3_FIELDS as W3,
   type WorksheetLine,
 } from "./worksheet-labels";
+import { MY_W2_EMPLOYER_TEXT } from "./w2-employer-copy";
 import type {
+  MyW2Year,
   StateIdFurnished,
   StateIdRow,
   W2StateCheck,
@@ -184,6 +186,18 @@ export function twoUpHelpText(year: number, audience: "admin" | "employee"): str
   return audience === "admin"
     ? "On each W-2 page, the W-2 is the top form. The bottom form is left blank on purpose. You can cut the page along the middle or hand out the whole page."
     : "On each W-2 page, your W-2 is the top form. The bottom form is left blank on purpose, so you don't need to fill it in.";
+}
+
+/** Under a downloadable W-2 on both employee pages: more than one form, two-up pages, another box c. */
+export function myW2HelpLines(
+  w2: Pick<MyW2Year, "ready" | "formCount" | "year" | "employerNotKnown">,
+): string[] {
+  if (!w2.ready) return [];
+  return [
+    myMultiW2Text(w2.formCount, w2.year),
+    twoUpHelpText(w2.year, "employee"),
+    w2.employerNotKnown ? MY_W2_EMPLOYER_TEXT : null,
+  ].filter((t): t is string => t !== null);
 }
 
 type BsoRow = {

@@ -12,6 +12,7 @@ import { w2FurnishedFigures } from "@payroll/db";
 import type { W2Input } from "@payroll/documents";
 import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
 import { W2EinUnknownError } from "../company/w2-ein.js";
+import { employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { type Box15Resolver, w2InputFromFigures } from "./annual.js";
@@ -19,6 +20,8 @@ import { errorClass } from "./shared.js";
 import {
   type FrozenFigures,
   frozenFigures,
+  furnishingRows,
+  givenAt,
   hashVersionFor,
   type W2HashFigures,
   w2FiguresHash,
@@ -177,7 +180,8 @@ function frozenBox15(verified: VerifiedVersion, key: string): Box15Resolver {
 }
 
 /**
- * The PDF input of a frozen version, with the EIN it was given with (PAY-299).
+ * The PDF input of a frozen version, with the EIN (PAY-299) and the employer
+ * name and address (PAY-304, employerOfCopy) it was given with.
  * VersionUnreadableError when nobody can tell which EIN that was: a copy with
  * another one would not be what the employee received.
  */
@@ -188,8 +192,15 @@ export async function frozenW2Input(
   verified: VerifiedVersion,
 ): Promise<W2Input> {
   const box15 = frozenBox15(verified, deps.config.encryptionKey);
+  const { figures } = verified;
+  const key = {
+    hashVersion: hashVersionFor(year),
+    boxesHash: w2FiguresHash(employeeId, year, figures),
+  };
+  const at = givenAt(await furnishingRows(deps.db, employeeId, year), year, key);
+  const { shown } = employerOfCopy(await employerOnW2s(deps.db, year), figures, at);
   try {
-    return await w2InputFromFigures(deps, employeeId, year, verified.figures, box15);
+    return await w2InputFromFigures(deps, employeeId, year, figures, box15, shown);
   } catch (err) {
     if (err instanceof W2EinUnknownError) throw new VersionUnreadableError();
     throw err;

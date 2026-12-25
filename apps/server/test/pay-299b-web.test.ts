@@ -583,7 +583,7 @@ describe("recording the filing", () => {
     else expect(got).toContain(`Not marked as filed. We can't read the ${expected} saved for`);
   });
 
-  it("the note has a paragraph each on an EIN changed and on one added after the filing date, for the W-2/W-3 only", () => {
+  it("the note has a paragraph each on a name or address changed, on an EIN changed and on one added after the filing date, for the W-2/W-3 only", async () => {
     const view = readFileSync(
       resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue"),
       "utf8",
@@ -591,11 +591,22 @@ describe("recording the filing", () => {
     const [note = ""] =
       view.match(/<Message(?:(?!<Message).)*mark-filed-identity-note.*?<\/Message>/) ?? [];
     expect(note).toContain("filing.formType === 'w2_w3'");
+    // PAY-304, ruling 40: help that is always there, not an announcement.
+    expect(note).toMatch(/ role="note"/);
+    expect(note).toMatch(/ aria-live="off"/);
     expect([...note.matchAll(/<p\b[^>]*>(.*?)<\/p>/g)].map((m) => m[1]?.trim())).toEqual([
-      "Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. The one exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.",
+      "Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. One exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.",
+      "{{ MARK_FILED_EMPLOYER_TEXT }}",
       "Was there an EIN here on the filing date, and did you change it later? Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, you can record the filing. If that EIN was wrong, you still need to correct it with SSA. If you sent the new EIN, any other one, or none, don't record the filing. Contact support.",
       "Was there no EIN here on the filing date, and did you add one later? Copy D shows the EIN on file now, even if you sent none or a different one. You can still select Record filing. If we need to know what you sent, we'll ask before we record anything.",
     ]);
+    // PAY-304 (pay-304-item3-copy.md, M1).
+    const { MARK_FILED_EMPLOYER_TEXT } = (await import(
+      resolve(ROOT, "apps/web/src/lib/w2-employer-copy.ts")
+    )) as { MARK_FILED_EMPLOYER_TEXT: string };
+    expect(MARK_FILED_EMPLOYER_TEXT).toBe(
+      "Another exception: is only your business name or address different from what you sent? You can still record the filing. If they changed here after the filing date, Copy D shows the new ones. We record the ones that were here on the filing date, if we can tell. Keep your own copy of what you sent. If you also changed or added your EIN here after the filing date, the next two paragraphs tell you whether you can record the filing.",
+    );
   });
 });
 

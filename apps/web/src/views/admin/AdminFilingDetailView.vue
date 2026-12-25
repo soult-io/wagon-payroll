@@ -109,6 +109,12 @@ import {
   DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
+  EMPLOYER_CHECK_TAG,
+  employerNote,
+  MARK_FILED_EMPLOYER_TEXT,
+  w3EmployerNotKnownText,
+} from "../../lib/w2-employer-copy";
+import {
   box15MissingIdState,
   box15MissingIdText,
   box15MissingKept,
@@ -336,6 +342,17 @@ function yearIssueText(issue: W2Issue, year: number): string {
 const anyW2Corrected = computed(() => w2Rows.value.some((r) => r.corrected));
 /** PAY-304: filed, and nobody can say with which EIN. */
 const einNotRecorded = ref(false);
+/** PAY-304: filed, and nobody can say with which business name and address. */
+const employerNotKnown = ref(false);
+const w2EmployerNote = computed(() => employerNote(w2Rows.value, filed.value));
+/** The ids of what a screen reader says with a W-2's print button. */
+function printHelpIds(row: W2FiguresRow): string | undefined {
+  const ids = [
+    ...(einNotRecorded.value ? [`w2-compare-${row.employeeId}`] : []),
+    ...(row.employerNotKnown ? [`w2-employer-${row.employeeId}`] : []),
+  ];
+  return ids.length > 0 ? ids.join(" ") : undefined;
+}
 /** PAY-304: this W-2 changed, but a new copy could show another EIN than the one sent. */
 function isForSupport(row: Pick<W2FiguresRow, "correctionToFurnish">): boolean {
   return einNotRecorded.value && row.correctionToFurnish;
@@ -470,6 +487,7 @@ async function load() {
   try {
     const res = await adminFilingsApi.detail(filingId);
     filing.value = res.filing;
+    employerNotKnown.value = res.employerNotKnown ?? false;
     adjustments.value = res.adjustments;
     corrections.value = res.corrections;
     attachments.value = (await adminFilingsApi.listAttachments(filingId)).attachments;
@@ -1235,13 +1253,15 @@ onMounted(async () => {
         </Message>
         <Message
           v-if="!w2LoadError && anyW2Corrected && !filed"
+          class="dark-text"
           severity="info"
           :closable="false"
           data-testid="w2-corrected-ssa-note"
         >
           Some W-2s were corrected after employees got them. File the corrected figures with the
           SSA as normal W-2s. Don't mark them CORRECTED. If you already printed a paper Copy A (the
-          SSA's copy) with the old figures, write VOID on it and don't send it.
+          SSA's copy) with the old figures, check the VOID box at the top of it. Don't send it, unless a correct
+          W-2 is on the same page. Then send the whole page.
         </Message>
 
         <!-- PAY-210 (S18): always shown from 2026 — not tied to data. -->
@@ -1368,6 +1388,14 @@ onMounted(async () => {
         </p>
         <!-- Spec 24 (PAY-116) PR-4 (D-PL1): the W-3 is a records copy. -->
         <p class="muted small" style="margin: 0" data-testid="w3-records-note">{{ W3_RECORDS_NOTE }}</p>
+        <p
+          v-if="employerNotKnown && filing.filedOn"
+          class="muted small"
+          style="margin: 0"
+          data-testid="w3-employer-not-known"
+        >
+          {{ w3EmployerNotKnownText(longDate(filing.filedOn)) }}
+        </p>
 
         <template v-if="!w2LoadError">
           <!-- Spec 24 (PAY-116) PR-4 (I3): the state tax check. -->
@@ -1472,6 +1500,27 @@ onMounted(async () => {
           </template>
 
           <h4 id="w2-employees" tabindex="-1" style="margin: 0">Employee W-2s</h4>
+          <Message
+            v-if="w2EmployerNote"
+            class="dark-text"
+            severity="info"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-employer-not-known"
+          >
+            <p class="identity-note">{{ w2EmployerNote.intro }}</p>
+            <p v-if="w2EmployerNote.alreadyFiled" class="identity-note">
+              {{ w2EmployerNote.alreadyFiled }}
+            </p>
+            <ul class="stack" style="margin: 0.5rem 0 0; padding-left: 1.25rem">
+              <li v-for="item in w2EmployerNote.items" :key="item.lead">
+                <p v-for="(text, i) in item.text" :key="text" class="identity-note">
+                  <strong v-if="i === 0">{{ item.lead }}</strong> {{ text }}
+                </p>
+              </li>
+            </ul>
+          </Message>
           <!-- PAY-23: full column titles; the card scrolls horizontally instead
                of abbreviating or double-wrapping headers. Spec 24 (PAY-116)
                PR-4: what the owner acts on first (Checks, Delivery, Documents),
@@ -1488,7 +1537,7 @@ onMounted(async () => {
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data)"
+                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1502,6 +1551,12 @@ onMounted(async () => {
                   />
                   <!-- Round 4: the year's state tax check for a state on this W-2. -->
                   <Tag v-if="inHeldState(data)" value="State tax doesn't match" severity="warn" />
+                  <Tag
+                    v-if="data.employerNotKnown"
+                    :id="`w2-employer-${data.employeeId}`"
+                    :value="EMPLOYER_CHECK_TAG"
+                    severity="secondary"
+                  />
                 </div>
                 <span v-else class="muted">No problems found</span>
               </template>
@@ -1556,14 +1611,14 @@ onMounted(async () => {
                   <span v-if="isForSupport(data)" class="small">{{ DONT_PRINT_TEXT }}</span>
                   <a
                     v-else
-                    :aria-describedby="einNotRecorded ? `w2-compare-${data.employeeId}` : undefined"
+                    :aria-describedby="printHelpIds(data)"
                     :href="adminFilingsApi.w2PrintPacketUrl(data.employeeId, filing.year)"
                     target="_blank"
                     rel="noopener"
                   >
                     <Button
                       :label="data.corrected ? 'Print corrected W-2' : 'Print packet'"
-                      :aria-describedby="einNotRecorded ? `w2-compare-${data.employeeId}` : undefined"
+                      :aria-describedby="printHelpIds(data)"
                       icon="pi pi-print"
                       size="small"
                       text
@@ -1877,9 +1932,12 @@ onMounted(async () => {
             v-if="filing.formType === 'w2_w3'"
             severity="info"
             :closable="false"
+            role="note"
+            aria-live="off"
             data-testid="mark-filed-identity-note"
           >
-            <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. The one exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.</p>
+            <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. One exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.</p>
+            <p class="identity-note">{{ MARK_FILED_EMPLOYER_TEXT }}</p>
             <!-- PAY-299: the EIN as filed is the one in force on the filing date. -->
             <p class="identity-note">Was there an EIN here on the filing date, and did you change it later? Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, you can record the filing. If that EIN was wrong, you still need to correct it with SSA. If you sent the new EIN, any other one, or none, don't record the filing. Contact support.</p>
             <!-- PAY-304: with no EIN on that date, the server asks what was sent. -->

@@ -44,11 +44,13 @@ import {
   storeCompanyEin,
 } from "./pay-299-harness.js";
 import {
+  ADDRESS_OLD,
   boot299b,
   everything,
   file,
   filedEin,
   filingId,
+  NAME,
   postFile,
   put,
   reset299b,
@@ -89,7 +91,14 @@ async function filedWith(
   filing: number,
   ein: string | null,
   ct: string | null,
-  o: { digest?: boolean; year?: number; employee?: number; box15?: boolean } = {},
+  o: {
+    digest?: boolean;
+    year?: number;
+    employee?: number;
+    box15?: boolean;
+    /** PAY-304: the name in the figures: the one on file on the filing date, when it changed since. */
+    name?: string | undefined;
+  } = {},
 ): Promise<void> {
   const [year, who] = [o.year ?? 2026, o.employee ?? id];
   const status = ct === null ? "missing" : "recorded";
@@ -98,6 +107,10 @@ async function filedWith(
   ]);
   const digest = o.digest && ct !== null ? sha256(ct) : undefined;
   expect(await filedDigests(env, filing)).toEqual([[1, digest, true]]);
+  const [row] = await filedRows(env as never, filing);
+  expect((row?.figures as { employer?: unknown } | undefined)?.employer).toEqual(
+    o.name === undefined ? undefined : { name: o.name, address: ADDRESS_OLD },
+  );
   const want = showing(ein, { box15: o.box15 ?? year >= 2026 });
   for (const url of [packet(who, year), copyD(who, year), w3Url(year)]) {
     const got = await shownAt(env, url);
@@ -320,7 +333,7 @@ describe("ruling 12: EIN events without a row", () => {
   type Step = ["new" | "old" | "name", string, string?];
   const REFUSED = "refused";
   /** `original`: the EIN is the lowest row's, so the W-2s carry no digest. */
-  type Expected = typeof REFUSED | null | { ein: string; original?: true };
+  type Expected = typeof REFUSED | null | { ein: string; original?: true; name?: string };
   const EIN_D = "00-0000004";
 
   const CASES: [
@@ -357,7 +370,7 @@ describe("ruling 12: EIN events without a row", () => {
           ["name", "10T11"],
         ],
         filed: 9,
-        want: { ein: EIN_B },
+        want: { ein: EIN_B, name: NAME },
       },
     ],
     [
@@ -369,7 +382,7 @@ describe("ruling 12: EIN events without a row", () => {
           ["name", "10T11"],
         ],
         filed: 9,
-        want: { ein: EIN_C },
+        want: { ein: EIN_C, name: NAME },
       },
     ],
     [
@@ -381,12 +394,13 @@ describe("ruling 12: EIN events without a row", () => {
           ["new", "10T11", EIN_D],
         ],
         filed: 9,
-        want: { ein: EIN_B },
+        // The EIN save of the 10th also put the first name back.
+        want: { ein: EIN_B, name: "Renamed Corp" },
       },
     ],
     [
       "only a name saved after the filing date, no change ever: the EIN on file",
-      { steps: [["name", "10T11"]], filed: 9, want: { ein: EIN_A, original: true } },
+      { steps: [["name", "10T11"]], filed: 9, want: { ein: EIN_A, original: true, name: NAME } },
     ],
     [
       "unmatched between the row and the filing date: refused",
@@ -558,7 +572,7 @@ describe("ruling 12: EIN events without a row", () => {
     }
     const filing = await file(env, day(c.filed), 2026, c.sent);
     if (c.want === null) return filedWith(filing, null, null);
-    const { ein, original } = c.want;
-    await filedWith(filing, ein, cts.get(ein) as string, { digest: !original, box15: false });
+    const { ein, original, name } = c.want;
+    await filedWith(filing, ein, cts.get(ein) as string, { digest: !original, box15: false, name });
   });
 });

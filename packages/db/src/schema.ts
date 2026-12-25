@@ -465,7 +465,11 @@ export const authEvents = pgTable("auth_events", {
   createdAt: createdAt(),
 });
 
-/** Admin mutations to payroll-critical config. */
+/**
+ * Admin mutations to payroll-critical config. Never delete or edit a
+ * `company.update` row (PAY-304): they are the only history of the employer name
+ * and address, and W-2s and W-3s as given out and as filed are printed from it.
+ */
 export const auditEvents = pgTable("audit_events", {
   id: bigserial("id", { mode: "bigint" }).primaryKey(),
   actorId: text("actor_id").notNull(),
@@ -1074,8 +1078,10 @@ export const w2Furnishings = pgTable(
  * frozen when the furnishing is recorded, so an earlier version can be
  * rendered again inside its (j)(6) window. `figures` is exactly the object
  * the furnishing hash covers (integer cents, box 15 by source and
- * ciphertext digest); it never holds an SSN, a name, an address, an EIN or
- * a decrypted state ID. `box15_ciphertexts` maps each entered state line to
+ * ciphertext digest); it never holds an SSN, the employee's name or address,
+ * an EIN or a decrypted state ID. PAY-304: `employer` is the employer name and
+ * address (box c) in plain text, only while it is not the original one
+ * (company/w2-employer.ts). `box15_ciphertexts` maps each entered state line to
  * the stored ciphertext ("enc:v1:…") as posted, v2 only. Keyed by the
  * furnishing's natural key; append-only (trigger in 0029). `source`:
  * furnishing = written with the furnishing row; reconstructed = the gap
@@ -1122,8 +1128,9 @@ export const w2FurnishedFigures = pgTable(
  * employee per revision of a W-2/W-3 filing (the "previously reported"
  * amounts of a later W-2c). The figures on file are the rows of the highest
  * revision. Append-only by trigger (migration 0032). `figures` holds exactly
- * what w2_furnished_figures holds: integer cents, never an SSN, a name, an
- * address, an EIN or a state ID value.
+ * what w2_furnished_figures holds: integer cents, never an SSN, the employee's
+ * name or address, an EIN or a state ID value. PAY-304: `employer` in revision 1
+ * is the employer name and address in force on the filing date.
  *
  * PAY-291: the row also keeps who the W-2 was filed for — the legal name, the
  * encrypted SSN and the encrypted EIN. Status: recorded (the value is held),

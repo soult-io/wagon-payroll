@@ -156,14 +156,14 @@ export const NOT_ENCRYPTED = [
 
 // ------------------------------------------------------------------ oracle
 
-export type Frozen299 = Frozen & { einDigest?: string };
+export type Frozen299 = Frozen & { einDigest?: string; employer?: unknown };
 
 /** The figures with the EIN's digest; no key at all for the original EIN. */
 export function withEin(f: Frozen, ct: string | null): Frozen299 {
   return ct === null ? f : { ...f, einDigest: sha256(ct) };
 }
 
-/** v1 = boxes 1-6; v2 + formCount and the state lines; `einDigest` only when present. */
+/** v1 = boxes 1-6; v2 + formCount and the state lines; `einDigest` and `employer` (PAY-304) only when present. */
 export function hashOf(employeeId: number, taxYear: number, f: Frozen299): string {
   const boxes = {
     employeeId,
@@ -175,6 +175,7 @@ export function hashOf(employeeId: number, taxYear: number, f: Frozen299): strin
     box5: f.box5Cents,
     box6: f.box6Cents,
     ...(f.einDigest === undefined ? {} : { einDigest: f.einDigest }),
+    ...(f.employer === undefined ? {} : { employer: f.employer }),
   };
   if (taxYear < 2026) return canonicalSha({ v: 1, ...boxes });
   return canonicalSha({

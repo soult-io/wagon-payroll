@@ -1573,6 +1573,8 @@ export interface W2FiguresRow {
   furnished: "none" | "online" | "printed" | "paper" | "unknown";
   /** PAY-206 — company-local date of the latest furnishing. */
   furnishedOn: string | null;
+  /** PAY-304 — nobody can tell which business name and address the given W-2 shows. */
+  employerNotKnown?: true;
 }
 
 /** PAY-222 part 2: W-2s taken off hold by a release, and W-2s of the year still on hold. */
@@ -1609,6 +1611,8 @@ export interface MyW2Year {
   formCount: number | null;
   /** PAY-208 (N1) — last day (ISO) this W-2 stays online, incl. the 90-day corrected rule. */
   accessThrough: string;
+  /** PAY-304 — nobody can tell which employer name and address the given W-2 shows. */
+  employerNotKnown?: true;
 }
 
 /** PAY-162 — a filing-level block issue on the tax-filings list. */
@@ -1696,9 +1700,13 @@ export const adminFilingsApi = {
   list: (filter: { year?: number; status?: TaxFilingStatus; formType?: TaxFormType } = {}) =>
     get<{ filings: TaxFilingRow[] }>(`/api/admin/tax-filings${qs(filter)}`),
   detail: (id: number) =>
-    get<{ filing: TaxFilingRow; adjustments: TaxAdjustmentRow[]; corrections: FilingCorrection[] }>(
-      `/api/admin/tax-filings/${id}`,
-    ),
+    get<{
+      filing: TaxFilingRow;
+      adjustments: TaxAdjustmentRow[];
+      corrections: FilingCorrection[];
+      /** PAY-304: filed W-2/W-3; nobody can tell which business name and address were on file then. */
+      employerNotKnown?: true;
+    }>(`/api/admin/tax-filings/${id}`),
   markFiled: (
     id: number,
     input: {

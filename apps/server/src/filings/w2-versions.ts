@@ -14,7 +14,9 @@
  * - A version renders from its FROZEN figures (D-1: the hash input only);
  *   identity fields (SSN, name, address) come from current data at render
  *   time. PAY-299: the EIN (box b, and box 15 for the IL/NY default) is the
- *   one the version was given with (company/w2-ein.ts). Box 15 is else the
+ *   one the version was given with (company/w2-ein.ts). PAY-304: so are the
+ *   employer name and address (box c), unless nobody can tell which they were
+ *   (`employerNotKnown`; company/w2-employer.ts). Box 15 is else the
  *   frozen entered-ID ciphertext (OD-3 A, decrypted here only), or blank.
  * - Read-time integrity check: the frozen figures must re-hash to their key
  *   and each entered line's ciphertext must match its digest; otherwise the
@@ -26,6 +28,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import { hasTemplate, renderW2AdminCopyD, renderW2EmployeePacket } from "@payroll/documents";
+import { copyNotKnown, type YearEmployer } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { lockEmployee } from "../payroll/locks.js";
@@ -46,7 +49,9 @@ import {
   type FurnishingRow,
   furnishingRows,
   furnishingRowsByEmployee,
+  givenAt,
   hashVersionFor,
+  latestRow,
 } from "./w2-furnish-core.js";
 import { currentHash, type FurnishedVia } from "./w2-furnish.js";
 
@@ -85,8 +90,13 @@ export interface W2Version {
   frozen: boolean;
 }
 
+/** PAY-304: nobody can tell which employer name and address (box c) a W-2 shows. A code only. */
+export interface EmployerFlag {
+  employerNotKnown?: true;
+}
+
 /** The employee list item's version (no amount, hash, id or reason). */
-export interface MyW2VersionView {
+export interface MyW2VersionView extends EmployerFlag {
   version: number;
   kind: "original" | "corrected";
   postedOn: string;
@@ -95,7 +105,7 @@ export interface MyW2VersionView {
 }
 
 /** The admin list row's version. */
-export interface AdminW2VersionView {
+export interface AdminW2VersionView extends EmployerFlag {
   version: number;
   kind: "original" | "corrected";
   postedOn: string;
@@ -196,6 +206,31 @@ function isCurrent(v: W2Version, current: string | null, year: number): boolean 
   return current !== null && v.hashVersion === hashVersionFor(year) && v.boxesHash === current;
 }
 
+/** The flag of one version. */
+function employerFlag(
+  v: Pick<W2Version, "hashVersion" | "boxesHash">,
+  rows: readonly FurnishingRow[],
+  year: number,
+  employer: YearEmployer,
+): EmployerFlag {
+  return copyNotKnown(employer, givenAt(rows, year, v)) ? { employerNotKnown: true } : {};
+}
+
+/** The flag of each employee's latest W-2 of the year. */
+export async function employerFlags(
+  db: ReadDb,
+  employeeIds: readonly number[],
+  year: number,
+  employer: YearEmployer,
+): Promise<Map<number, EmployerFlag>> {
+  const flags = new Map<number, EmployerFlag>();
+  for (const [id, rows] of await furnishingRowsByEmployee(db, employeeIds, year)) {
+    const latest = latestRow(rows);
+    if (latest) flags.set(id, employerFlag(latest, rows, year, employer));
+  }
+  return flags;
+}
+
 /**
  * The employee list's `versions` of one year: downloadable = frozen and the
  * year inside its (j)(6) window on `today` (onlineW2Windows; D-5 A, the
@@ -206,6 +241,7 @@ export async function myW2Versions(
   employeeId: number,
   year: number,
   today: string,
+  employer: YearEmployer,
 ): Promise<MyW2VersionView[]> {
   const { db, config } = deps;
   const versions = await onlineVersions(db, employeeId, year, config.appTz);
@@ -213,12 +249,15 @@ export async function myW2Versions(
   const current = await currentHash(db, employeeId, year);
   const windows = await onlineW2Windows(db, employeeId, today, config.appTz);
   const open = windows.some((w) => w.taxYear === year);
+  // Of any method: a version can have been handed out on paper before it was online.
+  const rows = await furnishingRows(db, employeeId, year);
   return versions.map((v) => ({
     version: v.version,
     kind: v.kind,
     postedOn: v.postedOn,
     current: isCurrent(v, current, year),
     downloadable: v.frozen && open,
+    ...employerFlag(v, rows, year, employer),
   }));
 }
 
@@ -227,6 +266,7 @@ export async function adminW2Versions(
   deps: Deps,
   year: number,
   figures: readonly W2Figures[],
+  employer: YearEmployer,
 ): Promise<Map<number, AdminW2VersionView[]>> {
   const ids = figures.map((f) => f.employeeId);
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
@@ -251,6 +291,7 @@ export async function adminW2Versions(
         via: v.via,
         current: isCurrent(v, current, year),
         frozen: v.frozen,
+        ...employerFlag(v, rows.get(f.employeeId) ?? [], year, employer),
       })),
     );
   }

@@ -17,6 +17,7 @@ import {
   type StateNumberGiven,
 } from "@payroll/shared";
 import { stateIdFacts } from "../company/state-ids.js";
+import { employerOnW2s } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { localDate } from "../payroll/run-dates.js";
 import {
@@ -36,6 +37,7 @@ import {
   givenCopyCheck,
   latestGivenCopies,
   showsStateNumber,
+  withGivenEmployer,
 } from "./w2-furnish-core.js";
 import { w2w3Filed } from "./w2-furnish.js";
 import { RELEASE_ACTION, releaseEntityId } from "./w2-state-release-core.js";
@@ -63,7 +65,7 @@ export async function givenCopiesOf(
   figures: readonly W2Figures[],
 ): Promise<Map<number, GivenW2>> {
   const ids = figures.filter((f) => stateNumberStates(f).size > 0).map((f) => f.employeeId);
-  return latestGivenCopies(db, year, ids);
+  return latestGivenCopies(db, year, ids, await employerOnW2s(db, year));
 }
 
 /** One entry per such W-2 and state whose given copy shows the number, by state, then employee. Pure. */
@@ -79,7 +81,8 @@ export function stateNumbersGiven(
     const states = stateNumberStates(f);
     // Every number that is blank now, as withCopiesInForce compares them.
     const without = new Set([...states, ...blankNumberStates(f)]);
-    const check = givenCopyCheck(f.employeeId, year, copy, f, without);
+    // PAY-304: another box c alone is not another change, unless it was called wrong.
+    const check = givenCopyCheck(f.employeeId, year, copy, withGivenEmployer(copy, f), without);
     if (check === "blank") continue;
     // inForce naming this copy means it differs only in the EIN (PAY-299): nothing to correct.
     const otherChange = check === "changed" && f.inForce?.boxesHash !== copy.boxesHash;

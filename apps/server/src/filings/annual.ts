@@ -74,6 +74,12 @@ import {
   type W2Ein,
   W2EinUnknownError,
 } from "../company/w2-ein.js";
+import {
+  asAddress,
+  type Employer,
+  employerOnW2s,
+  type YearEmployer,
+} from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { AddressUnreadableError, w2EmployeeAddressAt } from "../change-requests/address-history.js";
@@ -90,6 +96,8 @@ import {
   givenCopyCheck,
   type InForceCopy,
   latestGivenCopies,
+  w2FiguresHash,
+  withGivenEmployer,
 } from "./w2-furnish-core.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
 import {
@@ -547,6 +555,10 @@ export type W2Figures = {
   inForce?: InForceCopy;
   /** PAY-299: which EIN this W-2 shows; no key = the original (company/w2-ein.ts). Never in an API body. */
   einDigest?: string;
+  /** PAY-304: box c when it is not the original one (company/w2-employer.ts). Never in an API body. */
+  employer?: Employer | undefined;
+  /** PAY-304: box c as this W-2 prints it, from the read `employer` comes from. Never in an API body. */
+  shownEmployer: Employer;
 } & (W2BoxesCents | W2BoxesWithheld) &
   W2StateFields;
 
@@ -805,6 +817,7 @@ async function figuresIn(db: ReadDb, year: number, shown?: W2Ein): Promise<W2Fig
   if (employeeIds.length === 0) return [];
   const params = await ficaParams(db, year);
   const ein = shown ?? (await einOnW2s(db, year));
+  const employer = await employerOnW2s(db, year);
   const ctx = await statePlanContext(db, year, ein);
   const rows = await db
     .select({ id: employees.id, legalName: employees.legalName })
@@ -824,11 +837,13 @@ async function figuresIn(db: ReadDb, year: number, shown?: W2Ein): Promise<W2Fig
       legalName: names.get(employeeId) ?? `#${employeeId}`,
       runCount: sums.runCount,
       ...(ein.digest === null ? {} : { einDigest: ein.digest }),
+      ...(employer.mark ? { employer: employer.mark } : {}),
+      shownEmployer: employer.shown,
       ...withStateLines(figuresFor(sums, params), ctx, employeeId),
     });
   }
   // Deterministic code-point sort (localeCompare is host-dependent).
-  return (await withCopiesInForce(db, year, figures)).sort((a, b) =>
+  return (await withCopiesInForce(db, year, figures, employer)).sort((a, b) =>
     a.legalName < b.legalName ? -1 : a.legalName > b.legalName ? 1 : 0,
   );
 }
@@ -844,42 +859,62 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * blank a number (federal SME ruling 2026-12-22). PAY-299: the same for a copy
  * that shows an EIN put on file after the filing date of a filed year. PAY-304:
  * when nobody knows which EIN was filed, any copy that differs only in its EIN
- * and in blank numbers stands: the app can't say that it is wrong.
+ * and in blank numbers stands: the app can't say that it is wrong. Box c has its
+ * own rule (copyInForce).
  */
 async function withCopiesInForce(
   db: ReadDb,
   year: number,
   figures: W2Figures[],
+  employer: YearEmployer,
 ): Promise<W2Figures[]> {
   const eins = await einsSinceFiled(db, year);
   const notKnown = await einNotRecorded(db, year);
-  const affected = figures
-    .filter((f) => notKnown || eins.size > 0 || blankNumberStates(f).length > 0)
-    .map((f) => f.employeeId);
-  if (affected.length === 0) return figures;
-  const given = await latestGivenCopies(db, year, affected);
+  const ids = figures.map((f) => f.employeeId);
+  const given = await latestGivenCopies(db, year, ids, employer);
   return figures.map((f) => {
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
-    const inForce =
-      notKnown && differsInEinOrBlanks(f.employeeId, year, copy, f)
-        ? { boxesHash: copy.boxesHash }
-        : copyInForce(year, copy, f, eins);
+    const inForce = copyInForce(year, copy, f, notKnown ? "not_known" : eins);
     return inForce ? { ...f, inForce } : f;
   });
 }
 
+/**
+ * The given copy when it stays the employee's W-2 although its hash differs
+ * from that of `f`. Box c comes first: once called wrong, the copy never stays;
+ * otherwise it is left out of what follows. It is compared by value, not by
+ * hash: two copies can show the same one with and without the key.
+ */
 function copyInForce(
   year: number,
   copy: GivenW2,
   f: ReadableW2Figures,
-  eins: ReadonlySet<string | null>,
+  eins: ReadonlySet<string | null> | "not_known",
 ): W2Figures["inForce"] {
   const { boxesHash, figures: shown } = copy;
+  const { employeeId } = f;
+  const shows = (figures: ReadableW2Figures) =>
+    w2FiguresHash(employeeId, year, figures) === boxesHash;
+  if (shows(f)) return undefined;
+  // Frozen figures that fail their hash can't tell why the two differ.
+  if (shown === null && f.employer) return { boxesHash, unverified: true };
+  if (!copy.employerStands) return undefined;
+  const same = withGivenEmployer(copy, f);
+  if (shows(same)) return { boxesHash };
+  const onlyEin =
+    eins === "not_known"
+      ? differsInEinOrBlanks(employeeId, year, copy, same)
+      : shown !== null &&
+        eins.has(shown.einDigest ?? null) &&
+        differsOnlyInEin(employeeId, year, shown, same, new Set(blankNumberStates(f)));
+  return onlyEin ? { boxesHash } : keptForNumber(year, copy, same);
+}
+
+/** The given W-2 shows a number that is blank now, and nothing else changed. */
+function keptForNumber(year: number, copy: GivenW2, f: ReadableW2Figures): W2Figures["inForce"] {
+  const { boxesHash } = copy;
   const blank = new Set(blankNumberStates(f));
-  if (shown && eins.has(shown.einDigest ?? null)) {
-    if (differsOnlyInEin(f.employeeId, year, shown, f, blank)) return { boxesHash };
-  }
   if (blank.size === 0) return undefined;
   const check = givenCopyCheck(f.employeeId, year, copy, f, blank);
   if (check === "unverified") return { boxesHash, unverified: true };
@@ -1465,20 +1500,6 @@ export async function syncAnnualFilings(
 // PDF input assembly (PII decrypted HERE, at render time only)
 // ---------------------------------------------------------------------------
 
-function asAddress(value: unknown): FormAddress | null {
-  if (value === null || typeof value !== "object") return null;
-  const a = value as Partial<FormAddress>;
-  if (!a.line1 || !a.city || !a.state || !a.zip || !a.country) return null;
-  return {
-    line1: a.line1,
-    line2: a.line2,
-    city: a.city,
-    state: a.state,
-    zip: a.zip,
-    country: a.country,
-  };
-}
-
 /** 9 decrypted digits → "123-45-6789" (anything else passes through). */
 function formatSsn(plain: string): string {
   return /^(\d{3})(\d{2})(\d{4})$/.exec(plain)?.slice(1).join("-") ?? plain;
@@ -1505,21 +1526,30 @@ function decryptEin(stored: string, key: string): string {
 /**
  * Company header for official IRS forms: legal name, decrypted EIN, address.
  * PR-3 R4: an EIN that does not decrypt throws EinUnreadableError (W-2/W-3
- * paths: 409 ein_unreadable). PAY-299: `shown` is the stored EIN of the W-2 or
- * W-3 being printed; Forms 940 and 941 leave it out and print the one on file.
+ * paths: 409 ein_unreadable). PAY-299, PAY-304: `shown` is the stored EIN and
+ * the name and address of the W-2 or W-3 being printed; Forms 940 and 941 leave
+ * it out and print the ones on file.
  */
 export async function employerBlock(
   db: Pick<Db, "select">,
   config: AppConfig,
-  shown?: { ein: string | null },
+  shown?: { ein: string | null; employer: Employer },
 ): Promise<{ legalName: string; ein: string | null; address: FormAddress | null }> {
-  const rows = await db.select().from(company).limit(1);
-  const row = rows[0];
-  const ein = shown ? shown.ein : row?.ein;
+  const { ein, employer } = shown ?? (await employerOnFile(db));
   return {
-    legalName: row?.legalName ?? "Unknown",
+    legalName: employer.name,
     ein: ein ? decryptEin(ein, config.encryptionKey) : null,
-    address: asAddress(row?.address),
+    address: employer.address,
+  };
+}
+
+async function employerOnFile(
+  db: Pick<Db, "select">,
+): Promise<{ ein: string | null; employer: Employer }> {
+  const [row] = await db.select().from(company).limit(1);
+  return {
+    ein: row?.ein ?? null,
+    employer: { name: row?.legalName ?? "Unknown", address: asAddress(row?.address) },
   };
 }
 
@@ -1616,17 +1646,19 @@ export async function w2InputWithBoxes(
   );
   if (opts.requireBundledForm && !hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
   const boxes = readableBoxes((await withRenderChecks(db, year, [figures]))[0] as W2Figures);
-  const input = await w2InputFromFigures(deps, employeeId, year, boxes, (_states, stored) =>
-    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines), { stored }),
-  );
+  const box15: Box15Resolver = (_states, stored) =>
+    resolveStateIds(db, config.encryptionKey, year, numberedStates(boxes.stateLines), { stored });
+  const { shownEmployer } = boxes;
+  const input = await w2InputFromFigures(deps, employeeId, year, boxes, box15, shownEmployer);
   return { input, boxes };
 }
 
 /**
  * PAY-223 (brief §5.3): the W-2 PDF input for `figures` — the current
  * figures (w2InputWithBoxes) or a frozen version's. Identity fields (box a
- * SSN, box e name, box f address, box c employer) come from current data and
- * are decrypted here, at render time only (D-1); box 15 comes from `box15`.
+ * SSN, box e name, box f address) come from current data and are decrypted
+ * here, at render time only (D-1); box 15 comes from `box15`. PAY-304: box c is
+ * `employer`, read together with what the hash says about it.
  * PAY-299: box b (and the IL/NY default) is the EIN the figures name, read
  * once, so the PDF agrees with their hash even when the EIN changes meanwhile;
  * W2EinUnknownError when nobody can tell which it is. not_found when the
@@ -1638,6 +1670,7 @@ export async function w2InputFromFigures(
   year: number,
   figures: W2PrintFigures,
   box15: Box15Resolver,
+  employer: Employer,
 ): Promise<W2Input> {
   const { db, config } = deps;
   const rows = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
@@ -1654,7 +1687,7 @@ export async function w2InputFromFigures(
 
   return {
     taxYear: year,
-    employer: await employerBlock(db, config, { ein }),
+    employer: await employerBlock(db, config, { ein, employer }),
     employee: {
       legalName: employee.legalName,
       ssn: employee.taxId ? formatSsn(decryptSsn(employee.taxId, config.encryptionKey)) : null,
@@ -1765,13 +1798,15 @@ export async function w3InputFor(
   const unprintable = blockCodes(checked);
   if (unprintable.length > 0) throw new W2BlockedError(unprintable);
   const readable = readableFigures(checked);
+  // The same on every W-2 of the year (one read of the figures).
+  const [{ shownEmployer: employer }] = readable as [ReadableW2Figures];
   const totals = w3Totals(readable);
   // One read for box e and box 15.
   const ein = await einOnW2s(db, year);
   if (ein.unknown) throw new W2BlockedError(["ein_unreadable"]);
   return {
     taxYear: year,
-    employer: await employerBlock(db, config, { ein: ein.stored }),
+    employer: await employerBlock(db, config, { ein: ein.stored, employer }),
     employeeCount: totals.employeeCount,
     ...w2BoxStrings(totals),
     ...(year < STATE_BOXES_FROM_YEAR ? {} : await w3StateInput(deps, year, readable, ein)),
