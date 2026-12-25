@@ -48,7 +48,8 @@ and is not expected to run on forks — it skips cleanly there.)
 
 ### Clock-shift run (the first year without tax tables)
 
-The `clock-shift` CI job runs the server tests with the clock moved to Jan 2
+The `clock-shift` CI job runs the server tests (in two halves, side by side) and
+the browser journeys with the clock moved to Jan 2
 of the first year that has no bundled federal tax tables: the year after the
 latest one in `BUNDLED_FEDERAL_TAX_YEARS` (`packages/db/src/seed.ts`). It
 catches code and tests that assume "this year has tables" before January
