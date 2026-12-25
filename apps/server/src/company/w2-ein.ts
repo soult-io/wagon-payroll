@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, type SQL, sql } from "drizzle-orm";
 import { auditEvents, company, taxFilings, w2Eins, w2FiledFigures } from "@payroll/db";
 import { encryptField } from "../crypto/field-encryption.js";
 import { CIPHERTEXT, EIN_FORMAT, einDigits, openStored } from "../crypto/sealed-value.js";
@@ -355,13 +355,15 @@ function rowsForOnFile(
  * The value to store as company.ein for the EIN `typed` (XX-XXXXXXX), after
  * recording a change in w2_eins. One EIN keeps one ciphertext, so W-2s that
  * show it stay the same when it comes back. The caller holds FILING_CLOSE_LOCK
- * and the company row, and passes the value on file.
+ * and the company row, and passes the value on file. `at`: the time of the audit
+ * event of the same save; einSaves finds the row by it.
  */
 export async function changeEin(
   tx: Pick<Db, "select" | "insert">,
   key: string,
   onFile: string | null | undefined,
   typed: string,
+  at?: SQL,
 ): Promise<string> {
   const stored = storedEin(onFile);
   const before = await timeline(tx);
@@ -374,7 +376,7 @@ export async function changeEin(
   const rows = rowsForOnFile(stored, known, before.length === 0, recorded, key);
   rows.push({ status: "recorded", einCiphertext: ciphertext });
   try {
-    await tx.insert(w2Eins).values(rows);
+    await tx.insert(w2Eins).values(at ? rows.map((r) => ({ ...r, createdAt: at })) : rows);
   } catch {
     throw new EinWriteError();
   }

@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env222 } from "./pay-222-harness.js";
 import { filedRows, recompute } from "./pay-236-harness.js";
+import { loseSaves, pastTheGuard } from "./pay-299b-harness.js";
 import {
   asSaved,
   BOX,
@@ -102,6 +103,7 @@ describe("the change is made late on January 8 (January 9 in the company's time 
     expect(await filedKeys(env, id)).toEqual([`1 ${key}`, `1 ${key}`]);
     expect(await filedNotKnown(env, id)).toBe(false);
 
+    // Ruling 56: called wrong before the filing date, and filed right.
     const wrong = reasons === TYPO && d > 8;
     const check = async () => {
       await daily(env);
@@ -255,8 +257,10 @@ describe("filed by an earlier release, which wrote no key", () => {
     const { id, pat } = await filedByOldImage();
     await goTo(env, day(5)); // a save before the filing date that ended with C
     await insertEvent(env, { before: asSaved(BOX.N), after: asSaved(BOX.C) });
-    await env.t.pglite.exec(
-      `UPDATE audit_events SET id = -1 WHERE action = 'company.update' AND before ->> 'legalName' = '${BOX.N.name}'`,
+    await pastTheGuard(env, () =>
+      env.t.pglite.exec(
+        `UPDATE audit_events SET id = -1 WHERE action = 'company.update' AND before ->> 'legalName' = '${BOX.N.name}'`,
+      ),
     );
     await goTo(env, day(13));
     await daily(env);
@@ -359,7 +363,7 @@ describe("the worksheet of a filed year is corrected", () => {
     await filingPrints("A", [pat]);
     expect(await filedNotKnown(env, id)).toBe(false);
     // Not only the log says it: the rows are enough.
-    await env.t.pglite.exec("DELETE FROM audit_events WHERE action = 'company.update'");
+    await loseSaves(env);
     await filingPrints("A", [pat]);
     expect(await filedNotKnown(env, id)).toBe(false);
   });

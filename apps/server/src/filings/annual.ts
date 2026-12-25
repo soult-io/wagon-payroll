@@ -898,8 +898,8 @@ function copyInForce(
     w2FiguresHash(employeeId, year, figures) === boxesHash;
   if (shows(f)) return undefined;
   // Frozen figures that fail their hash can't tell why the two differ.
-  if (shown === null && f.employer) return { boxesHash, unverified: true };
-  if (!copy.employerStands) return undefined;
+  if (copy.employer === null) return { boxesHash, unverified: true };
+  if (!copy.employer.stands) return undefined;
   const same = withGivenEmployer(copy, f);
   if (shows(same)) return { boxesHash };
   const onlyEin =

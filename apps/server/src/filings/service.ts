@@ -37,7 +37,12 @@ import {
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
 import type { SentAnswers } from "@payroll/shared";
-import { type EmployerAsFiled, employerInForceOn, employerOnW2s } from "../company/w2-employer.js";
+import {
+  type EmployerAsFiled,
+  employerInForceOn,
+  type EmployerSinceFiled,
+  employerSinceFiled,
+} from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
@@ -766,6 +771,8 @@ export async function getFilingDetail(
   corrections: CorrectionRow[];
   /** PAY-304: filed W-2/W-3: nobody can tell which name and address were on file then. */
   employerNotKnown?: true;
+  /** PAY-304: whether the ones on file now differ from those as filed; null for the other forms. */
+  employerAsFiled: EmployerSinceFiled;
 }> {
   const rows = await db.select().from(taxFilings).where(eq(taxFilings.id, filingId)).limit(1);
   let filing = rows[0];
@@ -803,15 +810,14 @@ export async function getFilingDetail(
       ),
     )
     .orderBy(desc(auditEvents.id));
-  const employerNotKnown =
-    filing.formType === "w2_w3" &&
-    filing.status === "filed" &&
-    (await employerOnW2s(db, filing.year)).notKnown;
+  const employerAsFiled =
+    filing.formType === "w2_w3" ? await employerSinceFiled(db, filing.year) : null;
   return {
     filing,
     adjustments,
     corrections,
-    ...(employerNotKnown ? { employerNotKnown } : {}),
+    ...(employerAsFiled === "not_known" ? { employerNotKnown: true } : {}),
+    employerAsFiled,
   };
 }
 
@@ -849,6 +855,7 @@ export interface FilingRecorded {
   filing: TaxFilingRow;
   /** PAY-304, W-2/W-3 only: null when the EIN as filed is the one on file. */
   einAsFiled?: EinAsFiledNotice | null;
+  employerAsFiled: EmployerSinceFiled;
 }
 
 /**
@@ -926,7 +933,7 @@ export async function markFiled(
         ...filedAudit(frozen, input.sent),
       },
     });
-    return { filing: filed, ...(frozen ? { einAsFiled: frozen.notice } : {}) };
+    return recordedFiling(filed, frozen);
   });
   // Outside the transaction: the refreshed worksheet is committed, so the
   // admin sees the new figures on reload.
@@ -941,6 +948,12 @@ interface RecordedW2s {
   counts: IdentityCounts;
   notice: EinAsFiledNotice | null;
   employerAsFiled: EmployerAsFiled;
+  employerSinceFiled: EmployerSinceFiled;
+}
+
+function recordedFiling(filing: TaxFilingRow, frozen: RecordedW2s | undefined): FilingRecorded {
+  if (!frozen) return { filing, employerAsFiled: null };
+  return { filing, einAsFiled: frozen.notice, employerAsFiled: frozen.employerSinceFiled };
 }
 
 /**
@@ -1049,6 +1062,7 @@ async function freezeAsFiled(
     counts: identityCounts(identities.values()),
     notice,
     employerAsFiled: employer.status,
+    employerSinceFiled: employer.sinceFiled,
   };
 }
 

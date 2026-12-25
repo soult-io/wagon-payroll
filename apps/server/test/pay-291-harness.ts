@@ -135,7 +135,7 @@ export async function moveClock(env: Env, iso: string): Promise<void> {
 export async function reset291(env: Env): Promise<void> {
   await reset(env);
   await env.t.pglite.exec(
-    "DELETE FROM audit_events; TRUNCATE change_requests CASCADE; TRUNCATE w2_eins RESTART IDENTITY",
+    "TRUNCATE audit_events; TRUNCATE change_requests CASCADE; TRUNCATE w2_eins RESTART IDENTITY",
   );
   await storeEin(env, sealed(env, EIN));
 }

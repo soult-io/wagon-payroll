@@ -7,7 +7,7 @@
  * pay-304-item3-copy.md, section 2. Synthetic data only.
  */
 
-import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, type Route, test } from "@playwright/test";
 import {
   LIVE_QA,
   loadEphemeralState,
@@ -17,6 +17,7 @@ import {
   submitPassword,
   submitTotp,
 } from "./qa.js";
+import { fits, lowestContrast } from "./support/look.js";
 
 const ID = 990305;
 const TAG = "Check business name and address";
@@ -101,6 +102,8 @@ interface Setup {
   /** `employerNotKnown` of the filing. */
   filingNotKnown?: boolean;
   einNotRecorded?: boolean;
+  /** Which part on file now isn't the one as filed (PR 3). */
+  asFiled?: { name: boolean; address: boolean } | "not_known" | null;
 }
 
 type Login = Parameters<typeof newAuthedPage>[1];
@@ -184,6 +187,7 @@ async function openFiling(page: Page, s: Setup, width?: number): Promise<void> {
         adjustments: [],
         corrections: [],
         ...(s.filingNotKnown ? FLAG : {}),
+        ...(s.asFiled === undefined ? {} : { employerAsFiled: s.asFiled }),
       },
     }),
   );
@@ -229,44 +233,6 @@ async function above(a: Locator, b: Locator): Promise<void> {
   const [x, y] = [await a.boundingBox(), await b.boundingBox()];
   if (!x || !y) throw new Error("not shown");
   expect(x.y + x.height).toBeLessThanOrEqual(y.y + 1);
-}
-
-/** The lowest contrast of any text and any list bullet in `el` with what is behind it (WCAG 2, relative luminance). */
-async function lowestContrast(el: Locator): Promise<number> {
-  return el.evaluate((root) => {
-    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-    if (!ctx) throw new Error("no canvas");
-    /** The colours painted over each other on white, as the browser mixes them. */
-    const painted = (colours: string[]): number => {
-      for (const c of ["#fff", ...colours]) {
-        ctx.fillStyle = c;
-        ctx.fillRect(0, 0, 1, 1);
-      }
-      const [r = 0, g = 0, b = 0] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => {
-        const s = v / 255;
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-    const ratios: number[] = [];
-    // A bullet has the colour of its item, whatever the paragraphs in it have.
-    const coloured = new Set<Element>(Array.from(root.querySelectorAll("li")));
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement && node.textContent?.trim()) coloured.add(node.parentElement);
-    }
-    for (const parent of coloured) {
-      const behind: string[] = [];
-      for (let e: Element | null = parent; e; e = e.parentElement) {
-        behind.unshift(getComputedStyle(e).backgroundColor);
-      }
-      const back = painted(behind);
-      const text = painted([...behind, getComputedStyle(parent).color]);
-      ratios.push((Math.max(back, text) + 0.05) / (Math.min(back, text) + 0.05));
-    }
-    if (ratios.length === 0) throw new Error("no text");
-    return Math.min(...ratios);
-  });
 }
 
 /** The words the experts ruled out for these cases (rulings 9 and 31). */
@@ -422,15 +388,100 @@ test("the print button keeps the description it already had (PAY-304, the EIN no
   }
 });
 
-test("the older note on corrected W-2s says what to do with a printed Copy A (ruling 34)", async ({
+test("the older note on corrected W-2s says what to do with a printed Copy A (ruling 34), and a name or address isn't called a figure (C1)", async ({
   browser,
 }) => {
   const page = await authedPage(browser, "admin");
   try {
     await openFiling(page, { rows: [w2Row(1, PAT, { corrected: true })] });
     await expect(page.getByTestId("w2-corrected-ssa-note")).toHaveText(
-      "Some W-2s were corrected after employees got them. File the corrected figures with the SSA as normal W-2s. Don't mark them CORRECTED. If you already printed a paper Copy A (the SSA's copy) with the old figures, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.",
+      "Some W-2s were corrected after employees got them. File the corrected information with the SSA as normal W-2s. Don't mark them CORRECTED. If you already printed a paper Copy A (the SSA's copy) with the old information, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.",
     );
+  } finally {
+    await page.close();
+  }
+});
+
+// ------------------------------------------------------------------ ruling 56: still owed in a filed year
+
+const O1_F = [
+  "Some employees still need a corrected W-2 with the right business name or address. They're marked \"Corrected copy needed\" below. We don't send it after you've marked the W-2s as filed. Print it, give it to the employee now, and select Mark given on paper.",
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, don't use this copy. The employee needs a Form W-2c instead, which this app doesn't make.",
+];
+/** `employerCorrectionOwed`: owed because of the name or address, not of an amount or the EIN. */
+const OWED = { corrected: true, correctionToFurnish: true, employerCorrectionOwed: true };
+
+test("a filed year with a corrected copy still owed: one note above the list, and the row keeps its tag and buttons, also for someone who gets the W-2 online", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    await openFiling(page, {
+      rows: [
+        w2Row(1, PAT, OWED),
+        w2Row(2, "Olga Online", { ...OWED, consented: true, furnished: "online" }),
+        w2Row(3, QUINN),
+      ],
+      filed: true,
+    });
+    const box = page.getByRole("note").filter({ hasText: "still need a corrected W-2" });
+    await expect(box).toHaveCount(1);
+    await expect(box.locator("p")).toHaveText(O1_F);
+    await expect(box).toHaveClass(/p-message-warn/);
+    await expect(box).toHaveAttribute("aria-live", "off");
+    await expect(box.getByRole("button")).toHaveCount(0);
+    await above(box, rowOf(page, PAT));
+    expect(await lowestContrast(box)).toBeGreaterThanOrEqual(4.5);
+    for (const name of [PAT, "Olga Online"]) {
+      const row = rowOf(page, name);
+      await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Print corrected W-2" })).toBeVisible();
+      await expect(
+        row.getByRole("button", { name: `Mark ${name}'s corrected W-2 as given on paper` }),
+      ).toBeVisible();
+    }
+    await expect(rowOf(page, QUINN).getByText("Corrected copy needed")).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await fits(page, box, 320);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the older banner counts only the other corrected copies that are due", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    const amount = { corrected: true, correctionToFurnish: true };
+    const banner = page.getByTestId("w2-paper-correction-banner");
+    await openFiling(page, { rows: [w2Row(1, PAT, OWED), w2Row(2, QUINN, amount)], filed: true });
+    await expect(banner).toHaveText(
+      '1 employee needs a corrected paper W-2 for 2026. Print it, give or mail it to them, then choose "Mark given on paper".',
+    );
+    await openFiling(page, { rows: [w2Row(1, PAT, OWED)], filed: true });
+    await expect(rowOf(page, PAT)).toBeVisible();
+    await expect(banner).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("guard: that note isn't there in an open year, for a copy owed for another reason, or when none is owed", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    for (const { more, filed } of [
+      // In an open year the server never says why (pay-304g-filed.test.ts).
+      { more: { corrected: true, correctionToFurnish: true }, filed: false },
+      { more: { corrected: true, correctionToFurnish: true }, filed: true },
+      { more: { corrected: true }, filed: true },
+    ]) {
+      await openFiling(page, { rows: [w2Row(1, PAT, more)], filed });
+      await expect(rowOf(page, PAT)).toBeVisible();
+      await expect(page.getByText("Some employees still need a corrected W-2")).toHaveCount(0);
+    }
   } finally {
     await page.close();
   }
@@ -504,6 +555,223 @@ test("Mark as filed: the second paragraph of the note is about the name and addr
   }
 });
 
+// ------------------------------------------------------------------ PR 3: changed since it was filed
+
+const D5 = "If your business moved, tell the IRS on Form 8822-B.";
+const D6 = "If your business changed its legal name, write to the IRS to tell them.";
+const D7 =
+  "If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.";
+const NO_REASON = "That alone isn't a reason to correct the W-2s you filed with SSA.";
+const w2c = (right: string) =>
+  `Give each employee affected a Form W-2c (a corrected W-2) with the right ${right}. This app doesn't make Form W-2c. Don't write CORRECTED on a W-2 from this app instead.`;
+const SSA_CALL =
+  "If SSA might not recognize your business by the name you filed, call SSA at 800-772-6270.";
+const F6 = "Ask a tax professional how to fill in the form, and whether anything has to go to SSA.";
+const CHANGED = [
+  {
+    title: "the name",
+    asFiled: { name: true, address: false },
+    heading: "Your business name here has changed since you filed",
+    intro:
+      "On your filing date, January 20, 2027, a different business name was on file here. The 2026 W-3 and Copy D in this app keep that one. Read both cases below. One or both may be true for you.",
+    lead: "Your business changed its name, or it's only written differently.",
+    tell: [D6, D7],
+    wrong: "The name was wrong on the W-2s you filed.",
+    right: "name",
+    call: true,
+  },
+  {
+    title: "the address",
+    asFiled: { name: false, address: true },
+    heading: "Your business address here has changed since you filed",
+    intro:
+      "On your filing date, January 20, 2027, the business address on file here was different, incomplete or missing. The 2026 W-3 and Copy D in this app don't show the new one. Read both cases below. One or both may be true for you.",
+    lead: "Your business moved, or the address is only written differently.",
+    tell: [D5, D7],
+    wrong: "The address was wrong or missing on the W-2s you filed.",
+    right: "address",
+    call: false,
+  },
+  {
+    title: "both",
+    asFiled: { name: true, address: true },
+    heading: "Your business name and address here have changed since you filed",
+    intro:
+      "On your filing date, January 20, 2027, a different business name was on file here, and the address was different, incomplete or missing. The 2026 W-3 and Copy D in this app don't show the new ones. Read both cases below. One or both may be true for you.",
+    lead: "Your business moved or changed its name, or they're only written differently.",
+    tell: [D5, D6, D7],
+    wrong: "The name or address was wrong, or the address was missing, on the W-2s you filed.",
+    right: "name and address",
+    call: true,
+  },
+];
+type Changed = (typeof CHANGED)[number];
+/** [bold, rest] of the two items. */
+const changedItems = (c: Changed, otherState: boolean): [string, string[]][] => [
+  [c.lead, [NO_REASON, ...c.tell]],
+  [c.wrong, [w2c(c.right), ...(c.call ? [SSA_CALL] : []), F6, ...(otherState ? [L7] : [])]],
+];
+const changedNote = (page: Page, c: Changed) =>
+  page.getByRole("note").filter({ has: page.getByRole("heading", { name: c.heading }) });
+
+for (const c of CHANGED) {
+  test(`changed since the filing, ${c.title}: the note on the filing page, by the state lines, also at 320 px`, async ({
+    browser,
+  }) => {
+    const page = await authedPage(browser, "admin");
+    try {
+      for (const [more, otherState] of [
+        [CA, false],
+        [{}, false],
+        [IL, true],
+      ] as const) {
+        await openFiling(page, { rows: [w2Row(1, PAT, more)], filed: true, asFiled: c.asFiled });
+        const box = changedNote(page, c);
+        await expect(box).toHaveCount(1);
+        const items = changedItems(c, otherState);
+        await expect(box).toHaveText(
+          inOrder(c.heading, c.intro, ...items.flatMap(([lead, rest]) => [lead, ...rest])),
+        );
+        const li = box.getByRole("listitem");
+        await expect(li).toHaveCount(2);
+        for (const [i, [lead, rest]] of items.entries()) {
+          await expect(li.nth(i)).toHaveText(inOrder(lead, ...rest));
+          await expect(li.nth(i).locator("strong, b")).toHaveText([lead]);
+        }
+        expect((await box.innerText()).includes("800-772-6270")).toBe(c.call);
+        expect(await box.innerText()).not.toMatch(NEVER);
+      }
+      const box = changedNote(page, c);
+      await expect(box).toHaveAttribute("aria-live", "off");
+      await expect(box.getByRole("button")).toHaveCount(0);
+      await above(page.getByTestId("w3-records-note"), box);
+      await above(box, page.getByRole("heading", { name: "Employee W-2s" }));
+      expect(await lowestContrast(box)).toBeGreaterThanOrEqual(4.5);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await fits(page, box, 320);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("nothing changed since the filing, or nobody can tell: no such note; not known shows its own line", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    for (const { asFiled, own } of [
+      { asFiled: null, own: 0 },
+      { asFiled: { name: false, address: false }, own: 0 },
+      { asFiled: "not_known", own: 1 },
+    ] as const) {
+      await openFiling(page, {
+        rows: [w2Row(1, PAT, IL)],
+        filed: true,
+        asFiled,
+        filingNotKnown: asFiled === "not_known",
+      });
+      await expect(rowOf(page, PAT)).toBeVisible();
+      await expect(page.getByText(/here (has|have) changed since you filed/)).toHaveCount(0);
+      await expect(page.getByText(W1, { exact: true })).toHaveCount(own);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+const recorded = {
+  id: ID,
+  formType: "w2_w3",
+  year: 2026,
+  quarter: 0,
+  dueDate: "2027-02-01",
+  status: "filed",
+  worksheet: null,
+  worksheetHash: null,
+  fractionsOfCents: "0.00",
+  filedOn: "2027-01-20",
+  filingMethod: "mail",
+  filingReference: null,
+  remindersSent: [],
+  createdAt: null,
+  updatedAt: null,
+};
+/** Record the filing on the page; `einAsFiled` opens the window about the EIN, or not. */
+async function recordFiling(page: Page, employerAsFiled: object, einAsFiled: object | null) {
+  await openFiling(page, { rows: [w2Row(1, PAT, IL)] });
+  const answer = (route: Route, more: object) =>
+    route.fulfill({ json: { filing: recorded, employerAsFiled, ...more } });
+  let filed = false;
+  await page.route(`**/api/admin/tax-filings/${ID}`, (route) =>
+    filed ? answer(route, { adjustments: [], corrections: [] }) : route.fallback(),
+  );
+  await page.route(`**/api/admin/tax-filings/${ID}/file`, (route) => {
+    filed = true;
+    return answer(route, { einAsFiled });
+  });
+  await page.getByRole("button", { name: "Mark as filed" }).click();
+  const form = page.getByRole("dialog", { name: "Mark as filed" });
+  await expect(form).not.toHaveClass(/p-dialog-enter-active/);
+  const date = form.locator("#filedOn input");
+  await date.fill("2027-01-20");
+  await date.press("Tab"); // closes the calendar
+  await form.getByRole("button", { name: "Record filing" }).click();
+}
+
+for (const c of CHANGED) {
+  test(`changed since the filing, ${c.title}: the window about the EIN says it too, and so does the page behind it`, async ({
+    browser,
+  }) => {
+    const page = await authedPage(browser, "admin");
+    try {
+      await recordFiling(page, c.asFiled, {
+        status: "different",
+        filedMasked: "••••1234",
+        currentMasked: "••••5678",
+      });
+      const dialog = page.getByRole("dialog", {
+        name: "Filing recorded. Check which EIN you sent.",
+      });
+      await expect(dialog.getByRole("heading", { name: c.heading, level: 3 })).toBeVisible();
+      await expect(dialog).not.toHaveClass(/p-dialog-enter-active/);
+      const said = ((await dialog.textContent()) ?? "").replace(/\s+/g, " ");
+      let from = said.indexOf(c.heading);
+      const phone = said.slice(from).includes("800-772-6270");
+      for (const t of [
+        c.intro,
+        ...changedItems(c, true).flatMap(([lead, rest]) => [lead, ...rest]),
+      ]) {
+        const at = said.indexOf(t, from);
+        expect([t, at >= from]).toEqual([t, true]);
+        from = at;
+      }
+      expect(phone).toBe(c.call);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await fits(page, dialog.locator(".p-dialog-content"), 320);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(changedNote(page, c)).toHaveCount(1);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("changed since the filing, and the EIN is the same: no window, the note is on the page", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    const c = CHANGED[0] as Changed;
+    await recordFiling(page, c.asFiled, null);
+    await expect(changedNote(page, c)).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
 // ------------------------------------------------------------------ the employee's pages
 
 const year = (y: number, more: Row = {}): Row => ({
@@ -559,27 +827,6 @@ for (const [who, path, more] of [
 }
 
 // ------------------------------------------------------------------ 320 px
-
-/** All of `el` is on the screen from left to right, and none of its text is cut off. */
-async function fits(page: Page, el: Locator, width: number): Promise<void> {
-  const box = await el.boundingBox();
-  if (!box) throw new Error("not shown");
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(width);
-  const cut = await el.evaluate((node) =>
-    [node, ...Array.from(node.querySelectorAll("*"))].some(
-      (e) => getComputedStyle(e).display !== "inline" && e.scrollWidth > e.clientWidth + 1,
-    ),
-  );
-  expect(cut).toBe(false);
-  expect(
-    await page.evaluate(() => {
-      const { scrollWidth, clientWidth } = document.documentElement;
-      return scrollWidth - clientWidth;
-    }),
-    "the page doesn't scroll sideways",
-  ).toBeLessThanOrEqual(0);
-}
 
 test("320 px: the note, the line under the W-3 and the paragraph in Mark as filed fit the screen", async ({
   browser,

@@ -28,10 +28,13 @@ import { w2FurnishedFigures, w2Furnishings } from "@payroll/db";
 import type { GivenCopy } from "@payroll/shared";
 import { storedEnteredStateIds } from "../company/state-ids.js";
 import {
+  type CopyEmployer,
   type Employer,
   type EmployerMark,
   employerMark,
   employerOfCopy,
+  type GivenAt,
+  mayCarryEmployer,
   type YearEmployer,
 } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
@@ -619,8 +622,8 @@ function boxesOf(f: W2BoxesCents): W2BoxesCents {
 export interface GivenW2 {
   boxesHash: string;
   figures: FrozenFigures | null;
-  /** PAY-304: box c alone does not make this copy a corrected one (employerOfCopy). */
-  employerStands: boolean;
+  /** PAY-304: null: the figures fail their hash and may have carried box c, so nobody can tell. */
+  employer: CopyEmployer | null;
 }
 
 /** The stored figures when they still re-hash to their key, else null. */
@@ -640,25 +643,111 @@ interface GivenRow {
 
 /**
  * PAY-304: when the employee got the W-2 with this hash: its first row of any
- * method. The date of a backfill row is not that date, so it counts from
- * January 1, the first day it can have been given.
+ * method. The date of a backfill row is only the last day it can have been given;
+ * the first is January 1.
  */
 export function givenAt(
   rows: readonly FurnishingRow[],
   taxYear: number,
   key: { hashVersion: number; boxesHash: string },
-): Date {
+): GivenAt {
   const first = rows
     .filter((r) => r.hashVersion === key.hashVersion && r.boxesHash === key.boxesHash)
     .reduce<FurnishingRow | null>((a, r) => (a === null || r.id < a.id ? r : a), null);
-  if (first !== null && first.method !== "backfill") return first.furnishedAt;
-  return localDayStart(`${taxYear + 1}-01-01`, appTz());
+  const january = localDayStart(`${taxYear + 1}-01-01`, appTz());
+  const to = first?.furnishedAt ?? january;
+  return { from: first?.method === "backfill" ? january : to, to };
+}
+
+/**
+ * PAY-304: the employees whose given W-2s differ from their W-2 of now in box c
+ * alone. True: one of those copies was called wrong in time, so the employee is
+ * owed the corrected one; false: a filed year owes none for box c.
+ */
+export async function correctedForEmployer(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  current: readonly (CopyFigures & { employeeId: number })[],
+  given: ReadonlyMap<number, readonly FurnishingRow[]>,
+  employer: YearEmployer,
+): Promise<Map<number, boolean>> {
+  const frozen = await frozenOfYear(db, taxYear, [...given.keys()]);
+  const out = new Map<number, boolean>();
+  for (const f of current) {
+    const { employeeId } = f;
+    const rows = given.get(employeeId) ?? [];
+    const hash = copyHash(employeeId, taxYear, f);
+    const figuresOf = (boxesHash: string) => {
+      const row = frozen.find((r) => r.employeeId === employeeId && r.boxesHash === boxesHash);
+      return row ? provenFigures(employeeId, taxYear, row) : null;
+    };
+    const plain = (figures: W2HashFigures) =>
+      w2FiguresHash(employeeId, taxYear, { ...figures, employer: undefined });
+    const now = f.inForce ? figuresOf(hash) : f;
+    const others = [...new Set(rows.map((r) => r.boxesHash))]
+      .filter((h) => h !== hash)
+      .map((boxesHash) => ({ boxesHash, figures: figuresOf(boxesHash) }));
+    const onlyEmployer = others.every(
+      ({ figures }) => now !== null && figures !== null && plain(figures) === plain(now),
+    );
+    if (others.length === 0 || !onlyEmployer) continue;
+    const hashVersion = hashVersionFor(taxYear);
+    const wrong = others.some(({ boxesHash, figures }) => {
+      const at = givenAt(rows, taxYear, { hashVersion, boxesHash });
+      return !employerOfCopy(employer, figures ?? {}, at).stands;
+    });
+    out.set(employeeId, wrong);
+  }
+  return out;
 }
 
 /** `current` with box c as on the given copy when that stands, so the two compare without it. */
 export function withGivenEmployer<F extends W2HashFigures>(given: GivenW2, current: F): F {
-  if (given.figures === null || !given.employerStands) return current;
+  if (given.figures === null || !given.employer?.stands) return current;
   return { ...current, employer: given.figures.employer };
+}
+
+/** The frozen figures of the year's given W-2s, every version. */
+async function frozenOfYear(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  employeeIds: readonly number[],
+): Promise<(GivenRow & { employeeId: number })[]> {
+  if (employeeIds.length === 0) return [];
+  return db
+    .select({
+      employeeId: w2FurnishedFigures.employeeId,
+      boxesHash: w2FurnishedFigures.boxesHash,
+      figures: w2FurnishedFigures.figures,
+    })
+    .from(w2FurnishedFigures)
+    .where(
+      and(
+        inArray(w2FurnishedFigures.employeeId, [...employeeIds]),
+        eq(w2FurnishedFigures.taxYear, taxYear),
+        eq(w2FurnishedFigures.hashVersion, hashVersionFor(taxYear)),
+      ),
+    );
+}
+
+/**
+ * PAY-304: some W-2 given to the employee was called wrong in time. In a filed
+ * year a corrected one that was only printed then doesn't stand: the next print
+ * shows the name and address as filed.
+ */
+function wrongCopyGiven(
+  taxYear: number,
+  rows: readonly FurnishingRow[],
+  frozen: readonly (GivenRow & { employeeId: number })[],
+  employer: YearEmployer,
+): boolean {
+  return rows.some(({ employeeId, hashVersion, boxesHash }) => {
+    const row = frozen.find((f) => f.employeeId === employeeId && f.boxesHash === boxesHash);
+    const figures = row ? provenFigures(employeeId, taxYear, row) : null;
+    if (figures === null) return false;
+    const at = givenAt(rows, taxYear, { hashVersion, boxesHash });
+    return !employerOfCopy(employer, figures, at).stands;
+  });
 }
 
 /**
@@ -677,20 +766,7 @@ export async function latestGivenCopies(
   const out = new Map<number, GivenW2>();
   const given = await furnishingRowsByEmployee(db, employeeIds, taxYear);
   if (given.size === 0) return out;
-  const frozen = await db
-    .select({
-      employeeId: w2FurnishedFigures.employeeId,
-      boxesHash: w2FurnishedFigures.boxesHash,
-      figures: w2FurnishedFigures.figures,
-    })
-    .from(w2FurnishedFigures)
-    .where(
-      and(
-        inArray(w2FurnishedFigures.employeeId, [...given.keys()]),
-        eq(w2FurnishedFigures.taxYear, taxYear),
-        eq(w2FurnishedFigures.hashVersion, hashVersionFor(taxYear)),
-      ),
-    );
+  const frozen = await frozenOfYear(db, taxYear, [...given.keys()]);
   for (const [employeeId, rows] of given) {
     const latest = latestRow(rows);
     const row = frozen.find(
@@ -703,8 +779,20 @@ export async function latestGivenCopies(
       console.error("[filings] W-2 given copy: frozen figures failed the integrity check");
     }
     const at = givenAt(rows, taxYear, latest);
-    const employerStands = figures === null || employerOfCopy(employer, figures, at).stands;
-    out.set(employeeId, { boxesHash: row.boxesHash, figures, employerStands });
+    const copy =
+      figures === null && mayCarryEmployer(employer)
+        ? null
+        : employerOfCopy(employer, figures ?? {}, at);
+    const replaced =
+      copy?.stands === true &&
+      employer.history.filing !== null &&
+      !offChannelDelivered(rows, latest.boxesHash, latest.hashVersion, null) &&
+      wrongCopyGiven(taxYear, rows, frozen, employer);
+    out.set(employeeId, {
+      boxesHash: row.boxesHash,
+      figures,
+      employer: copy && replaced ? { ...copy, stands: false } : copy,
+    });
   }
   return out;
 }
