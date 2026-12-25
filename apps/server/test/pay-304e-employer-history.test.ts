@@ -133,6 +133,37 @@ describe("a change without a reason", () => {
     expect(await row()).toEqual([[2026, true]]);
   });
 
+  it("a former employee, who reaches only their W-2s: the flag is on the year's row there too, and absent while nothing changed", async () => {
+    const olga = await onl(env, "Olga Online");
+    await daily(env);
+    await env.t.pglite.query(
+      "UPDATE employees SET status = 'terminated', termination_date = '2026-12-31' WHERE id = $1",
+      [olga.employeeId],
+    );
+    const rows = async () => {
+      const res = await env.t.app.inject({
+        method: "GET",
+        url: "/api/my/w2",
+        headers: olga.session as never,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const body = res.json() as { former?: unknown; w2s: Record<string, unknown>[] };
+      // Only the W-2-only access gets this part of the answer.
+      expect(body.former).toEqual(expect.objectContaining({ companyName: expect.any(String) }));
+      return body.w2s.map((w) => [
+        w.year,
+        w.downloadable,
+        "employerNotKnown" in w,
+        w.employerNotKnown,
+      ]);
+    };
+    expect(await rows()).toEqual([[2026, true, false, undefined]]);
+    await change(env, "B");
+    expect(await rows()).toEqual([[2026, true, true, true]]);
+    expect(await myVersions(env, olga)).toEqual([true]);
+    expect(await prints(env, "download", olga)).toBe("B");
+  });
+
   it.each([
     ["a rename", ["N"]],
     ["two changes", ["B", "C"]],

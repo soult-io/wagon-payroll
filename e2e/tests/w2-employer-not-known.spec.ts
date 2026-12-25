@@ -250,7 +250,7 @@ async function lowestContrast(el: Locator): Promise<number> {
     };
     const ratios: number[] = [];
     // A bullet has the colour of its item, whatever the paragraphs in it have.
-    const coloured = new Set<Element>(root.querySelectorAll("li"));
+    const coloured = new Set<Element>(Array.from(root.querySelectorAll("li")));
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.parentElement && node.textContent?.trim()) coloured.add(node.parentElement);
