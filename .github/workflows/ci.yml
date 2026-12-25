@@ -220,16 +220,16 @@ jobs:
   # Jan 2 of the first year with no bundled federal tax tables
   # (scripts/clock-target.mjs; 2027-01-02 while 2025 + 2026 are bundled). It
   # catches tests and code that assume "this year has tables" before January
-  # does. The offset is computed once for the whole job and passed to every
+  # does. The offset is computed once per part and passed to every
   # process as whole days. Gates push-image from day one.
   #
   # PAY-225: the Playwright journeys also run at the shifted clock, so the job
   # uses the e2e job's Playwright image (chromium + system libs baked in).
   #
   # Three parts side by side: in one job the server suite alone took 34 of the
-  # 40 minutes, and the journeys after it ran into the limit. push-image needs
-  # every part.
-  clock-shift:
+  # 40 minutes, and the journeys after it ran into the limit. The job
+  # clock-shift below stands for all parts.
+  clock-shift-part:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -323,6 +323,22 @@ jobs:
             e2e/playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The one check that the merge rules and push-image read: green only when
+  # every part above passed (a failed, cancelled or skipped part fails it).
+  clock-shift:
+    needs: [clock-shift-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.clock-shift-part.result }}
+        run: |
+          echo "clock-shift parts: $RESULT"
+          test "$RESULT" = "success"
 
   push-image:
     # Image is pushed only from main (spec 8/13). This repo is artifact-only:
