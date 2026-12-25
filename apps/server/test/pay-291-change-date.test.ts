@@ -412,7 +412,7 @@ describe("8: edits committed while the filing is being recorded", () => {
     );
   }, 300_000);
 
-  it("lock order: employees FOR SHARE in id order, then company FOR SHARE, then the change events, then the insert", async () => {
+  it("lock order: employees FOR SHARE in id order, then company FOR SHARE, then the change events and the name and address, then the insert", async () => {
     await moveClock(env, AT.record);
     const id = await insertFiling(env, { year: 2026 });
     const seen = await openFiling(env, id);
@@ -422,7 +422,14 @@ describe("8: edits committed while the filing is being recorded", () => {
     const first = (re: RegExp) => stmts.findIndex((s) => re.test(s));
     const people = first(/from employees\b[\s\S]*order by[\s\S]*\bid\b[\s\S]*for share/);
     const firm = first(/from company\b[\s\S]*for share/);
-    const events = first(/\baudit_events\b(?![\s\S]*\bvalues\b)/);
+    // PAY-304: the history of the name and address is read in one statement with
+    // the company row. It is also read for the checks before the lock; the last
+    // read, before the insert, is the one that is stored (pay-304e-employer-race
+    // proves that with a save in between). Every other read comes after the lock.
+    const audits = stmts.map((s) => /\baudit_events\b(?![\s\S]*\bvalues\b)/.test(s));
+    const employers = stmts.map((s, i) => audits[i] === true && /\bfrom company\b/.test(s));
+    const events = stmts.findIndex((_s, i) => audits[i] === true && !employers[i]);
+    const employer = employers.lastIndexOf(true);
     const requests = stmts
       .map((s) => /^(select|with)/.test(s) && /\bchange_requests\b/.test(s))
       .lastIndexOf(true);
@@ -432,12 +439,14 @@ describe("8: edits committed while the filing is being recorded", () => {
       companyAfterEmployees: firm > people,
       auditAfterLocks: events > firm,
       requestsAfterLocks: requests > firm,
-      insertLast: insert > events && insert > requests,
+      employerAfterLocks: employer > firm,
+      insertLast: insert > events && insert > requests && insert > employer,
     }).toEqual({
       employeesLocked: true,
       companyAfterEmployees: true,
       auditAfterLocks: true,
       requestsAfterLocks: true,
+      employerAfterLocks: true,
       insertLast: true,
     });
   });

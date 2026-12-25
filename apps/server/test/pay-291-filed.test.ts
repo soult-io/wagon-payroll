@@ -310,6 +310,8 @@ describe("S5: the audit row and what leaves the database", () => {
       "the EIN changed after filing day by an earlier release",
       2,
       async () => putEinBefore299(env, EIN_NEW),
+      // PAY-304: that event has no name and no address, so nobody can tell which were on file.
+      { w2EmployerAsFiled: "not_known" },
     ],
     [
       "the EIN changed after filing day (PAY-299: the one in force is known)",
@@ -324,14 +326,14 @@ describe("S5: the audit row and what leaves the database", () => {
         await storeEin(env, null);
       },
     ],
-  ] as [string, number, () => Promise<unknown>][])(
+  ] as [string, number, () => Promise<unknown>, object?][])(
     "%s: w2Identities counts 2 employees, %i incomplete, and nothing else is added",
-    async (_n, incomplete, change) => {
+    async (_n, incomplete, change, employer = {}) => {
       await moveClock(env, AT.dayAfter);
       await change();
       const id = await file291(env, 2026);
       expect(await fileAudit(id)).toEqual([
-        { ...FILED, w2Identities: { employees: 2, incomplete } },
+        { ...FILED, w2Identities: { employees: 2, incomplete }, ...employer },
       ]);
     },
   );
