@@ -5,6 +5,7 @@
  * only: never from a server message, never with an amount.
  */
 
+import { usesEin } from "./state-ids.js";
 import { stateName } from "./states.js";
 import { longIsoDate } from "./w2-access.js";
 
@@ -65,6 +66,8 @@ interface TextParts {
   employee: string;
   year: number;
   state: string;
+  /** The state uses the company EIN as its number (Illinois, New York). */
+  usesEin: boolean;
   date: string;
   filed: boolean;
   kept: boolean;
@@ -144,10 +147,14 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
     `Re-enter ${p.employee}'s Social Security number. We have one saved, but we can't read it, so their W-2 is on hold. Go to Employees → ${p.employee} → Profile, select Correct next to Tax ID, and type the number again. If this message is still here after you save, contact support.`,
   address_unreadable: (p) =>
     `We can't read ${p.employee}'s saved address for ${p.year}, so their W-2 is on hold. This is a problem in the app, not something you entered, and typing the address again won't fix it. Contact support, and don't fill in or hand out this W-2 by hand.`,
-  state_id_released: (p) =>
-    p.kept
-      ? keptGivenW2Text(p)
-      : `The ${p.state} account number is left blank in box 15 of ${p.employee}'s W-2. The ${p.state} wages and any tax withheld still show. ${p.state} may still need the number, so get it as soon as you can.`,
+  state_id_released: (p) => {
+    if (p.kept) return keptGivenW2Text(p);
+    // PAY-304: what was sent can have had the number.
+    if (p.filed && p.usesEin) {
+      return `In this app, the ${p.state} account number is left blank in box 15 of ${p.employee}'s W-2. The ${p.state} wages and any tax withheld still show. See the W-3 section above.`;
+    }
+    return `The ${p.state} account number is left blank in box 15 of ${p.employee}'s W-2. The ${p.state} wages and any tax withheld still show. ${p.state} may still need the number, so get it as soon as you can.`;
+  },
 };
 
 /** Full sentence for one issue. `date` is an ISO date. */
@@ -159,6 +166,7 @@ export function w2IssueText(
     employee: ctx.legalName,
     year: ctx.year,
     state: issue.state ? stateName(issue.state) : "",
+    usesEin: usesEin(issue.state ?? ""),
     date: issue.date ? longIsoDate(issue.date) : "",
     filed: ctx.filed ?? false,
     kept: ctx.kept ?? false,

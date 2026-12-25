@@ -288,7 +288,13 @@ export async function withdrawChange(env: Env, e: FxEmp, publicId: string): Prom
 
 // ------------------------------------------------------------------ filing
 
-export async function postFiledOn(env: Env, id: number, hash: string, filedOn = FILED_ON) {
+export async function postFiledOn(
+  env: Env,
+  id: number,
+  hash: string,
+  filedOn = FILED_ON,
+  sent?: object,
+) {
   return env.t.app.inject({
     method: "POST",
     url: `/api/admin/tax-filings/${id}/file`,
@@ -298,14 +304,20 @@ export async function postFiledOn(env: Env, id: number, hash: string, filedOn = 
       filingMethod: "mail",
       filingReference: "SYNTH-291",
       expectedWorksheetHash: hash,
+      ...(sent === undefined ? {} : { sent }),
     },
   });
 }
 
 /** Insert the year's W-2/W-3, open it and mark it filed on `filedOn`; throws unless 200. */
-export async function file291(env: Env, year: number, filedOn = FILED_ON): Promise<number> {
+export async function file291(
+  env: Env,
+  year: number,
+  filedOn = FILED_ON,
+  sent?: object,
+): Promise<number> {
   const id = await insertFiling(env, { year });
-  const res = await postFiledOn(env, id, await openFiling(env, id), filedOn);
+  const res = await postFiledOn(env, id, await openFiling(env, id), filedOn, sent);
   if (res.statusCode !== 200) throw new Error(`file ${year} ${res.statusCode}: ${res.body}`);
   return id;
 }

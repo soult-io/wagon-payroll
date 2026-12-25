@@ -36,6 +36,7 @@ import {
 } from "@payroll/db";
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
+import type { SentAnswers } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
@@ -57,6 +58,12 @@ import {
 import { closingFilings } from "./closing-filings.js";
 import { AnnualFiguresDefectError, applyRate, parseRate5, sumCents } from "./w2-boxes.js";
 import { freezeFiledFigures } from "./w2-filed.js";
+import {
+  FilingAnswersError,
+  fittingAnswers,
+  statesLeftBlank,
+  statesToAsk,
+} from "./w2-filed-answers.js";
 import {
   type EinAsFiledNotice,
   type IdentityCounts,
@@ -816,6 +823,8 @@ export interface MarkFiledInput {
    * refused with worksheet_changed (the refreshed figures are kept).
    */
   expectedWorksheetHash?: string | undefined;
+  /** PAY-304: what the W-2s showed; asked with FilingAnswersError. */
+  sent?: SentAnswers | undefined;
 }
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -874,9 +883,8 @@ export async function markFiled(
     // PAY-236: before the status change, in the same transaction — a filed
     // W-3 never exists without its employees' figures.
     const frozen =
-      locked.formType === "w2_w3"
-        ? await freezeAsFiled(tx, deps.config, locked, input.filedOn)
-        : undefined;
+      locked.formType === "w2_w3" ? await freezeAsFiled(tx, deps.config, locked, input) : undefined;
+    if (!frozen && input.sent) throw new FilingAnswersError(null);
     if (frozen === "worksheet_changed") return frozen;
     const updated = await tx
       .update(taxFilings)
@@ -903,8 +911,7 @@ export async function markFiled(
         filedOn: input.filedOn,
         filingMethod: method,
         filingReference: reference || null,
-        // PAY-291: counts only, never a name or an id.
-        ...(frozen ? { w2Identities: frozen.counts } : {}),
+        ...filedAudit(frozen, input.sent),
       },
     });
     return { filing: filed, ...(frozen ? { einAsFiled: frozen.notice } : {}) };
@@ -915,6 +922,17 @@ export async function markFiled(
     throw new FilingServiceError("worksheet_changed", WORKSHEET_CHANGED_MESSAGE);
   }
   return result;
+}
+
+/**
+ * What the audit event says about a W-2/W-3. PAY-291: counts only, never a
+ * name or an id. PAY-304: the owner's words; no EIN, number or mask.
+ */
+function filedAudit(frozen: { counts: IdentityCounts } | undefined, sent: SentAnswers | undefined) {
+  return {
+    ...(frozen ? { w2Identities: frozen.counts } : {}),
+    ...(sent ? { w2OwnerAnswers: { ein: sent.ein, box15: sent.box15 } } : {}),
+  };
 }
 
 /**
@@ -959,18 +977,29 @@ async function fileableRowUnderLock(
  * worksheet; worksheet_changed (nothing written) when they, or a state ID,
  * changed since it was refreshed. PAY-291: each employee's name, SSN and the
  * EIN as filed on `filedOn` are kept with them; returns the audit counts and the PAY-304 notice.
+ * PAY-304: FilingAnswersError when the owner has to say what was sent, or said
+ * something that was not asked.
  */
 async function freezeAsFiled(
   tx: Tx,
   config: AppConfig,
   filing: TaxFilingRow,
-  filedOn: string,
+  { filedOn, sent }: Pick<MarkFiledInput, "filedOn" | "sent">,
 ): Promise<{ counts: IdentityCounts; notice: EinAsFiledNotice | null } | "worksheet_changed"> {
   const { worksheet, figures } = await w3WithFigures(tx, filing.year);
   const hash = worksheetHash(worksheet);
   if (hash !== filing.worksheetHash) return "worksheet_changed";
   const ids = figures.map((f) => f.employeeId);
-  const { identities, ein, notice } = await identitiesAsFiled(tx, config, ids, filedOn);
+  const asFiled = await identitiesAsFiled(tx, config, ids, filedOn, sent?.ein);
+  const { identities, notice, askedMask } = asFiled;
+  let { ein } = asFiled;
+  if (askedMask !== null) {
+    const states = await statesToAsk(tx, filing.year);
+    const blank = statesLeftBlank(fittingAnswers({ einMasked: askedMask, states }, sent));
+    if (ein && blank.length > 0) ein = { ...ein, filedBlankStates: blank };
+  } else if (sent) {
+    throw new FilingAnswersError(null);
+  }
   // PAY-299: the figures name the EIN in force on the filing date. This read is
   // the one that is kept, so it must add up to the same W-3 too.
   const filed = ein === null ? { worksheet, figures } : await w3WithFigures(tx, filing.year, ein);

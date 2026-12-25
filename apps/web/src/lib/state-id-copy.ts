@@ -4,12 +4,8 @@
  * filed years. Pure: no Vue, no I/O. Counts only, never a number.
  */
 
-import {
-  EIN_DEFAULT_STATES,
-  stateName,
-  W2C_NOT_TO_SSA,
-  w2cWhenNumberArrivesText,
-} from "@payroll/shared";
+import { stateName, usesEin, W2C_NOT_TO_SSA, w2cWhenNumberArrivesText } from "@payroll/shared";
+import { askAboutW2c, blankNumberText, GIVE_W2C, ssaNotForNumber } from "./ein-state-copy";
 import type { StateIdFurnished, StateIdList, StateIdNeeded, StateIdRow } from "./api";
 import {
   affectedEmployees,
@@ -107,8 +103,7 @@ function afterRemoveText(
   const earlier = list.stateIds.some(
     (r) => r.stateCode === row.stateCode && r.fromTaxYear < row.fromTaxYear,
   );
-  const einDefault =
-    list.hasEin && (EIN_DEFAULT_STATES as readonly string[]).includes(row.stateCode);
+  const einDefault = list.hasEin && usesEin(row.stateCode);
   if (!earlier && !einDefault) {
     return `If you remove it, W-2s that show ${s} tax withheld, including ones you already gave out, go on hold until you add a number again or choose to send them without it.`;
   }
@@ -176,10 +171,22 @@ function releasedStillNeeded(
       canAdd: true,
     };
   }
-  const filed = `Your ${y} W-2s are marked as filed with the ${s} number left blank.`;
-  return needsW2c(n, furnishedBlank)
+  // PAY-304: the app may not know what was sent, so it only says what it shows.
+  const ein = usesEin(n.stateCode);
+  const lacking = needsW2c(n, furnishedBlank);
+  // A W-2 given out with the number keeps it, so only Copy D is sure to be blank.
+  const blank = lacking
+    ? `the ${s} number is left blank on Copy D.`
+    : `the ${s} number on them is left blank.`;
+  const filed = ein
+    ? `Your ${y} W-2s are marked as filed. In this app, ${blank}`
+    : `Your ${y} W-2s are marked as filed with the ${s} number left blank.`;
+  const whatToDo = ein
+    ? blankNumberText(n.stateCode)
+    : `When you get the number, ${w2cWhenNumberArrivesText(s)}`;
+  return lacking
     ? {
-        text: `${filed} When you get the number, ${w2cWhenNumberArrivesText(s)}`,
+        text: `${filed} ${whatToDo}`,
         severity: "warn",
         canAdd: false,
       }
@@ -242,8 +249,16 @@ export function releasedYearRefusedText(
   if (!year) return null;
   const s = stateName(target.stateCode);
   const y = year.taxYear;
-  const w2c = needsW2c(year, list.furnishedBlank)
+  const lacking = needsW2c(year, list.furnishedBlank);
+  const later = `To use the number on later W-2s, set "Use from tax year" to ${firstOpenYear} and save again.`;
+  if (usesEin(target.stateCode)) {
+    const fix = lacking
+      ? ` If the W-2s you sent had no ${s} number or a wrong one, ${GIVE_W2C} with the right number instead, and ${askAboutW2c(target.stateCode)} If only the employees' copies lack it, ask a tax professional how to fix them. ${ssaNotForNumber(target.stateCode)}`
+      : "";
+    return `Your ${y} W-2s are marked as filed, so the ${s} number can't be added for ${y}.${fix} ${later}`;
+  }
+  const w2c = lacking
     ? ` Give each employee affected a Form W-2c (a corrected W-2) instead. ${W2C_NOT_TO_SSA}`
     : "";
-  return `Your ${y} W-2s are marked as filed with the ${s} number left blank, so the number can't be added for ${y}.${w2c} To use the number on later W-2s, set "Use from tax year" to ${firstOpenYear} and save again.`;
+  return `Your ${y} W-2s are marked as filed with the ${s} number left blank, so the number can't be added for ${y}.${w2c} ${later}`;
 }

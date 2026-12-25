@@ -172,6 +172,12 @@ export async function einOnW2s(db: ReadDb, year: number): Promise<W2Ein> {
   return einOfYear(await readState(db, year));
 }
 
+/** PAY-304: `year` is filed and recorded as "we don't know which EIN was sent". */
+export async function einNotRecorded(db: ReadDb, year: number): Promise<boolean> {
+  const { filed } = await readState(db, year);
+  return filed !== null && filed !== "none" && filed.status === "not_recorded";
+}
+
 /** The EIN on file now, whatever is filed. */
 export async function einOnFile(db: ReadDb): Promise<W2Ein> {
   return onFileEin(await readState(db, null));

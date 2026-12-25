@@ -142,16 +142,19 @@ it("a filing date after today is refused for Form 941 too", async () => {
 it("web: a refusal names the number to fix, and the dialog shows it", async () => {
   const { markFiledRefusalText } = (await import(
     resolve(ROOT, "apps/web/src/lib/w2-issues.ts")
-  )) as { markFiledRefusalText: (issues: unknown) => string | null };
-  expect(markFiledRefusalText(["ssn_unreadable"])).toContain("Social Security number");
-  expect(markFiledRefusalText(["ein_unreadable"])).toContain("EIN saved for your company");
-  expect(markFiledRefusalText(["negative_amount"])).toBeNull();
-  expect(markFiledRefusalText(undefined)).toBeNull();
+  )) as { markFiledRefusalText: (issues: unknown, year: number) => string | null };
+  expect(markFiledRefusalText(["ssn_unreadable"], 2026)).toContain("Social Security number");
+  expect(markFiledRefusalText(["ein_unreadable"], 2026)).toContain("EIN saved for your company");
+  expect(markFiledRefusalText(["negative_amount"], 2026)).toBeNull();
+  expect(markFiledRefusalText(undefined, 2026)).toBeNull();
   const view = readFileSync(
     resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue"),
     "utf8",
   );
-  expect(view).toContain('fileRefusal.value = markFiledRefusalText(err.body?.["issues"])');
+  // PAY-304: with the filing's year.
+  expect(view).toMatch(
+    /fileRefusal\.value = markFiledRefusalText\(\s*err\.body\?\.\["issues"\],[^;]*\byear\b/i,
+  );
   expect(view).toContain("{{ fileRefusal }}");
   // Opening the dialog again starts without the last attempt's message.
   expect(view).toMatch(/function openFileDialog\(\) \{\s*fileRefusal\.value = null;/);

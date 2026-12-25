@@ -15,10 +15,11 @@
 
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { auditEvents, changeRequests, company, employees, type w2FiledFigures } from "@payroll/db";
+import type { SentEin } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import { maskLast4 } from "../crypto/field-encryption.js";
 import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
-import { einInForceOn, isNewEin, type W2Ein } from "../company/w2-ein.js";
+import { einInForceOn, einOnFile, isNewEin, type W2Ein } from "../company/w2-ein.js";
 import type { Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import { W2BlockedError } from "./annual.js";
@@ -170,19 +171,27 @@ function filedEin(ciphertext: string | null): FiledEin {
  * which the figures as filed must name too; null = not known (changed by an
  * earlier release), and the figures keep the one on file. The caller holds
  * FILING_CLOSE_LOCK in `tx`, so no EIN is saved meanwhile.
+ *
+ * PAY-304: with no EIN on that date and one on file now, only the owner knows
+ * what box b showed: `askedMask` is then the masked EIN on file, and `sentEin`
+ * their answer. Without one nothing may be recorded; the caller refuses.
+ * "other" is recorded as not known, and the figures keep the EIN on file.
  */
 export async function identitiesAsFiled(
   tx: Tx,
   config: Pick<AppConfig, "encryptionKey" | "appTz">,
   employeeIds: readonly number[],
   filedOn: string,
+  sentEin: SentEin | undefined,
 ): Promise<{
   identities: Map<number, FiledIdentity>;
   ein: W2Ein | null;
   notice: EinAsFiledNotice | null;
+  askedMask: string | null;
 }> {
   const out = new Map<number, FiledIdentity>();
-  if (employeeIds.length === 0) return { identities: out, ein: null, notice: null };
+  if (employeeIds.length === 0)
+    return { identities: out, ein: null, notice: null, askedMask: null };
   const people = await tx
     .select({ id: employees.id, legalName: employees.legalName, taxId: employees.taxId })
     .from(employees)
@@ -196,9 +205,14 @@ export async function identitiesAsFiled(
   // Refuses an unreadable EIN on file, also when another one was in force.
   sealedValue(employer?.ein, EIN_FORMAT, "ein_unreadable", key);
   const inForce = await einInForceOn(tx, filedOn, config.appTz);
-  if (inForce?.unknown) throw new W2BlockedError(["ein_unreadable"]);
-  const ein = inForce
-    ? filedEin(sealedValue(inForce.stored, EIN_FORMAT, "ein_unreadable", key))
+  const asked =
+    inForce !== null && !inForce.unknown && inForce.stored === null && Boolean(employer?.ein);
+  const shown = asked && sentEin && sentEin !== "none" ? await einOnFile(tx) : inForce;
+  if (shown?.unknown) throw new W2BlockedError(["ein_unreadable"]);
+  // What is recorded; null = not known. The figures show `shown`.
+  const known = asked && sentEin === "other" ? null : shown;
+  const ein = known
+    ? filedEin(sealedValue(known.stored, EIN_FORMAT, "ein_unreadable", key))
     : EIN_UNKNOWN;
   for (const p of people) {
     const ssnValue = sealedValue(p.taxId, SSN, "ssn_unreadable", key);
@@ -208,7 +222,12 @@ export async function identitiesAsFiled(
       ...ein,
     });
   }
-  return { identities: out, ein: inForce, notice: einNotice(inForce, employer?.ein, key) };
+  return {
+    identities: out,
+    ein: shown,
+    notice: einNotice(known, employer?.ein, key),
+    askedMask: asked ? maskLast4(employer?.ein, key) : null,
+  };
 }
 
 /**

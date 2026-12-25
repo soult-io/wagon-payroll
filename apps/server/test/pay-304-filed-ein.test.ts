@@ -9,6 +9,8 @@
  * Which EIN is recorded is PAY-299's (pay-299b-filing-date.test.ts): the one
  * in force on the filing date, a change on that day included. Company time
  * zone Europe/Madrid; the clock runs from 2027-01-06 to 2027-01-14.
+ * Item 2: "missing" with an EIN on file now is the owner's answer "none"
+ * (`sent`); the other answers are in pay-304c-answers.test.ts.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -39,6 +41,7 @@ import {
   setClock,
   storedEins,
 } from "./pay-299b-harness.js";
+import { answer } from "./pay-304c-harness.js";
 import { insertRuns, setEin } from "./w2-state-harness.js";
 
 /** Another number than EIN_A with the same last four digits. */
@@ -75,8 +78,12 @@ async function play(steps: readonly Step[]): Promise<void> {
 }
 
 /** Record the year's W-2/W-3 as filed; the whole answer. */
-async function record(filedOn: string, year = 2026): Promise<Record<string, unknown>> {
-  const res = await postFile(env, await filingId(env, year), filedOn);
+async function record(
+  filedOn: string,
+  year = 2026,
+  sent?: object,
+): Promise<Record<string, unknown>> {
+  const res = await postFile(env, await filingId(env, year), filedOn, undefined, sent);
   expect(res.statusCode, res.body).toBe(200);
   return res.json() as Record<string, unknown>;
 }
@@ -92,6 +99,8 @@ interface Case {
   none?: true;
   steps: Step[];
   filed: number;
+  /** The owner's answers; only where they are asked for. */
+  sent?: object;
   recorded: string;
   want: ReturnType<typeof message> | null;
 }
@@ -157,6 +166,7 @@ const MESSAGES: [string, Case][] = [
       none: true,
       steps: [["new", 10, EIN_A]],
       filed: 9,
+      sent: answer("none"),
       recorded: "missing",
       want: message("missing", null, EIN_A),
     },
@@ -170,6 +180,7 @@ const MESSAGES: [string, Case][] = [
         ["new", 11, EIN_B],
       ],
       filed: 9,
+      sent: answer("none", {}, EIN_B),
       recorded: "missing",
       want: message("missing", null, EIN_B),
     },
@@ -262,7 +273,7 @@ const OTHER_CIPHERTEXT: [string, Case][] = [
 async function check(c: Case): Promise<void> {
   if (c.none) await setEin(env, null);
   await play(c.steps);
-  const body = await record(day(c.filed));
+  const body = await record(day(c.filed), 2026, c.sent);
   const [filed] = await filedEin(env, await filingId(env));
   expect(filed?.status).toBe(c.recorded);
   expect(body[FIELD]).toEqual(c.want);
@@ -459,15 +470,16 @@ describe("masks only", () => {
       await play([[image, 10, EIN_B]]);
       const id = await filingId(env);
       const from = logs.length;
-      let answer = "";
+      let text = "";
+      const sent = none ? answer("none", {}, EIN_B) : undefined;
       const printed = await consoleOf(async () => {
-        answer = (await postFile(env, id, day(9))).body;
+        text = (await postFile(env, id, day(9), undefined, sent)).body;
       });
       const lines = [...logs.slice(from).map(clean), ...printed];
       expect(lines.length).toBeGreaterThan(0);
-      expect(JSON.parse(answer)).toMatchObject({ [FIELD]: { status } });
+      expect(JSON.parse(text)).toMatchObject({ [FIELD]: { status } });
       expect({
-        answer: await leaked([answer], before),
+        answer: await leaked([text], before),
         log: await leaked(lines, before),
       }).toEqual({ answer: [], log: [] });
       expect(lines.filter((l) => l.includes("••••") || l.includes(FIELD))).toEqual([]);

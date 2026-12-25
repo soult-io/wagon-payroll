@@ -68,6 +68,7 @@ import {
 } from "../company/state-ids.js";
 import {
   einOfFigures,
+  einNotRecorded,
   einOnW2s,
   einsAfterFiling,
   type W2Ein,
@@ -80,6 +81,7 @@ import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import {
+  differsInEinOrBlanks,
   differsOnlyInEin,
   type EinMark,
   furnishCurrent,
@@ -840,7 +842,9 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * PAY-222 part 2: mark each W-2 whose given copy shows a number that is blank
  * now and is otherwise the same: a corrected copy is never issued only to
  * blank a number (federal SME ruling 2026-12-22). PAY-299: the same for a copy
- * that shows an EIN put on file after the filing date of a filed year.
+ * that shows an EIN put on file after the filing date of a filed year. PAY-304:
+ * when nobody knows which EIN was filed, any copy that differs only in its EIN
+ * and in blank numbers stands: the app can't say that it is wrong.
  */
 async function withCopiesInForce(
   db: ReadDb,
@@ -848,15 +852,19 @@ async function withCopiesInForce(
   figures: W2Figures[],
 ): Promise<W2Figures[]> {
   const eins = await einsSinceFiled(db, year);
+  const notKnown = await einNotRecorded(db, year);
   const affected = figures
-    .filter((f) => eins.size > 0 || blankNumberStates(f).length > 0)
+    .filter((f) => notKnown || eins.size > 0 || blankNumberStates(f).length > 0)
     .map((f) => f.employeeId);
   if (affected.length === 0) return figures;
   const given = await latestGivenCopies(db, year, affected);
   return figures.map((f) => {
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
-    const inForce = copyInForce(year, copy, f, eins);
+    const inForce =
+      notKnown && differsInEinOrBlanks(f.employeeId, year, copy, f)
+        ? { boxesHash: copy.boxesHash }
+        : copyInForce(year, copy, f, eins);
     return inForce ? { ...f, inForce } : f;
   });
 }

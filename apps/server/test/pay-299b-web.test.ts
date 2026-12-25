@@ -564,7 +564,7 @@ describe("recording the filing", () => {
     [
       "a missing state number",
       ["missing_state_id"],
-      "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, even if that page says we're using your EIN for New York or Illinois. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed. If it's only your EIN, or there's no number, contact support.",
+      "Not marked as filed. A state account number is missing. Look at the state number in box 15 of the W-2s you filed. If it's your EIN plus extra digits, or a different number, go to Config → Company → State tax account numbers and add it exactly as you filed it, with \"Use from tax year\" set to 2026, even if that page says we're using your EIN for New York or Illinois. If a window asks whether you've already filed, select Cancel and contact support. Otherwise, save the number, then mark the form as filed. If it's only your EIN, or there's no number, reload this page and mark the form as filed again. If this message comes back, contact support.",
     ],
     ["an unreadable SSN first", ["missing_state_id", "ssn_unreadable"], "Social Security number"],
     ["an unreadable EIN first", ["missing_state_id", "ein_unreadable"], "EIN"],
@@ -578,12 +578,12 @@ describe("recording the filing", () => {
     const { markFiledRefusalText } = (await import(
       resolve(ROOT, "apps/web/src/lib/w2-issues.ts")
     )) as typeof import("../../web/src/lib/w2-issues.js");
-    const got = markFiledRefusalText(issues);
+    const got = markFiledRefusalText(issues, 2026);
     if (expected === null || expected.startsWith("Not")) expect(got).toBe(expected);
     else expect(got).toContain(`Not marked as filed. We can't read the ${expected} saved for`);
   });
 
-  it("the note has a second paragraph on an EIN changed after the filing date, for the W-2/W-3 only", () => {
+  it("the note has a paragraph each on an EIN changed and on one added after the filing date, for the W-2/W-3 only", () => {
     const view = readFileSync(
       resolve(ROOT, "apps/web/src/views/admin/AdminFilingDetailView.vue"),
       "utf8",
@@ -592,8 +592,9 @@ describe("recording the filing", () => {
       view.match(/<Message(?:(?!<Message).)*mark-filed-identity-note.*?<\/Message>/) ?? [];
     expect(note).toContain("filing.formType === 'w2_w3'");
     expect([...note.matchAll(/<p\b[^>]*>(.*?)<\/p>/g)].map((m) => m[1]?.trim())).toEqual([
-      "Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.",
-      "Did you change or add your EIN here after the filing date? If not, skip this part. If you did, Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, or none was here and you sent none, the different EIN on Copy D is OK. You can record the filing if everything else matches. If the EIN you sent was wrong or missing, you still need to correct that with SSA. If you sent the new EIN or any other one, don't record the filing. Contact support.",
+      "Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. The one exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.",
+      "Was there an EIN here on the filing date, and did you change it later? Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, you can record the filing. If that EIN was wrong, you still need to correct it with SSA. If you sent the new EIN, any other one, or none, don't record the filing. Contact support.",
+      "Was there no EIN here on the filing date, and did you add one later? Copy D shows the EIN on file now, even if you sent none or a different one. You can still select Record filing. If we need to know what you sent, we'll ask before we record anything.",
     ]);
   });
 });

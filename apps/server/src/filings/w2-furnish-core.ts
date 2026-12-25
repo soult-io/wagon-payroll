@@ -795,6 +795,41 @@ export async function furnishCurrent(
   return { corrected, inserted };
 }
 
+/** The two are the same apart from their EINs and the numbers of `states`. */
+function sameButEin(
+  employeeId: number,
+  taxYear: number,
+  a: W2HashFigures,
+  b: W2HashFigures,
+  states: ReadonlySet<string>,
+): boolean {
+  const hash = (f: W2HashFigures) =>
+    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, states), einDigest: null });
+  return hash(a) === hash(b);
+}
+
+/**
+ * PAY-304: the given W-2 differs from the figures as filed, but only in its EIN
+ * and in state numbers that are blank on one of the two.
+ */
+export function differsInEinOrBlanks(
+  employeeId: number,
+  taxYear: number,
+  given: GivenW2,
+  filed: W2HashFigures,
+): boolean {
+  const { figures } = given;
+  if (figures === null || given.boxesHash === w2FiguresHash(employeeId, taxYear, filed)) {
+    return false;
+  }
+  const blank = new Set(
+    [...figures.stateLines, ...filed.stateLines]
+      .filter((l) => l.stateIdSource === null)
+      .map((l) => l.state),
+  );
+  return sameButEin(employeeId, taxYear, figures, filed, blank);
+}
+
 /**
  * PAY-299: the given W-2 differs from the figures as filed only in its EIN
  * (and in numbers of `states` left blank): it was corrected before the year was
@@ -807,7 +842,8 @@ export function differsOnlyInEin(
   filed: W2HashFigures,
   states: ReadonlySet<string>,
 ): boolean {
-  const hash = (f: W2HashFigures) =>
-    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, states), einDigest: null });
-  return (given.einDigest ?? null) !== (filed.einDigest ?? null) && hash(given) === hash(filed);
+  return (
+    (given.einDigest ?? null) !== (filed.einDigest ?? null) &&
+    sameButEin(employeeId, taxYear, given, filed, states)
+  );
 }

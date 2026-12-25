@@ -54,6 +54,11 @@ export const STATE_ID_RULES: Readonly<Record<string, StateIdRule>> = {
 /** States whose ID defaults to the company EIN when none is entered (S24-D2). */
 export const EIN_DEFAULT_STATES = ["IL", "NY"] as const;
 
+/** The state uses the company EIN as its number when no other one is entered. */
+export function usesEin(state: string): boolean {
+  return (EIN_DEFAULT_STATES as readonly string[]).includes(state);
+}
+
 /** Input hints per state shown next to the account number field (Spec 24 §9). */
 export const STATE_ID_HINTS: Readonly<Record<string, string>> = {
   NY: "Use your New York withholding ID: your 9-digit EIN, plus any suffix New York gave you. Don't use your 7-digit unemployment insurance (UI) employer registration number.",

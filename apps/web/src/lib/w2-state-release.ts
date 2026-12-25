@@ -6,7 +6,6 @@
  */
 
 import {
-  EIN_DEFAULT_STATES,
   isStateIdBlock,
   isStateIdBlockCode,
   joinLabels,
@@ -19,9 +18,11 @@ import {
   type StateNumberGiven,
   stateIdHolds,
   stateName,
+  usesEin,
   W2C_NOT_TO_SSA_OR_HERE,
   w2cWhenNumberArrivesText,
 } from "@payroll/shared";
+import { askAboutW2c, blankNumberText, GIVE_W2C, NO_W2C_FORM } from "./ein-state-copy";
 import type { W2FiguresRow, W2Issue } from "./api";
 import { box15MissingKept, KEPT_W2S_STAY, lineStates } from "./w2-filing";
 import { w2IssueLabel } from "./w2-issues";
@@ -97,7 +98,7 @@ export interface StateHoldItem {
 
 function fixText(hold: StateIdHold, year: number, onGivenW2: boolean): string {
   const s = stateName(hold.state);
-  if ((EIN_DEFAULT_STATES as readonly string[]).includes(hold.state)) {
+  if (usesEin(hold.state)) {
     return `Try to fix the number first. For ${s}, it's usually your EIN, plus any extra digits ${s} gave you. Check your EIN under Config → Company → Company profile, and your ${s} number under State tax account numbers.`;
   }
   if (onGivenW2) {
@@ -417,18 +418,21 @@ function statesOf(pairs: readonly { state: string }[]): string[] {
   return [...new Set(pairs.map((p) => p.state))].sort((a, b) => (a < b ? -1 : 1));
 }
 
+/** `asSent` false: what the app shows, which may not be what was sent (PAY-304). */
 function openingText(
   rows: readonly ReleaseRow[],
   given: readonly StateNumberGiven[],
   states: readonly string[],
+  asSent = true,
 ): string {
   const joined = joinLabels(states.map(stateName));
-  let text = `Your W-2s with ${joined} on them have those account numbers left blank in box 15.`;
+  const your = asSent ? "Your" : "In this app, your";
+  let text = `${your} W-2s with ${joined} on them have those account numbers left blank in box 15.`;
   if (states.length === 1) {
     text =
       lineStates(rows).length === 1
-        ? `Your W-2s and W-3 show ${joined} in box 15 with the account number left blank.`
-        : `Your W-2s with ${joined} on them have the ${joined} account number left blank in box 15.`;
+        ? `${your} W-2s and W-3 show ${joined} in box 15 with the account number left blank.`
+        : `${your} W-2s with ${joined} on them have the ${joined} account number left blank in box 15.`;
   }
   // From `given`, not the released pairs: a zero-tax W-2 that keeps its number has no released issue.
   const kept = states.some((s) => box15MissingKept(given, s));
@@ -442,6 +446,27 @@ function numberArrivesText(one: string | null): string {
     ? `If you already sent W-2s to ${one}, ask ${one} how to correct them.`
     : "If you already sent W-2s to that state, ask it how to correct them.";
   return `${first}: if you haven't filed with SSA yet, add it under ${FIX_IN_CONFIG}, and we make corrected W-2s. You print the paper ones. ${last}`;
+}
+
+/** Reporting to one state while its number is blank, in general. */
+function reportingText(s: string): string {
+  return `Reporting to ${s} is separate, and it has its own due dates. ${s} may not accept your reports without the number, so keep trying to get it. Leaving the number blank doesn't change what you owe ${s}. Any tax you withheld still has to be reported and paid on time.`;
+}
+
+/**
+ * PAY-304: one state's paragraphs in a filed year with a blank Illinois or New
+ * York number. Those two usually have their number already: it is the EIN.
+ */
+function filedStateTexts(state: string, lacking: boolean): string[] {
+  const s = stateName(state);
+  if (usesEin(state)) {
+    return [
+      ...(lacking ? [blankNumberText(state)] : []),
+      `Reporting to ${s} is separate, and it has its own due dates. If you sent ${s} returns or reports with a wrong number or none, ask ${s} how to correct them. A missing number on your W-2s doesn't change what you owe ${s}. Any tax you withheld still has to be reported and paid on time.`,
+    ];
+  }
+  const arrives = `When you get the ${s} number, ${GIVE_W2C}, and ${askAboutW2c(state)} If the number is the only change, don't send the W-2c to SSA. ${NO_W2C_FORM}`;
+  return [...(lacking ? [arrives] : []), reportingText(s)];
 }
 
 /** W-3 card paragraphs while a state's number is left blank; [] when none is. */
@@ -458,6 +483,17 @@ export function releasedCardTexts(input: {
   const pairs = releasedPairs(input.rows, input.given);
   const states = statesOf(pairs);
   if (states.length === 0) return [];
+  if (input.filed && states.some(usesEin)) {
+    return [
+      openingText(input.rows, input.given, states, false),
+      ...states.flatMap((state) =>
+        filedStateTexts(
+          state,
+          pairs.some((p) => p.state === state && !p.kept),
+        ),
+      ),
+    ];
+  }
   const joined = joinLabels(states.map(stateName));
   const one = states.length === 1 ? joined : null;
   const texts = [openingText(input.rows, input.given, states)];
@@ -478,7 +514,7 @@ export function releasedCardTexts(input: {
   }
   texts.push(
     one
-      ? `Reporting to ${one} is separate, and it has its own due dates. ${one} may not accept your reports without the number, so keep trying to get it. Leaving the number blank doesn't change what you owe ${one}. Any tax you withheld still has to be reported and paid on time.`
+      ? reportingText(one)
       : `Reporting to ${joined} is separate, and each has its own due dates. They may not accept your reports without the number, so keep trying to get it. Leaving a number blank doesn't change what you owe. Any tax you withheld still has to be reported and paid on time.`,
   );
   return texts;

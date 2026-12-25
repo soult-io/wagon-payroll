@@ -17,6 +17,7 @@ import type { Guards } from "../plugins/guards.js";
 import { f940PdfInputFor } from "../filings/form-940-pdf.js";
 import { f941PdfInputFor } from "../filings/form-941-pdf.js";
 import { annualBlockBody } from "../filings/annual.js";
+import { FilingAnswersError } from "../filings/w2-filed-answers.js";
 import {
   addAdjustment,
   DEFAULT_FILING_REMINDER_OFFSETS,
@@ -55,12 +56,28 @@ const worksheetHashField = z
   .string()
   .regex(/^[0-9a-f]{64}$/, "expectedWorksheetHash must be 64 lowercase hex characters");
 
+// PAY-304: "••••1234", never a whole EIN. Box 15 can show box b's EIN only when that is known.
+const sentMask = z.string().max(8);
+const sentStates = <T extends z.ZodType>(answer: T) =>
+  z.strictObject({ IL: answer.optional(), NY: answer.optional() });
+const sentWithoutEin = sentStates(z.enum(["blank", "other"]));
+const sentField = z.discriminatedUnion("ein", [
+  z.strictObject({
+    einMasked: sentMask,
+    ein: z.literal("on_file"),
+    box15: sentStates(z.enum(["ein", "blank"])),
+  }),
+  z.strictObject({ einMasked: sentMask, ein: z.literal("none"), box15: sentWithoutEin }),
+  z.strictObject({ einMasked: sentMask, ein: z.literal("other"), box15: sentWithoutEin }),
+]);
+
 const filedBody = z.object({
   filedOn: z.string().regex(ISO_DATE, "filedOn must be YYYY-MM-DD"),
   filingMethod: z.string().trim().min(1).max(50),
   filingReference: z.string().trim().max(100).default(""),
   // PAY-193 (D9.5): the worksheet hash the admin saw (sha-256, lowercase hex).
   expectedWorksheetHash: worksheetHashField.optional(),
+  sent: sentField.optional(),
 });
 
 const fractionsBody = z.object({
@@ -108,6 +125,11 @@ function serviceError(
   err: unknown,
   reply: { code: (n: number) => { send: (b: unknown) => unknown } },
 ) {
+  // PAY-304: state codes and the EIN's mask, for the admin who is recording the filing.
+  if (err instanceof FilingAnswersError) {
+    const { message, ask } = err;
+    return reply.code(409).send({ error: "filing_answers_needed", message, ask });
+  }
   // PAY-162: W-2/W-3 refusals — fixed bodies, codes and year only.
   const block = annualBlockBody(err);
   if (block) return reply.code(409).send(block);
@@ -152,8 +174,11 @@ export function registerAdminFilingRoutes(app: FastifyInstance, deps: Deps): voi
 
   app.post("/api/admin/tax-filings/:id/file", { preHandler: admin }, async (req, reply) => {
     const body = filedBody.safeParse(req.body);
-    if (!body.success)
-      return reply.code(400).send({ error: "invalid_body", details: body.error.issues });
+    if (!body.success) {
+      // Codes and our own field names only: zod's text repeats unknown key names.
+      const details = body.error.issues.map(({ code, path }) => ({ code, path }));
+      return reply.code(400).send({ error: "invalid_body", details });
+    }
     const id = intParam((req.params as { id: string }).id);
     if (!id) return reply.code(400).send({ error: "invalid_id" });
     try {

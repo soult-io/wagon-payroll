@@ -19,7 +19,12 @@
  * live in lib/w2-filing.ts.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { STATE_ID_MIN_YEAR, type StateNumberGiven } from "@payroll/shared";
+import {
+  type FilingAsk,
+  type SentAnswers,
+  STATE_ID_MIN_YEAR,
+  type StateNumberGiven,
+} from "@payroll/shared";
 import { useRoute } from "vue-router";
 import Button from "primevue/button";
 import DataTable from "primevue/datatable";
@@ -37,6 +42,8 @@ import BackButton from "../../components/BackButton.vue";
 import StatusChip from "../../components/StatusChip.vue";
 import MissingTaxConfigBanner from "../../components/MissingTaxConfigBanner.vue";
 import FiledEinDialog from "../../components/FiledEinDialog.vue";
+// biome-ignore lint/style/useImportType: the template renders <FilingQuestions>; a type-only import would leave it out without an error.
+import FilingQuestions from "../../components/FilingQuestions.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
 import {
   adminFilingsApi,
@@ -70,6 +77,7 @@ import {
 import { useDates } from "../../composables/useDates";
 import { useMoney } from "../../composables/useMoney";
 import { useConfirm } from "primevue/useconfirm";
+import { useMarkFiledSteps } from "../../composables/useMarkFiledSteps";
 import { useNotify } from "../../composables/useNotify";
 import {
   formNotAvailableText,
@@ -87,6 +95,19 @@ import {
   w2WarningsOnlyText,
 } from "../../lib/w2-issues";
 import { type FiledEinContent, filedEinContent } from "../../lib/filed-ein-copy";
+import {
+  CANT_TELL_LEFT,
+  DATE_CHANGED,
+  FILE_TITLES,
+  NOT_RECORDED,
+} from "../../lib/filing-questions";
+import {
+  CHANGED_W2_TAG,
+  COMPARE_BEFORE_GIVING,
+  CONTACT_SUPPORT_TEXT,
+  changedW2Banner,
+  DONT_PRINT_TEXT,
+} from "../../lib/ein-not-recorded-copy";
 import {
   box15MissingIdState,
   box15MissingIdText,
@@ -293,6 +314,7 @@ function applyW2List(list: Awaited<ReturnType<typeof adminFilingsApi.w2List>>): 
   w2ContactReady.value = list.contactReady ?? true;
   w2Undelivered.value = list.undeliveredNotices ?? [];
   w2Former.value = list.formerEmployeeAccess ?? [];
+  einNotRecorded.value = list.einNotRecorded ?? false;
 }
 
 /** Round 4: the row has a state line in a state whose year-level tax check holds the W-3. */
@@ -312,15 +334,26 @@ function yearIssueText(issue: W2Issue, year: number): string {
 }
 /** PAY-206: any W-2 corrected after the employee got it (SSA note). */
 const anyW2Corrected = computed(() => w2Rows.value.some((r) => r.corrected));
+/** PAY-304: filed, and nobody can say with which EIN. */
+const einNotRecorded = ref(false);
+/** PAY-304: this W-2 changed, but a new copy could show another EIN than the one sent. */
+function isForSupport(row: Pick<W2FiguresRow, "correctionToFurnish">): boolean {
+  return einNotRecorded.value && row.correctionToFurnish;
+}
+const supportIds = computed(
+  () => new Set(w2Rows.value.filter(isForSupport).map((r) => r.employeeId)),
+);
 /** PAY-206: paper employees still owed the corrected copy. */
 const paperCorrectionRows = computed(() =>
-  w2Rows.value.filter((r) => r.correctionToFurnish && !r.consented),
+  w2Rows.value.filter((r) => r.correctionToFurnish && !r.consented && !isForSupport(r)),
 );
 const markPaperBusy = ref<number | null>(null);
 /** PAY-206: the paper-correction banner, singular or plural. */
 const paperCorrectionBanner = computed(() => {
+  const y = filing.value?.year ?? 0;
+  if (supportIds.value.size > 0) return changedW2Banner(supportIds.value.size, y);
   const n = paperCorrectionRows.value.length;
-  const y = filing.value?.year;
+  if (n === 0) return null;
   return n === 1
     ? `1 employee needs a corrected paper W-2 for ${y}. Print it, give or mail it to them, then choose "Mark given on paper".`
     : `${n} employees need a corrected paper W-2 for ${y}. Print each one, give or mail it to them, then choose "Mark given on paper".`;
@@ -716,31 +749,113 @@ const methodOptions = [
   { label: "Other", value: "other" },
 ];
 
+// PAY-304: destructured, so that the template refs bind.
+const {
+  step: fileStep,
+  titleRef: fileTitle,
+  refusalRef: fileRefusalBox,
+  questionsRef,
+  ask,
+  askedFor,
+  answers,
+  questionsError,
+  cantTell,
+  dateChanged,
+  notSure,
+  clearQuestions,
+  startOnForm,
+  goToStep,
+  recordFromForm,
+  continueToCheck,
+  recordAnswers,
+  refuseOnForm,
+  onAnswersNeeded,
+  onNoClearAnswer,
+} = useMarkFiledSteps({
+  filedOn: computed(() => toIso(filedOn.value) ?? ""),
+  refusal: fileRefusal,
+  submit: (sent) => submitFiled(sent),
+});
+const filingMethodOption = computed(
+  () => methodOptions.find((m) => m.value === filingMethod.value) ?? { label: "", value: "" },
+);
+const copyDUrl = computed(() => {
+  const row = w2FormAvailable.value ? w2Rows.value.find((r) => !r.blocked) : undefined;
+  return row && filing.value ? adminFilingsApi.w2PdfUrl(row.employeeId, filing.value.year) : null;
+});
+
 function openFileDialog() {
   fileRefusal.value = null;
+  startOnForm();
   fileDialog.value = true;
+}
+
+function closeFileDialog(): void {
+  if (fileBusy.value) return;
+  if (fileStep.value !== "form" && !cantTell.value) {
+    notify.info(NOT_RECORDED.summary, NOT_RECORDED.detail);
+  }
+  fileDialog.value = false;
+}
+
+function onFileDialogHidden(): void {
+  clearQuestions();
+  const button = document.getElementById("mark-filed-button");
+  if (button) button.focus();
+  // The message about the EIN can be open by now and keeps the focus.
+  else if (!filedEinVisible.value) focusFiled();
 }
 
 function onFiledAttachmentPick(event: Event) {
   filedAttachment.value = (event.target as HTMLInputElement).files?.[0] ?? null;
 }
 
+/** A refusal that the open window explains; false: the caller says it. */
+async function explainRefusal(err: ApiError): Promise<boolean> {
+  if (err.code === "filing_answers_needed") {
+    await onAnswersNeeded((err.body?.["ask"] ?? null) as FilingAsk | null);
+    return true;
+  }
+  if (err.code !== "w2_not_ready") return false;
+  fileRefusal.value = markFiledRefusalText(err.body?.["issues"], filing.value?.year ?? 0);
+  if (fileRefusal.value && fileStep.value !== "form") await refuseOnForm(fileRefusal.value);
+  return fileRefusal.value !== null;
+}
+
+/** PAY-304: the page was left, so no window can say it. */
+function tellAfterLeaving(err: unknown, refusal: ApiError | null): void {
+  // The server's text for this one is about a page loaded before the questions existed.
+  if (refusal?.code === "filing_answers_needed") {
+    notify.stickyInfo(NOT_RECORDED.summary, NOT_RECORDED.detail);
+  } else if (refusal || fileStep.value !== "check") {
+    notify.error(err, "Could not record the filing");
+  } else {
+    notify.stickyInfo(CANT_TELL_LEFT.summary, CANT_TELL_LEFT.detail);
+  }
+}
+
 /** Why the form was not marked as filed: what to fix, refreshed figures, or a plain error. */
 async function onMarkFiledError(err: unknown) {
-  const code = err instanceof ApiError ? err.code : null;
-  if (err instanceof ApiError && code === "w2_not_ready") {
-    fileRefusal.value = markFiledRefusalText(err.body?.["issues"]);
-    if (fileRefusal.value) return;
-  }
-  const changed = code === "worksheet_changed";
+  const refusal = err instanceof ApiError && err.status < 500 ? err : null;
+  if (left) return tellAfterLeaving(err, refusal);
+  if (!refusal && fileStep.value === "check") return onNoClearAnswer();
+  if (refusal && (await explainRefusal(refusal))) return;
+  const changed = refusal?.code === "worksheet_changed";
   notify.error(
     err,
     changed ? "Figures changed. Not marked as filed" : "Could not record the filing",
   );
+  // Recorded meanwhile, in another tab or by another admin.
+  const alreadyFiled = refusal?.code === "invalid_transition";
   // PAY-193: show the refreshed figures so the admin can review them.
-  if (changed) {
+  if (changed || alreadyFiled) {
     fileDialog.value = false;
+    clearQuestions();
     await load();
+  }
+  if (alreadyFiled) {
+    await nextTick();
+    focusFiled();
   }
 }
 
@@ -753,12 +868,17 @@ onBeforeUnmount(() => {
   left = true;
 });
 
-function onFiledEinHidden() {
-  filedEin.value = null;
+function focusFiled(): void {
   (document.getElementById("filing-filed") ?? document.getElementById("filing-page"))?.focus();
 }
 
-async function submitFiled() {
+function onFiledEinHidden() {
+  filedEin.value = null;
+  focusFiled();
+}
+
+/** `sent`: the owner's answers about the W-2s as sent (PAY-304); null on the first try. */
+async function submitFiled(sent: SentAnswers | null) {
   const iso = toIso(filedOn.value);
   if (!iso) return;
   fileBusy.value = true;
@@ -771,6 +891,7 @@ async function submitFiled() {
       filingReference: filingReference.value.trim(),
       // PAY-193: refuse when the figures changed since this page loaded them.
       ...(shownHash ? { expectedWorksheetHash: shownHash } : {}),
+      ...(sent ? { sent } : {}),
     });
     // PAY-24: upload the confirmation document right after recording.
     const file = filedAttachment.value;
@@ -786,6 +907,7 @@ async function submitFiled() {
       einAsFiled,
       { year: recorded.year, filedOn: iso },
       uploadError !== null,
+      sent,
     );
     // The dialog says both; toasts would cover its button on a phone.
     if (!message || left) {
@@ -797,6 +919,7 @@ async function submitFiled() {
     filedAttachment.value = null;
     attachInputKey.value += 1;
     fileDialog.value = false;
+    clearQuestions();
     if (left) return;
     await load();
     filedEin.value = message;
@@ -942,6 +1065,7 @@ onMounted(async () => {
         />
         <Button
           v-if="!filed"
+          id="mark-filed-button"
           label="Mark as filed"
           icon="pi pi-check"
           size="small"
@@ -1101,7 +1225,8 @@ onMounted(async () => {
         </Message>
         <!-- PAY-206: paper employees still owed a corrected W-2. -->
         <Message
-          v-if="!w2LoadError && paperCorrectionRows.length > 0"
+          v-if="!w2LoadError && paperCorrectionBanner"
+          class="dark-text"
           severity="warn"
           :closable="false"
           data-testid="w2-paper-correction-banner"
@@ -1190,6 +1315,7 @@ onMounted(async () => {
               <div class="former-cell">
                 <span class="muted small block">Paper copy</span>
                 <span v-if="row.paperHandedOn">Handed {{ longDate(row.paperHandedOn) }}</span>
+                <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
                 <Button
                   v-else
                   label="Mark handed on paper"
@@ -1400,7 +1526,13 @@ onMounted(async () => {
                   {{ furnishedText(data) }}
                 </span>
                 <Tag
-                  v-if="data.correctionToFurnish && !data.consented"
+                  v-if="isForSupport(data)"
+                  :value="CHANGED_W2_TAG"
+                  severity="warn"
+                  style="display: block; margin-top: 0.25rem; width: fit-content"
+                />
+                <Tag
+                  v-else-if="data.correctionToFurnish && !data.consented"
                   value="Corrected copy needed"
                   severity="warn"
                   style="display: block; margin-top: 0.25rem; width: fit-content"
@@ -1409,7 +1541,7 @@ onMounted(async () => {
             </Column>
             <!-- PAY-23: actions live in their own Documents column — "Download
                  Copy D" reads as an action, not a label. Buttons stack. -->
-            <Column header="Documents" style="min-width: 11rem">
+            <Column header="Documents" :style="{ minWidth: einNotRecorded ? '16rem' : '11rem' }">
               <template #body="{ data }">
                 <span v-if="data.blocked" class="muted small">On hold – see above</span>
                 <span v-else-if="!w2FormAvailable" class="muted">—</span>
@@ -1421,21 +1553,30 @@ onMounted(async () => {
                   >
                     <Button label="Download Copy D" icon="pi pi-download" size="small" text />
                   </a>
+                  <span v-if="isForSupport(data)" class="small">{{ DONT_PRINT_TEXT }}</span>
                   <a
+                    v-else
+                    :aria-describedby="einNotRecorded ? `w2-compare-${data.employeeId}` : undefined"
                     :href="adminFilingsApi.w2PrintPacketUrl(data.employeeId, filing.year)"
                     target="_blank"
                     rel="noopener"
                   >
                     <Button
                       :label="data.corrected ? 'Print corrected W-2' : 'Print packet'"
+                      :aria-describedby="einNotRecorded ? `w2-compare-${data.employeeId}` : undefined"
                       icon="pi pi-print"
                       size="small"
                       text
                     />
                   </a>
+                  <span
+                    v-if="einNotRecorded && !isForSupport(data)"
+                    :id="`w2-compare-${data.employeeId}`"
+                    class="muted small"
+                  >{{ COMPARE_BEFORE_GIVING }}</span>
                   <!-- PAY-206: only paper employees still owed the corrected copy. -->
                   <Button
-                    v-if="data.correctionToFurnish && !data.consented"
+                    v-if="data.correctionToFurnish && !data.consented && !isForSupport(data)"
                     label="Mark given on paper"
                     :aria-label="`Mark ${data.legalName}'s corrected W-2 as given on paper`"
                     icon="pi pi-check"
@@ -1668,15 +1809,33 @@ onMounted(async () => {
       />
 
       <Dialog
-        v-model:visible="fileDialog"
+        :visible="fileDialog"
         modal
-        header="Mark as filed"
         :closable="!fileBusy"
         :close-on-escape="!fileBusy"
-        :style="{ width: '26rem' }"
-        :breakpoints="{ '575px': '95vw' }"
+        :style="{ width: 'min(36rem, 95vw)' }"
+        :pt="{ root: { 'aria-labelledby': 'mark-filed-title' } }"
+        @update:visible="closeFileDialog"
+        @after-hide="onFileDialogHidden"
       >
-        <div class="stack">
+        <template #header>
+          <h2 id="mark-filed-title" ref="fileTitle" tabindex="-1" autofocus class="mark-filed-title">{{ FILE_TITLES[fileStep] }}</h2>
+        </template>
+        <FilingQuestions
+          v-if="fileStep !== 'form' && ask"
+          ref="questionsRef"
+          v-model:answers="answers"
+          :step="fileStep"
+          :ask="ask"
+          :year="filing.year"
+          :filed-on="askedFor"
+          :method="filingMethodOption"
+          :reference="filingReference"
+          :copy-d-url="copyDUrl"
+          :error="questionsError"
+        />
+        <!-- Kept while a later step shows: a file input can't be filled again. -->
+        <div v-show="fileStep === 'form'" class="stack">
           <p class="muted small">
             {{ markFiledLeadText(filing.formType, formLabel(filing.formType), periodLabel()) }}
           </p>
@@ -1710,8 +1869,9 @@ onMounted(async () => {
           </Message>
           <div class="field">
             <label for="filedOn">Filing date</label>
-            <DatePicker id="filedOn" v-model="filedOn" date-format="yy-mm-dd" show-icon />
+            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon />
             <small class="muted">The day you sent it, even if that was earlier than today.</small>
+            <small role="status">{{ dateChanged ? DATE_CHANGED : "" }}</small>
           </div>
           <Message
             v-if="filing.formType === 'w2_w3'"
@@ -1719,9 +1879,11 @@ onMounted(async () => {
             :closable="false"
             data-testid="mark-filed-identity-note"
           >
-            <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support.</p>
+            <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. The one exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.</p>
             <!-- PAY-299: the EIN as filed is the one in force on the filing date. -->
-            <p class="identity-note">Did you change or add your EIN here after the filing date? If not, skip this part. If you did, Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, or none was here and you sent none, the different EIN on Copy D is OK. You can record the filing if everything else matches. If the EIN you sent was wrong or missing, you still need to correct that with SSA. If you sent the new EIN or any other one, don't record the filing. Contact support.</p>
+            <p class="identity-note">Was there an EIN here on the filing date, and did you change it later? Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, you can record the filing. If that EIN was wrong, you still need to correct it with SSA. If you sent the new EIN, any other one, or none, don't record the filing. Contact support.</p>
+            <!-- PAY-304: with no EIN on that date, the server asks what was sent. -->
+            <p class="identity-note">Was there no EIN here on the filing date, and did you add one later? Copy D shows the EIN on file now, even if you sent none or a different one. You can still select Record filing. If we need to know what you sent, we'll ask before we record anything.</p>
           </Message>
           <div class="field">
             <label for="filingMethod">Method</label>
@@ -1742,25 +1904,34 @@ onMounted(async () => {
             />
             <small class="muted">e.g. the SSA BSO receipt or the e-file acknowledgment.</small>
           </div>
-          <Message
-            v-if="fileRefusal"
-            severity="error"
-            :closable="false"
-            data-testid="mark-filed-refusal"
-          >
-            {{ fileRefusal }}
-          </Message>
-          <div class="row dialog-actions">
-            <Button label="Cancel" text severity="secondary" :disabled="fileBusy" @click="fileDialog = false" />
-            <Button
-              label="Record filing"
-              icon="pi pi-check"
-              :loading="fileBusy"
-              :disabled="!filedOn"
-              @click="submitFiled"
-            />
+          <div v-if="fileRefusal" ref="fileRefusalBox" class="dark-message" tabindex="-1" data-testid="mark-filed-refusal">
+            <Message severity="error" :closable="false">{{ fileRefusal }}</Message>
           </div>
         </div>
+        <template #footer>
+          <div class="mark-filed-actions">
+            <template v-if="fileStep === 'form'">
+              <Button label="Cancel" text severity="secondary" :disabled="fileBusy" @click="closeFileDialog" />
+              <Button
+                label="Record filing"
+                icon="pi pi-check"
+                :loading="fileBusy"
+                :disabled="!filedOn"
+                @click="recordFromForm"
+              />
+            </template>
+            <Button v-else-if="cantTell" label="Close" @click="closeFileDialog" />
+            <template v-else-if="fileStep === 'questions'">
+              <Button label="Back" text severity="secondary" @click="goToStep('form')" />
+              <Button v-if="notSure" label="Close" @click="closeFileDialog" />
+              <Button v-else label="Continue" @click="continueToCheck" />
+            </template>
+            <template v-else>
+              <Button label="Back" text severity="secondary" :disabled="fileBusy" @click="goToStep('questions')" />
+              <Button label="Record filing" icon="pi pi-check" :loading="fileBusy" @click="recordAnswers" />
+            </template>
+          </div>
+        </template>
       </Dialog>
 
       <Dialog
@@ -1891,7 +2062,38 @@ onMounted(async () => {
 #filing-page:focus {
   outline: none;
 }
+.mark-filed-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.mark-filed-title:focus {
+  outline: none;
+}
+.mark-filed-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  width: 100%;
+  padding-top: 1rem;
+  border-top: 1px solid var(--p-content-border-color);
+}
+/* Phones: full-width buttons, the main one on top. */
+@media (max-width: 575px) {
+  .mark-filed-actions {
+    flex-direction: column-reverse;
+  }
+  .mark-filed-actions :deep(.p-button) {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+/* The theme's message colours are too pale for text this long. */
+.dark-text,
+.dark-message :deep(.p-message) {
+  color: var(--p-text-color);
+}
 .identity-note {
+  color: var(--p-text-color);
   margin: 0;
 }
 .identity-note + .identity-note {

@@ -248,14 +248,30 @@ export async function reached(env: Env222, p: Omit<Person, "session">, year = 20
 
 // ------------------------------------------------------------------ filing
 
-/** Mark a W-2/W-3 filed on `filedOn` with the hash the page shows; the raw answer. */
-export async function postFile(env: Env222, id: number, filedOn: string, hash?: string) {
+/**
+ * Mark a W-2/W-3 filed on `filedOn` with the hash the page shows; the raw
+ * answer. `sent` (PAY-304): the owner's answers, for a filing dated before the
+ * first EIN (pay-304c-harness.ts).
+ */
+export async function postFile(
+  env: Env222,
+  id: number,
+  filedOn: string,
+  hash?: string,
+  sent?: object,
+) {
   const expectedWorksheetHash = hash ?? (await openFiling(env, id)).worksheetHash;
   return env.t.app.inject({
     method: "POST",
     url: `/api/admin/tax-filings/${id}/file`,
     headers: env.admin,
-    payload: { filedOn, filingMethod: "mail", filingReference: "SYNTH-299", expectedWorksheetHash },
+    payload: {
+      filedOn,
+      filingMethod: "mail",
+      filingReference: "SYNTH-299",
+      expectedWorksheetHash,
+      ...(sent === undefined ? {} : { sent }),
+    },
   });
 }
 
@@ -267,9 +283,14 @@ export async function filingId(env: Env222, year = 2026): Promise<number> {
   return rows[0]?.id ?? filingRow(env, year);
 }
 
-export async function file(env: Env222, filedOn: string, year = 2026): Promise<number> {
+export async function file(
+  env: Env222,
+  filedOn: string,
+  year = 2026,
+  sent?: object,
+): Promise<number> {
   const id = await filingId(env, year);
-  const res = await postFile(env, id, filedOn);
+  const res = await postFile(env, id, filedOn, undefined, sent);
   if (res.statusCode !== 200) throw new Error(`mark filed: ${res.statusCode} ${res.body}`);
   return id;
 }
