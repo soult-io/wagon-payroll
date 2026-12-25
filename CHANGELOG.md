@@ -6,6 +6,67 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.41.0] - 2026-12-25
+
+**After you upgrade:** there's nothing to do. This version changes no amounts.
+If someone had the "Mark as filed" window open during the upgrade, they may need
+to reload the page.
+
+**Going back to an older version:** once you've answered the new questions about
+the W-2s you sent, don't go back to an older version. It could put your EIN in
+box 15 where you told the app there was no number, or a different one, or put
+W-2s on hold.
+
+### Added
+
+- **The app asks what was on the W-2s you sent (PAY-304)** — if the app had no
+  EIN for your company on the day you filed your W-2s, and you added one later
+  in version 1.39.0 or newer, "Mark as filed" now asks what box b showed: the
+  EIN on file now, no EIN (or "Applied For"), or a different one. For New York
+  and Illinois, from tax year 2026 on, it also asks about the state number in
+  box 15, unless you entered a number for that state that applies to that year.
+  You see your answers once more before anything is recorded. If you're not
+  sure, nothing is recorded, and the app tells you where to look. After you
+  record the filing, a message says what was recorded and what to do if
+  something was wrong.
+
+### Changed
+
+- **You can now record more New York and Illinois filings yourself (PAY-304)** —
+  before, if you filed before your EIN was in the app, a W-2/W-3 filing with New
+  York or Illinois tax could be refused. If box 15 showed only your EIN, or no
+  number, you had to contact support. Now you can record it in the app in most
+  cases.
+- **A state number that was blank when you filed stays blank (PAY-304)** — if
+  you tell the app that box 15 had no New York or Illinois number, that year's
+  W-3 and Copy D keep it blank, even though your EIN is on file now. An employee
+  who already has a W-2 from the app with that number on it keeps that W-2, as
+  long as nothing else on it changed. A New York or Illinois number left blank
+  when you filed also no longer puts that year's W-2s on hold if the state tax
+  on them changes later.
+- **Clearer advice about a missing New York or Illinois number (PAY-304)** — for
+  a year you marked as filed, the app now says the number is usually your EIN,
+  plus any extra digits the state gave you, and when employees need a Form W-2c
+  (a corrected W-2). The app doesn't make Forms W-2c.
+- **More care when the app doesn't know which EIN you filed with (PAY-304)** —
+  in most cases, W-2s you already gave out are no longer marked as changed only
+  because the EIN is different. If one is marked as changed, for example because
+  an amount changed, the app tells you to contact support instead of offering a
+  corrected copy.
+- **If someone else already recorded the filing (PAY-304)** — the "Mark as filed"
+  window now closes, and the page shows the filing as filed.
+
+### Known limits
+
+- The app records what you tell it. It doesn't check with Social Security (SSA)
+  what you sent.
+- If you say box b showed a different EIN, the app doesn't save that EIN. If you
+  say box b showed no EIN or a different one, and box 15 showed a number for New
+  York or Illinois, the app doesn't save that number either, even if it's the
+  EIN on file now. Keep your own copy of what you sent.
+- You can't change your answers in the app after you record the filing. If one
+  was wrong, contact support.
+
 ## [1.40.0] - 2026-12-24
 
 **After you upgrade:** there's nothing to do. This version changes no amounts,
