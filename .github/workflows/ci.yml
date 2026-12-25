@@ -220,14 +220,22 @@ jobs:
   # Jan 2 of the first year with no bundled federal tax tables
   # (scripts/clock-target.mjs; 2027-01-02 while 2025 + 2026 are bundled). It
   # catches tests and code that assume "this year has tables" before January
-  # does. The offset is computed once for the whole job and passed to every
+  # does. The offset is computed once per part and passed to every
   # process as whole days. Gates push-image from day one.
   #
   # PAY-225: the Playwright journeys also run at the shifted clock, so the job
   # uses the e2e job's Playwright image (chromium + system libs baked in).
-  clock-shift:
+  #
+  # Three parts side by side: in one job the server suite alone took 34 of the
+  # 40 minutes, and the journeys after it ran into the limit. The job
+  # clock-shift below stands for all parts.
+  clock-shift-part:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [server-1, server-2, e2e]
     container:
       image: mcr.microsoft.com/playwright:v1.62.0-noble
     steps:
@@ -273,12 +281,15 @@ jobs:
           CLOCK_SHIFT_REQUIRED: "1"
         run: pnpm --filter @payroll/server exec vitest run test/clock-shift.proof.test.ts --reporter=verbose
 
-      - name: Server tests at the shifted clock
+      - name: Server tests at the shifted clock (one half)
+        if: startsWith(matrix.part, 'server-')
         env:
           CLOCK_SHIFT_REQUIRED: "1"
-        run: pnpm --filter @payroll/server exec vitest run
+          PART: ${{ matrix.part }}
+        run: pnpm --filter @payroll/server exec vitest run --shard="${PART#server-}/2"
 
       - name: Verify Playwright chromium
+        if: matrix.part == 'e2e'
         run: pnpm --filter @payroll/e2e exec playwright install chromium
 
       # PAY-225: every process (pnpm, the Playwright runner, the e2e:serve
@@ -289,6 +300,7 @@ jobs:
       # not exist in the container. NODE_ENV stays unset (the preload refuses
       # production).
       - name: E2E (Playwright journeys) at the shifted clock
+        if: matrix.part == 'e2e'
         env:
           CLOCK_SHIFT_REQUIRED: "1"
         run: |
@@ -302,7 +314,7 @@ jobs:
       # Failure only, under its own name: the gating e2e job owns the
       # e2e-reporters artifact the verify-summary job reads.
       - name: Upload Playwright report (shifted clock, on failure)
-        if: failure()
+        if: failure() && matrix.part == 'e2e'
         uses: actions/upload-artifact@v7
         with:
           name: clock-shift-e2e-report
@@ -311,6 +323,22 @@ jobs:
             e2e/playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The one check that the merge rules and push-image read: green only when
+  # every part above passed (a failed, cancelled or skipped part fails it).
+  clock-shift:
+    needs: [clock-shift-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.clock-shift-part.result }}
+        run: |
+          echo "clock-shift parts: $RESULT"
+          test "$RESULT" = "success"
 
   push-image:
     # Image is pushed only from main (spec 8/13). This repo is artifact-only:
