@@ -1204,8 +1204,9 @@ export async function w2FiguresWithYearIssues(
  * such a W-2:
  *  - employeeW2Figures: markFurnishedOnPaper, sendOneW2AvailableNotice
  *    (every recipient, PAY-222 part 2 R5), isMyW2Ready, and in
- *    w2-furnish.ts printableFigures → currentHash (furnishCorrectionIfNeeded
- *    from reconcileW2Furnishings and runs.ts applyLateIssueEffects) and
+ *    w2-furnish.ts printableFigures → onlineCopy (onlineHash and
+ *    isMyW2Corrected), furnishCorrectionIfNeeded (from
+ *    reconcileW2Furnishings and runs.ts applyLateIssueEffects) and
  *    backfillOneInTx (backfillEmployeeYearIfNeeded, backfillW2Furnishings).
  *  - w2FiguresWithYearIssues: the admin W-2 list, yearW2BlockCodes
  *    (w2sIssuable → markFiled, the filings list, and whether

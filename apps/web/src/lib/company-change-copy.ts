@@ -68,7 +68,7 @@ interface Choice {
   help?: string;
 }
 
-export interface QuestionSection {
+interface QuestionSection {
   id: ProfilePart;
   /** null: the title of the window is the question. */
   heading: string | null;

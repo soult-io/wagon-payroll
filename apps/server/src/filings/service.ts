@@ -932,6 +932,8 @@ export async function markFiled(
         filingReference: reference || null,
         ...filedAudit(frozen, input.sent),
       },
+      // The time after the lock: a W-2 given while this waited was given before the filing.
+      createdAt: sql`clock_timestamp()`,
     });
     return recordedFiling(filed, frozen);
   });

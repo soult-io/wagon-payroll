@@ -1610,6 +1610,8 @@ export interface W2FiguresRow {
   correctionToFurnish: boolean;
   /** PAY-304 — owed for the business name or address in a filed year: on paper, also when `consented`. */
   employerCorrectionOwed?: true;
+  /** PAY-304 — with it: a new copy may not match what was filed, so the page offers none. */
+  employerCorrectionBlocked?: true;
   /** PAY-206 — how the latest copy reached the employee ("unknown" = backfilled, not recorded). */
   furnished: "none" | "online" | "printed" | "paper" | "unknown";
   /** PAY-206 — company-local date of the latest furnishing. */

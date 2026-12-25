@@ -3,7 +3,7 @@ CREATE INDEX "audit_events_action_entity_idx" ON "audit_events" USING btree ("ac
 -- the history of the employer name and address on W-2s, and they decide who gets
 -- a corrected W-2 — append-only. Other actions are not covered (the one-off
 -- address encryption rewrites its own rows). TRUNCATE is not covered (tests
--- only; no app path truncates).
+-- only; no app path truncates). Nor is an UPDATE that turns another row into one.
 CREATE OR REPLACE FUNCTION audit_events_company_update_append_only() RETURNS trigger
   LANGUAGE plpgsql AS $$
 BEGIN

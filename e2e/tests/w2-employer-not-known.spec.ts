@@ -104,6 +104,8 @@ interface Setup {
   einNotRecorded?: boolean;
   /** Which part on file now isn't the one as filed (PR 3). */
   asFiled?: { name: boolean; address: boolean } | "not_known" | null;
+  /** Former employees who can still get this W-2 online. */
+  former?: Row[];
 }
 
 type Login = Parameters<typeof newAuthedPage>[1];
@@ -144,7 +146,7 @@ async function openFiling(page: Page, s: Setup, width?: number): Promise<void> {
         reconsentNeeded: 0,
         contactReady: true,
         undeliveredNotices: [],
-        formerEmployeeAccess: [],
+        formerEmployeeAccess: s.former ?? [],
       },
     }),
   );
@@ -462,6 +464,144 @@ test("the older banner counts only the other corrected copies that are due", asy
     await openFiling(page, { rows: [w2Row(1, PAT, OWED)], filed: true });
     await expect(rowOf(page, PAT)).toBeVisible();
     await expect(banner).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+// ------------------------------------------------------------------ ruling 72: owed, but no copy from the app
+
+/** O1-G. */
+const O1_G = {
+  one: "1 employee still needs a corrected 2026 W-2 with the right business name or address. But other details on their W-2 may have changed here after you marked the W-2s as filed. Don't give them a new copy from this app, because it may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.",
+  two: "2 employees still need a corrected 2026 W-2 with the right business name or address. But other details on their W-2s may have changed here after you marked the W-2s as filed. Don't give them new copies from this app, because they may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.",
+};
+/** An amount changed after the filing. */
+const BLOCKED = { ...OWED, employerCorrectionBlocked: true };
+const OLGA = "Olga Online";
+const owedNote = (page: Page) => page.getByTestId("w2-filed-correction-owed");
+const blockedNote = (page: Page) => page.getByTestId("w2-filed-correction-blocked");
+/** Of the EIN that isn't recorded, and of the copies owed for another reason. */
+const olderBanner = (page: Page) => page.getByTestId("w2-paper-correction-banner");
+
+async function expectBlockedRow(page: Page, name: string): Promise<void> {
+  const row = rowOf(page, name);
+  await expect(row.getByText("W-2 changed: contact support", { exact: true })).toBeVisible();
+  await expect(
+    row.getByText("Don't print a new copy. Contact support.", { exact: true }),
+  ).toBeVisible();
+  await expect(row.getByText("Corrected copy needed")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: /print|mark/i })).toHaveCount(0);
+  await expect(row.getByRole("link")).toHaveCount(1);
+  await expect(row.getByRole("link", { name: "Download Copy D" })).toBeVisible();
+}
+async function expectOrdinaryRow(page: Page, name: string): Promise<void> {
+  const row = rowOf(page, name);
+  await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
+  await expect(row.getByText(/contact support/i)).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "Print corrected W-2" })).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: `Mark ${name}'s corrected W-2 as given on paper` }),
+  ).toBeVisible();
+}
+
+for (const width of [390, 1280]) {
+  test(`a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at ${width} px`, async ({
+    browser,
+  }) => {
+    const page = await authedPage(browser, "admin");
+    try {
+      await openFiling(
+        page,
+        {
+          rows: [
+            w2Row(1, PAT, BLOCKED),
+            w2Row(2, OLGA, { ...OWED, consented: true, furnished: "online" }),
+          ],
+          filed: true,
+        },
+        width,
+      );
+      await expect(blockedNote(page)).toHaveText(O1_G.one);
+      await expect(owedNote(page).locator("p")).toHaveText(O1_F);
+      await expect(olderBanner(page)).toHaveCount(0);
+      await expectBlockedRow(page, PAT);
+      await expectOrdinaryRow(page, OLGA);
+
+      await expect(blockedNote(page)).toHaveAttribute("role", "note");
+      await expect(blockedNote(page)).toHaveAttribute("aria-live", "off");
+      await expect(blockedNote(page).getByRole("button")).toHaveCount(0);
+      await above(owedNote(page), blockedNote(page));
+      await above(blockedNote(page), rowOf(page, PAT));
+      const dontPrint = rowOf(page, PAT).getByText("Don't print a new copy.");
+      for (const el of [owedNote(page), blockedNote(page), dontPrint]) {
+        expect(await lowestContrast(el)).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const box of [owedNote(page), blockedNote(page)]) await fits(page, box, width);
+      // The table scrolls inside its card; each cell must fit once it is in view.
+      for (const text of ["W-2 changed: contact support", "Don't print a new copy."]) {
+        const cell = rowOf(page, PAT).locator("td", { hasText: text });
+        await cell.evaluate((el) => el.scrollIntoView({ inline: "center", block: "center" }));
+        await fits(page, cell, width);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("only copies the app can't make: their note alone, counted, also for someone who gets the W-2 online; none: no such note", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    const olga = w2Row(2, OLGA, { ...BLOCKED, consented: true, furnished: "online" });
+    await openFiling(page, { rows: [w2Row(1, PAT, BLOCKED), olga, w2Row(3, QUINN)], filed: true });
+    await expect(blockedNote(page)).toHaveText(O1_G.two);
+    await expect(owedNote(page)).toHaveCount(0);
+    await expect(olderBanner(page)).toHaveCount(0);
+    for (const name of [PAT, OLGA]) await expectBlockedRow(page, name);
+    await expect(rowOf(page, QUINN).getByRole("link", { name: "Print packet" })).toBeVisible();
+
+    await openFiling(page, { rows: [w2Row(1, PAT, OWED), w2Row(3, QUINN)], filed: true });
+    await expect(owedNote(page)).toBeVisible();
+    await expectOrdinaryRow(page, PAT);
+    await expect(blockedNote(page)).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the list of former employees: 'Contact support' in place of the button for a copy the app can't make", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  const left = (employeeId: number, legalName: string): Row => ({
+    employeeId,
+    legalName,
+    terminationDate: "2027-01-12",
+    accessThrough: "2027-10-15",
+    signIn: "can_sign_in",
+    paperHandedOn: null,
+  });
+  try {
+    await openFiling(page, {
+      rows: [w2Row(1, PAT, BLOCKED), w2Row(2, OLGA, OWED)],
+      filed: true,
+      former: [left(1, PAT), left(2, OLGA)],
+    });
+    const former = page.getByTestId("w2-former-access");
+    const item = (name: string) => former.getByRole("listitem").filter({ hasText: name });
+    const button = { name: /Mark handed on paper/ };
+    await expect(item(PAT).getByText("Contact support", { exact: true })).toBeVisible();
+    await expect(item(PAT).getByRole("button", button)).toHaveCount(0);
+    await expect(item(OLGA).getByRole("button", button)).toBeVisible();
+    await expect(item(OLGA).getByText("Contact support")).toHaveCount(0);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 640 });
+      await fits(page, item(PAT), width);
+    }
+    expect(await lowestContrast(item(PAT))).toBeGreaterThanOrEqual(4.5);
   } finally {
     await page.close();
   }

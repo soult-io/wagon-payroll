@@ -112,6 +112,7 @@ import {
   DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
+  blockedCorrectionText,
   EMPLOYER_CHECK_TAG,
   employerNote,
   FILED_CORRECTION_TEXT,
@@ -366,9 +367,13 @@ function printHelpIds(row: W2FiguresRow): string | undefined {
   ];
   return ids.length > 0 ? ids.join(" ") : undefined;
 }
-/** PAY-304: this W-2 changed, but a new copy could show another EIN than the one sent. */
-function isForSupport(row: Pick<W2FiguresRow, "correctionToFurnish">): boolean {
-  return einNotRecorded.value && row.correctionToFurnish;
+/** PAY-304: this W-2 changed, but a new copy could show another EIN, or other details, than the one sent. */
+function isForSupport(
+  row: Pick<W2FiguresRow, "correctionToFurnish" | "employerCorrectionBlocked">,
+): boolean {
+  return (
+    (einNotRecorded.value && row.correctionToFurnish) || row.employerCorrectionBlocked === true
+  );
 }
 const supportIds = computed(
   () => new Set(w2Rows.value.filter(isForSupport).map((r) => r.employeeId)),
@@ -381,11 +386,19 @@ const paperCorrectionRows = computed(() => w2Rows.value.filter(isOwedOnPaper));
 const filedCorrectionOwed = computed(() =>
   paperCorrectionRows.value.some((r) => r.employerCorrectionOwed),
 );
+const filedCorrectionBlocked = computed(() =>
+  blockedCorrectionText(
+    w2Rows.value.filter((r) => r.employerCorrectionBlocked).length,
+    filing.value?.year ?? 0,
+  ),
+);
 const markPaperBusy = ref<number | null>(null);
 /** PAY-206: the paper-correction banner, singular or plural. */
 const paperCorrectionBanner = computed(() => {
   const y = filing.value?.year ?? 0;
-  if (supportIds.value.size > 0) return changedW2Banner(supportIds.value.size, y);
+  // Its text is about the EIN; the other rows for support have their own note above the list.
+  if (einNotRecorded.value && supportIds.value.size > 0)
+    return changedW2Banner(supportIds.value.size, y);
   // Those owed for the name or address have their own note above the list.
   const n = paperCorrectionRows.value.filter((r) => !r.employerCorrectionOwed).length;
   if (n === 0) return null;
@@ -1536,6 +1549,17 @@ onMounted(async () => {
             data-testid="w2-filed-correction-owed"
           >
             <p v-for="text in FILED_CORRECTION_TEXT" :key="text" class="identity-note">{{ text }}</p>
+          </Message>
+          <Message
+            v-if="filedCorrectionBlocked"
+            class="dark-text"
+            severity="warn"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-correction-blocked"
+          >
+            <p class="identity-note">{{ filedCorrectionBlocked }}</p>
           </Message>
           <Message
             v-if="w2EmployerNote"

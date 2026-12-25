@@ -71,11 +71,19 @@ export function employerNote(rows: readonly Row[], filed: boolean): EmployerNote
   return { intro: INTRO, alreadyFiled: filed ? null : ALREADY_FILED, items: [RIGHT, wrong] };
 }
 
-/** Above the W-2s of a filed year when a row has `employerCorrectionOwed`. */
+/** Above the W-2s of a filed year when a row has `employerCorrectionOwed` and isn't blocked. */
 export const FILED_CORRECTION_TEXT = [
   "Some employees still need a corrected W-2 with the right business name or address. They're marked \"Corrected copy needed\" below. We don't send it after you've marked the W-2s as filed. Print it, give it to the employee now, and select Mark given on paper.",
   "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, don't use this copy. The employee needs a Form W-2c instead, which this app doesn't make.",
 ];
+
+/** The same for the rows with `employerCorrectionBlocked`; null when there is none. */
+export function blockedCorrectionText(count: number, year: number): string | null {
+  if (count === 0) return null;
+  return count === 1
+    ? `1 employee still needs a corrected ${year} W-2 with the right business name or address. But other details on their W-2 may have changed here after you marked the W-2s as filed. Don't give them a new copy from this app, because it may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.`
+    : `${count} employees still need a corrected ${year} W-2 with the right business name or address. But other details on their W-2s may have changed here after you marked the W-2s as filed. Don't give them new copies from this app, because they may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.`;
+}
 
 /** On each W-2 with the flag. */
 export const EMPLOYER_CHECK_TAG = "Check business name and address";
