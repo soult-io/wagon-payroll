@@ -30,6 +30,7 @@ import {
   noAmountMoves,
   onl,
   paper,
+  type Person,
   prints,
   type Reasons,
   reset304e,
@@ -57,17 +58,47 @@ async function clean(): Promise<void> {
 }
 
 describe("against giving a W-2 out", () => {
-  it.each([
-    ["a move", { address: "changed" }],
-    ["a mistake", { address: "wrong" }],
-  ] as [string, Reasons][])(
-    "%s saved before any statement of the first print: the PDF, its figures and a reprint agree",
-    async (_n, reasons) => {
+  /** Everything the later prints depend on, with the time between the copy and the save. */
+  async function stored(): Promise<string> {
+    const { rows } = await env.t.pglite.query<{ s: string }>(`
+      SELECT json_build_array(
+        (SELECT json_agg(json_build_array(w.method, w.corrected, w.hash_version, w.boxes_hash,
+            (SELECT json_agg(w.furnished_at - a.created_at ORDER BY a.id) FROM audit_events a
+              WHERE a.action = 'company.update')) ORDER BY w.id) FROM w2_furnishings w),
+        (SELECT json_agg(json_build_array(f.boxes_hash, f.figures) ORDER BY f.id)
+          FROM w2_furnished_figures f),
+        (SELECT json_agg(json_build_array(a.before, a.after) ORDER BY a.id) FROM audit_events a
+          WHERE a.action = 'company.update'),
+        (SELECT json_build_array(c.legal_name, c.address) FROM company c))::text AS s`);
+    return rows[0]?.s ?? "";
+  }
+
+  /** The statements are dealt out over this many tests, so that none of them takes long. */
+  const PARTS = 12;
+  const parts = Array.from({ length: PARTS }, (_, part) => part);
+  const cases = (
+    [
+      ["a move", { address: "changed" }],
+      ["a mistake", { address: "wrong" }],
+    ] as [string, Reasons][]
+  ).flatMap(([what, reasons]) =>
+    parts.map((part) => ({ what, reasons, part, name: `${part + 1} of ${PARTS}` })),
+  );
+  /** What a look at the W-2 later must show, whatever the order was. */
+  async function agrees(n: number, pat: Person, shown: string, wrong: boolean): Promise<void> {
+    expect([n, await prints(env, "version 1", pat)]).toEqual([n, shown]);
+    expect([n, await prints(env, "packet", pat)]).toEqual([n, wrong ? "B CORRECTED" : shown]);
+  }
+
+  it.each(cases)(
+    "$what saved before any statement of the first print (part $name): the PDF, its figures and a reprint agree",
+    async ({ reasons, part }) => {
       const pat = await paper(env, "Pat Paper");
       await daily(env);
-      const seen = new Set<string>();
-      let statements = 1;
-      for (let n = 0; n < statements; n += 1) {
+      // The same rows print the same forms: a state that was looked at is not printed again.
+      const looked = new Set<string>();
+      let statements = part + 1;
+      for (let n = part; n < statements; n += PARTS) {
         await clean();
         await step(env);
         const out = await beforeStatement(
@@ -79,21 +110,23 @@ describe("against giving a W-2 out", () => {
         );
         statements = out.statements;
         const shown = out.result;
-        seen.add(shown);
+        // Both orders happen: a save before everything is seen, one before the last statement isn't.
+        if (n === 0) expect(shown).toBe("B");
+        if (n === statements - 1) expect(shown).toBe("A");
         expect([n, shown, await given(env, pat)]).toEqual([
           n,
           shown,
           [shown === "A" ? "admin_print no key" : "admin_print B"],
         ]);
-        expect([n, await prints(env, "version 1", pat)]).toEqual([n, shown]);
         const wrong = shown === "A" && reasons.address === "wrong";
         const row = await listed(env, pat);
         expect([n, row.owed, row.notKnown]).toEqual([n, wrong, false]);
-        expect([n, await prints(env, "packet", pat)]).toEqual([n, wrong ? "B CORRECTED" : shown]);
+        const state = `${shown} ${await stored()}`;
+        if (!looked.has(state)) await agrees(n, pat, shown, wrong);
+        looked.add(state);
       }
-      expect([...seen].sort()).toEqual(["A", "B"]); // both orders happened
+      expect(statements).toBeGreaterThan(PARTS);
     },
-    240_000,
   );
 
   it("a mistake saved before any transaction of the daily job: everyone ends with the right address, corrected once at most", async () => {
@@ -124,7 +157,7 @@ describe("against giving a W-2 out", () => {
       expect([k, (await listed(env, olga)).owed]).toEqual([k, false]);
     }
     expect([...counts].sort()).toEqual([1, 2]); // both orders happened
-  }, 240_000);
+  });
 });
 
 describe("against marking the year filed on January 8", () => {

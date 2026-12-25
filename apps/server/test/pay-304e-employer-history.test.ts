@@ -76,40 +76,61 @@ it("the helper leaves what the page leaves: the company row and the event, with 
 });
 
 describe("a change without a reason", () => {
-  it("ruling 26: given with A, the page changed to B, then filed, then changed to C: every form follows the filing, the flag stays, nothing is corrected", async () => {
-    const olga = await onl(env, "Olga Online");
-    const pat = await paper(env, "Pat Paper");
-    await daily(env);
-    expect([await prints(env, "download", olga), await hand(env, pat)]).toEqual(["A", "A"]);
-    expect([await listed(env, olga), await listed(env, pat)]).toEqual([stands(), stands()]);
+  /**
+   * Ruling 26 in three stages, online and on paper: each a test of its own that
+   * starts from the beginning and goes through all the forms of that employee.
+   */
+  const stages = [
+    ["the page changed to B", 1, "B"],
+    ["the page changed to B, then filed", 2, "B"],
+    ["the page changed to B, then filed, then changed to C", 3, "B"],
+  ] as [string, number, Label][];
+  it.each(
+    stages.flatMap(([what, count, box]) =>
+      ["online", "on paper"].map((how) => ({ what, count, box, how })),
+    ),
+  )(
+    "ruling 26, $how: given with A, $what: every form follows the filing, the flag stays, nothing is corrected",
+    async ({ count, box, how }) => {
+      const isOnline = how === "online";
+      const p = isOnline ? await onl(env, "Olga Online") : await paper(env, "Pat Paper");
+      await daily(env);
+      expect(isOnline ? await prints(env, "download", p) : await hand(env, p)).toBe("A");
+      expect(await listed(env, p)).toEqual(stands());
 
-    const everything = async (box: Label, filing?: number) => {
-      await daily(env);
-      await daily(env);
-      for (const p of [olga, pat]) {
+      let filing: number | undefined;
+      const steps = [
+        () => change(env, "B"), // by the previous release: this one asks
+        async () => {
+          filing = await fileOn(env, localDay());
+        },
+        () => savePage(env, "C"), // not asked: the year is filed
+      ];
+      for (const next of steps.slice(0, count)) {
+        await next();
+        await daily(env);
+        await daily(env);
         expect(await listed(env, p)).toEqual(stands(true));
-        for (const place of ["copy D", "packet", "version 1"] as const) {
-          expect([place, await prints(env, place, p)]).toEqual([place, box]);
-        }
-        expect((await given(env, p)).filter((g) => !g.endsWith(" no key"))).toEqual([]);
       }
-      expect(await prints(env, "download", olga)).toBe(box);
-      expect(await prints(env, "my version 1", olga)).toBe(box);
-      expect(await myVersions(env, olga)).toEqual([true]);
+
+      for (const place of ["copy D", "packet", "version 1"] as const) {
+        expect([place, await prints(env, place, p)]).toEqual([place, box]);
+      }
+      expect((await given(env, p)).filter((g) => !g.endsWith(" no key"))).toEqual([]);
+      expect(await listed(env, p)).toEqual(stands(true));
+      if (isOnline) {
+        expect(await prints(env, "download", p)).toBe(box);
+        expect(await prints(env, "my version 1", p)).toBe(box);
+        expect(await myVersions(env, p)).toEqual([true]);
+        expect(await changedMails(env, p)).toBe(0);
+      }
       expect(await w3Prints(env)).toBe(box);
-      expect(await changedMails(env, olga)).toBe(0);
       if (filing !== undefined) {
         expect(await filedNotKnown(env, filing)).toBe(false);
-        expect(await filedKeys(env, filing)).toEqual(["1 no key", "1 no key"]);
+        expect(await filedKeys(env, filing)).toEqual(["1 no key"]);
       }
-    };
-    await change(env, "B"); // by the previous release: this one asks
-    await everything("B");
-    const filing = await fileOn(env, localDay());
-    await everything("B", filing);
-    await savePage(env, "C"); // not asked: the year is filed
-    await everything("B", filing);
-  });
+    },
+  );
 
   it("the flag is on the year's row of the employee's own list too (ruling 29), and only then", async () => {
     const olga = await onl(env, "Olga Online");
@@ -261,34 +282,35 @@ describe("a change without a reason", () => {
 });
 
 describe("the value on the day the copy was given", () => {
-  it("changes before the copy: the last one counts, also after the first marked save", async () => {
-    const [ann, bob, cat] = [
-      await paper(env, "Ann First"),
-      await paper(env, "Bob Second"),
-      await paper(env, "Cat Third"),
-    ];
-    await change(env, "N");
-    await change(env, "B");
-    await hand(env, ann); // B, without a key
-    await change(env, "C", MOVE);
-    await hand(env, bob); // C, with the key
-    await change(env, "NB", { name: "changed", address: "changed" });
-    await hand(env, cat); // NB, with the key
-    await change(env, "A", { name: "changed", address: "changed" });
-    await daily(env);
-    const seen = async (p: Person) => [
-      await prints(env, "packet", p),
-      await prints(env, "version 1", p),
-      (await given(env, p))[0],
-      await listed(env, p),
-    ];
-    expect([await seen(ann), await seen(bob), await seen(cat)]).toEqual([
-      ["B", "B", "admin_print no key", stands()],
-      ["C", "C", "admin_print C", stands()],
-      ["NB", "NB", "admin_print NB", stands()],
-    ]);
-    expect(await w3Prints(env)).toBe("A");
-  });
+  it.each([
+    ["before the first marked save", 0, "B", "no key"],
+    ["after it", 1, "C", "C"],
+    ["after the second", 2, "NB", "NB"],
+  ] as [string, number, Label, string][])(
+    "several changes before the copy, given %s: the last one counts, whatever follows",
+    async (_n, when, box, key) => {
+      const pat = await paper(env, "Pat Paper");
+      const both = { name: "changed", address: "changed" } as const;
+      await change(env, "N");
+      await change(env, "B");
+      const marked = [
+        () => change(env, "C", MOVE),
+        () => change(env, "NB", both),
+        () => change(env, "A", both),
+      ];
+      for (const next of marked.slice(0, when)) await next();
+      await hand(env, pat);
+      for (const next of marked.slice(when)) await next();
+      await daily(env);
+      expect([
+        await prints(env, "packet", pat),
+        await prints(env, "version 1", pat),
+        (await given(env, pat))[0],
+        await listed(env, pat),
+      ]).toEqual([box, box, `admin_print ${key}`, stands()]);
+      expect(await w3Prints(env)).toBe("A");
+    },
+  );
 
   it("the first copy with these figures dates it: a reprint after a move is no new copy", async () => {
     const pat = await paper(env, "Pat Paper");

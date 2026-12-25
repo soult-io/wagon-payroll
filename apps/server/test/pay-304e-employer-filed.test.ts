@@ -139,17 +139,22 @@ it("guard: nothing changed: filed without a key, nothing added to the audit even
 });
 
 describe("changed after the filing was recorded", () => {
-  it.each([
+  const reasonsGiven = [
     ["a move", MOVE],
     ["a mistake found later", TYPO],
     ["no reason", undefined],
-  ] as [string, Reasons | undefined][])(
-    "%s, on the same day: the filed year keeps its box c, no new W-2, no mail",
-    async (_n, reasons) => {
-      const olga = await onl(env, "Olga Online");
-      const pat = await paper(env, "Pat Paper");
+  ] as [string, Reasons | undefined][];
+  it.each(
+    reasonsGiven.flatMap(([what, reasons]) =>
+      ["online", "on paper"].map((how) => ({ what, reasons, how })),
+    ),
+  )(
+    "$what, on the same day, W-2 given $how: the filed year keeps its box c, no new W-2, no mail",
+    async ({ reasons, how }) => {
+      const isOnline = how === "online";
+      const p = isOnline ? await onl(env, "Olga Online") : await paper(env, "Pat Paper");
       await daily(env);
-      await hand(env, pat);
+      if (!isOnline) await hand(env, p);
       const today = localDay();
       await goTo(env, `${today}T06:00:00Z`);
       const id = await fileOn(env, today);
@@ -157,19 +162,18 @@ describe("changed after the filing was recorded", () => {
       expect(localDay()).toBe(today);
       for (let i = 0; i < 2; i += 1) {
         await daily(env);
-        await filingPrints("A", [olga, pat]);
-        expect([await prints(env, "download", olga), await prints(env, "packet", pat)]).toEqual([
-          "A",
-          "A",
-        ]);
+        await filingPrints("A", [p]);
+        expect(await prints(env, isOnline ? "download" : "packet", p)).toBe("A");
         await change(env, "C", { name: "wrong", address: "wrong" });
       }
-      expect(await given(env, olga)).toEqual(["portal_notice no key", "employee_download no key"]);
-      expect(await changedMails(env, olga)).toBe(0);
-      for (const p of [olga, pat]) {
-        const row = await listed(env, p);
-        expect([row.corrected, row.owed]).toEqual([false, false]);
-      }
+      expect(await given(env, p)).toEqual(
+        isOnline
+          ? ["portal_notice no key", "employee_download no key"]
+          : ["admin_print no key", "paper_handed no key"],
+      );
+      if (isOnline) expect(await changedMails(env, p)).toBe(0);
+      const row = await listed(env, p);
+      expect([row.corrected, row.owed]).toEqual([false, false]);
       expect(await filedNotKnown(env, id)).toBe(false);
     },
   );

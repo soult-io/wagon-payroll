@@ -64,7 +64,12 @@ async function heard(fn: () => Promise<unknown>): Promise<string[]> {
   return [...logs.slice(from), ...printed];
 }
 
-it("lists, versions, filing answers, refusals, headers and logs, in an open and a filed year", async () => {
+it.each([
+  { what: "an open year", filed: false, who: "the employee" },
+  { what: "an open year", filed: false, who: "the admin" },
+  { what: "a filed year, and recording it", filed: true, who: "the employee" },
+  { what: "a filed year, and recording it", filed: true, who: "the admin" },
+])("lists, versions, refusals, headers and logs of $who: $what", async ({ filed, who }) => {
   const texts: string[] = [];
   const get = async (url: string, headers = env.admin, status = 200) => {
     const res = await env.t.app.inject({ method: "GET", url, headers });
@@ -87,6 +92,13 @@ it("lists, versions, filing answers, refusals, headers and logs, in an open and 
     await hand(env, newt);
     await change(env, "NB", { name: "wrong", address: "changed" });
     const everywhere = async () => {
+      if (who === "the employee") {
+        await get("/api/my/w2", olga.session as never);
+        await file(myW2(), olga.session as never);
+        await file(myW2(1), olga.session as never);
+        await file(myW2(9), olga.session as never, 409);
+        return;
+      }
       for (const url of [
         "/api/admin/annual-forms/w2?year=2026",
         "/api/admin/tax-filings?year=2026",
@@ -95,10 +107,6 @@ it("lists, versions, filing answers, refusals, headers and logs, in an open and 
       ]) {
         await get(url);
       }
-      await get("/api/my/w2", olga.session as never);
-      await file(myW2(), olga.session as never);
-      await file(myW2(1), olga.session as never);
-      await file(myW2(9), olga.session as never, 409);
       for (const p of [pat, newt]) {
         await file(packet(p.employeeId));
         await file(copyD(p.employeeId));
@@ -107,11 +115,12 @@ it("lists, versions, filing answers, refusals, headers and logs, in an open and 
       }
       await file(w3Url());
     };
-    await everywhere();
+    if (!filed) await everywhere();
     await daily(env);
     // The case is the one meant: not known, corrected and owed are all there.
     expect((await listed(env, olga)).versions).toEqual([true]);
     expect((await listed(env, newt)).owed).toBe(true);
+    if (!filed) return;
     await change(env, "C", { name: "changed", address: "changed" });
     await step(env);
     const id = await filingId(env);
@@ -126,7 +135,7 @@ it("lists, versions, filing answers, refusals, headers and logs, in an open and 
   });
   expect(leaked(texts)).toEqual([]);
   expect(leaked(lines)).toEqual([]);
-}, 120_000);
+});
 
 it("the figures with a name and an address can't be written: a fixed error, nothing shown, nothing left behind; the next try works", async () => {
   const newt = await paper(env, "Newt First");
