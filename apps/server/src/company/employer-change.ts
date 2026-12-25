@@ -57,7 +57,10 @@ export interface EmployerChange {
   marked: boolean;
 }
 
-/** Box c of the latest W-2 given to each employee; null when nobody can tell. */
+/**
+ * Box c of the latest W-2 given to each employee; null when nobody can tell. When
+ * that is only a print, also of the W-2 they have otherwise: it is the one judged.
+ */
 async function employersGiven(db: Pick<Db, "select">, taxYear: number) {
   const ids = await db
     .select({ id: w2Furnishings.employeeId })
@@ -67,7 +70,7 @@ async function employersGiven(db: Pick<Db, "select">, taxYear: number) {
   const employeeIds = ids.map((r) => r.id);
   const year = await employerOnW2s(db, taxYear);
   const copies = await latestGivenCopies(db, taxYear, employeeIds, year);
-  const given: (Employer | null)[] = [];
+  const given: (Employer | null)[][] = [];
   for (const [id, rows] of await furnishingRowsByEmployee(db, employeeIds, taxYear)) {
     const latest = latestRow(rows);
     if (latest === null) continue;
@@ -75,7 +78,9 @@ async function employersGiven(db: Pick<Db, "select">, taxYear: number) {
     const copy = copies.has(id)
       ? copies.get(id)?.employer
       : employerOfCopy(year, {}, givenAt(rows, taxYear, latest));
-    given.push(copy?.known ? copy.shown : null);
+    const otherwise = copies.get(id)?.otherwise;
+    const both = otherwise ? [copy, otherwise.employer] : [copy];
+    given.push(both.map((c) => (c?.known ? c.shown : null)));
   }
   return given;
 }
@@ -119,9 +124,10 @@ export async function employerChange(
     if (filed) continue;
     const given = await employersGiven(db, taxYear);
     const stateLines = await hasStateLines(db, taxYear);
-    const notKnown = given.filter((e) => e === null).length;
     for (const part of parts) {
-      const employees = given.filter((e) => e !== null && samePart(part, e, before)).length;
+      const shows = (e: Employer | null) => e !== null && samePart(part, e, before);
+      const employees = given.filter((g) => g.some(shows)).length;
+      const notKnown = given.filter((g) => !g.some(shows) && g.includes(null)).length;
       if (employees + notKnown > 0) years[part].push({ taxYear, employees, notKnown, stateLines });
     }
   }

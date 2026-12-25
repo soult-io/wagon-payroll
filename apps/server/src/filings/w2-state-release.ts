@@ -76,13 +76,17 @@ export function stateNumbersGiven(
 ): StateNumberGiven[] {
   const out: StateNumberGiven[] = [];
   for (const f of figures) {
-    const copy = given.get(f.employeeId);
-    if (copy === undefined || f.box1Cents === null) continue;
+    const latest = given.get(f.employeeId);
+    if (latest === undefined || f.box1Cents === null) continue;
     const states = stateNumberStates(f);
     // Every number that is blank now, as withCopiesInForce compares them.
     const without = new Set([...states, ...blankNumberStates(f)]);
     // PAY-304: another box c alone is not another change, unless it was called wrong.
-    const check = givenCopyCheck(f.employeeId, year, copy, withGivenEmployer(copy, f), without);
+    const checked = (c: GivenW2) =>
+      givenCopyCheck(f.employeeId, year, c, withGivenEmployer(c, f), without);
+    const { otherwise } = latest;
+    const copy = otherwise && checked(otherwise) === "kept" ? otherwise : latest;
+    const check = checked(copy);
     if (check === "blank") continue;
     // inForce naming this copy means it differs only in the EIN (PAY-299): nothing to correct.
     const otherChange = check === "changed" && f.inForce?.boxesHash !== copy.boxesHash;

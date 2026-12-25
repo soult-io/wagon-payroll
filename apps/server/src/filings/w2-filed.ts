@@ -14,7 +14,6 @@
 
 import { and, asc, desc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { auditEvents, employees, payrollRuns, taxFilings, w2FiledFigures } from "@payroll/db";
-import type { Db } from "../db.js";
 import type { Tx } from "../payroll/locks.js";
 import type { WorksheetW3 } from "./annual.js";
 import {
@@ -27,13 +26,7 @@ import {
 } from "./shared.js";
 import { sumCents, type W2BoxesCents } from "./w2-boxes.js";
 import { type FiledIdentity, identitiesCarriedForward } from "./w2-filed-identity.js";
-import {
-  type FrozenFigures,
-  frozenColumns,
-  provenFigures,
-  type W2HashFigures,
-  w2FiguresHash,
-} from "./w2-furnish-core.js";
+import { frozenColumns, type W2HashFigures, w2FiguresHash } from "./w2-furnish-core.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
 
 /**
@@ -78,40 +71,6 @@ async function filedRowsOf(tx: Tx, filingId: number) {
     .from(w2FiledFigures)
     .where(eq(w2FiledFigures.filingId, filingId))
     .orderBy(desc(w2FiledFigures.revision), asc(w2FiledFigures.employeeId));
-}
-
-/**
- * The figures on file of a filed year, by employee. One is missing when there
- * is no row for the employee or it fails its hash: then nobody can tell.
- */
-export async function figuresAsFiled(
-  db: Pick<Db, "select">,
-  year: number,
-): Promise<Map<number, FrozenFigures>> {
-  const rows = await db
-    .select({
-      revision: w2FiledFigures.revision,
-      employeeId: w2FiledFigures.employeeId,
-      boxesHash: w2FiledFigures.boxesHash,
-      figures: w2FiledFigures.figures,
-    })
-    .from(w2FiledFigures)
-    .innerJoin(taxFilings, eq(w2FiledFigures.filingId, taxFilings.id))
-    .where(
-      and(
-        eq(taxFilings.formType, "w2_w3"),
-        eq(taxFilings.status, "filed"),
-        eq(taxFilings.year, year),
-      ),
-    )
-    .orderBy(desc(w2FiledFigures.revision));
-  const out = new Map<number, FrozenFigures>();
-  for (const r of rows) {
-    if (r.revision !== rows[0]?.revision) break;
-    const figures = provenFigures(r.employeeId, year, r);
-    if (figures !== null) out.set(r.employeeId, figures);
-  }
-  return out;
 }
 
 type FigureKey = Pick<
