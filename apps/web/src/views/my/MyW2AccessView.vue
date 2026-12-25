@@ -15,8 +15,7 @@ import PageHeader from "../../components/PageHeader.vue";
 import { type FormerW2Info, type MyW2Year, myW2Api } from "../../lib/api";
 import { addressLine } from "@payroll/shared";
 import { myW2NotReadyText } from "../../lib/w2-issues";
-import { MY_W2_EMPLOYER_TEXT } from "../../lib/w2-employer-copy";
-import { myMultiW2Text, twoUpHelpText } from "../../lib/w2-filing";
+import { myW2HelpLines } from "../../lib/w2-filing";
 import { useDates } from "../../composables/useDates";
 import { useAuthStore } from "../../stores/auth";
 import { pinia } from "../../stores/pinia";
@@ -38,15 +37,6 @@ const contact = computed(() => former.value?.contact ?? null);
 /** "{year} W-2 (CORRECTED)" when the W-2 replaces one with other figures. */
 function w2Label(w2: MyW2Year): string {
   return w2.corrected ? `${w2.year} W-2 (CORRECTED)` : `${w2.year} W-2`;
-}
-/** Two-up pages and more-than-one-form help, as on the employee W-2 card. */
-function w2HelpLines(w2: MyW2Year): string[] {
-  if (!w2.ready) return [];
-  return [
-    myMultiW2Text(w2.formCount, w2.year),
-    twoUpHelpText(w2.year, "employee"),
-    w2.employerNotKnown ? MY_W2_EMPLOYER_TEXT : null,
-  ].filter((t): t is string => t !== null);
 }
 
 onMounted(async () => {
@@ -93,7 +83,7 @@ onMounted(async () => {
             return.
           </span>
           <template v-if="w2.downloadable">
-            <span v-for="line in w2HelpLines(w2)" :key="line" class="muted small block">
+            <span v-for="line in myW2HelpLines(w2)" :key="line" class="muted small block">
               {{ line }}
             </span>
           </template>

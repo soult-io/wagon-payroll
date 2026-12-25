@@ -47,6 +47,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hasTemplate, renderW2AdminCopyD, renderW3Pdf } from "@payroll/documents";
 import type { Db } from "../db.js";
+import { employerOnW2s } from "../company/w2-employer.js";
 import { einNotRecorded } from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import type { Guards } from "../plugins/guards.js";
@@ -83,6 +84,7 @@ import {
 import {
   type AdminW2VersionView,
   adminW2Versions,
+  type EmployerFlag,
   employerFlags,
   parseVersionParam,
   renderW2VersionCopyD,
@@ -133,7 +135,7 @@ function listRow(
   consentOutdated: boolean,
   furnishing: FurnishingView | undefined,
   versions: AdminW2VersionView[] | undefined,
-  employerFlag: { employerNotKnown?: true } | undefined,
+  employerFlag: EmployerFlag | undefined,
 ) {
   const { employeeId, legalName, issues } = f;
   const boxes = f.box1Cents === null ? NULL_BOXES : w2BoxStrings(f);
@@ -254,8 +256,9 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const electronic = await electronicW2Channel(db, ids, q.data.year);
     const outdated = await reconsentNeededFor(db, ids, q.data.year);
     const furnishing = await furnishingViews({ db, config }, q.data.year, figures);
-    const versions = await adminW2Versions({ db, config }, q.data.year, figures);
-    const employer = await employerFlags(db, ids, q.data.year);
+    const employer = await employerOnW2s(db, q.data.year);
+    const versions = await adminW2Versions({ db, config }, q.data.year, figures, employer);
+    const flags = await employerFlags(db, ids, q.data.year, employer);
     return {
       year: q.data.year,
       available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
@@ -269,7 +272,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           outdated.has(f.employeeId),
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
-          employer.get(f.employeeId),
+          flags.get(f.employeeId),
         ),
       ),
       yearIssues,

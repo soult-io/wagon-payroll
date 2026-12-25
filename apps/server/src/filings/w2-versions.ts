@@ -28,7 +28,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import { hasTemplate, renderW2AdminCopyD, renderW2EmployeePacket } from "@payroll/documents";
-import { copyNotKnown, employerOnW2s, type YearEmployer } from "../company/w2-employer.js";
+import { copyNotKnown, type YearEmployer } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { lockEmployee } from "../payroll/locks.js";
@@ -90,25 +90,28 @@ export interface W2Version {
   frozen: boolean;
 }
 
+/** PAY-304: nobody can tell which employer name and address (box c) a W-2 shows. A code only. */
+export interface EmployerFlag {
+  employerNotKnown?: true;
+}
+
 /** The employee list item's version (no amount, hash, id or reason). */
-export interface MyW2VersionView {
+export interface MyW2VersionView extends EmployerFlag {
   version: number;
   kind: "original" | "corrected";
   postedOn: string;
   current: boolean;
   downloadable: boolean;
-  employerNotKnown?: true;
 }
 
 /** The admin list row's version. */
-export interface AdminW2VersionView {
+export interface AdminW2VersionView extends EmployerFlag {
   version: number;
   kind: "original" | "corrected";
   postedOn: string;
   via: Exclude<FurnishedVia, "none">;
   current: boolean;
   frozen: boolean;
-  employerNotKnown?: true;
 }
 
 function keyOf(hashVersion: number, boxesHash: string): string {
@@ -203,24 +206,24 @@ function isCurrent(v: W2Version, current: string | null, year: number): boolean 
   return current !== null && v.hashVersion === hashVersionFor(year) && v.boxesHash === current;
 }
 
-/** PAY-304: the flag of a version when nobody can tell which box c it was given with. A code only. */
+/** The flag of one version. */
 function employerFlag(
   v: Pick<W2Version, "hashVersion" | "boxesHash">,
   rows: readonly FurnishingRow[],
   year: number,
   employer: YearEmployer,
-): { employerNotKnown?: true } {
+): EmployerFlag {
   return copyNotKnown(employer, givenAt(rows, year, v)) ? { employerNotKnown: true } : {};
 }
 
-/** PAY-304: the same for each employee's latest W-2 of the year. */
+/** The flag of each employee's latest W-2 of the year. */
 export async function employerFlags(
   db: ReadDb,
   employeeIds: readonly number[],
   year: number,
-): Promise<Map<number, { employerNotKnown?: true }>> {
-  const employer = await employerOnW2s(db, year);
-  const flags = new Map<number, { employerNotKnown?: true }>();
+  employer: YearEmployer,
+): Promise<Map<number, EmployerFlag>> {
+  const flags = new Map<number, EmployerFlag>();
   for (const [id, rows] of await furnishingRowsByEmployee(db, employeeIds, year)) {
     const latest = latestRow(rows);
     if (latest) flags.set(id, employerFlag(latest, rows, year, employer));
@@ -238,6 +241,7 @@ export async function myW2Versions(
   employeeId: number,
   year: number,
   today: string,
+  employer: YearEmployer,
 ): Promise<MyW2VersionView[]> {
   const { db, config } = deps;
   const versions = await onlineVersions(db, employeeId, year, config.appTz);
@@ -247,7 +251,6 @@ export async function myW2Versions(
   const open = windows.some((w) => w.taxYear === year);
   // Of any method: a version can have been handed out on paper before it was online.
   const rows = await furnishingRows(db, employeeId, year);
-  const employer = await employerOnW2s(db, year);
   return versions.map((v) => ({
     version: v.version,
     kind: v.kind,
@@ -263,11 +266,11 @@ export async function adminW2Versions(
   deps: Deps,
   year: number,
   figures: readonly W2Figures[],
+  employer: YearEmployer,
 ): Promise<Map<number, AdminW2VersionView[]>> {
   const ids = figures.map((f) => f.employeeId);
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
   const frozen = await frozenKeysByEmployee(deps.db, ids, year);
-  const employer = await employerOnW2s(deps.db, year);
   const out = new Map<number, AdminW2VersionView[]>();
   for (const f of figures) {
     const current =

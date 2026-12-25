@@ -45,8 +45,7 @@ import {
 } from "../../lib/api";
 import { addressLine, W2_CARD_HEADING, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { myW2NotReadyText } from "../../lib/w2-issues";
-import { MY_W2_EMPLOYER_TEXT } from "../../lib/w2-employer-copy";
-import { disclosureParts, myMultiW2Text, twoUpHelpText } from "../../lib/w2-filing";
+import { disclosureParts, myW2HelpLines } from "../../lib/w2-filing";
 import { useMoney } from "../../composables/useMoney";
 import { useDates } from "../../composables/useDates";
 import { useNotify } from "../../composables/useNotify";
@@ -90,15 +89,6 @@ const contact = computed(() => w2Consent.value?.contact ?? null);
 /** PAY-206 (R7): "{year} W-2 (CORRECTED)" when the W-2 replaces one with other figures. */
 function w2Label(w2: MyW2Year): string {
   return w2.corrected ? `${w2.year} W-2 (CORRECTED)` : `${w2.year} W-2`;
-}
-/** Spec 24 (PAY-116) PR-4: help under a downloadable W-2 (two-up pages, more than one form). */
-function w2HelpLines(w2: MyW2Year): string[] {
-  if (!w2.ready) return [];
-  return [
-    myMultiW2Text(w2.formCount, w2.year),
-    twoUpHelpText(w2.year, "employee"),
-    w2.employerNotKnown ? MY_W2_EMPLOYER_TEXT : null,
-  ].filter((t): t is string => t !== null);
 }
 /** S23a / S23b: only a year still to come. */
 const upcomingText = computed(() => {
@@ -317,7 +307,7 @@ onMounted(async () => {
               return.
             </span>
             <template v-if="w2.downloadable">
-              <span v-for="line in w2HelpLines(w2)" :key="line" class="muted small block">
+              <span v-for="line in myW2HelpLines(w2)" :key="line" class="muted small block">
                 {{ line }}
               </span>
               <!-- S7b: withdrawn, still inside the access window ((j)(3)(v)(C), (j)(6)). -->

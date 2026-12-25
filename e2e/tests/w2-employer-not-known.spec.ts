@@ -19,17 +19,20 @@ import {
 } from "./qa.js";
 
 const ID = 990305;
-const TAG = "Check name and address";
+const TAG = "Check business name and address";
 
 const L1 =
-  "Some W-2s below are marked \"Check name and address\". Your business name or address may have changed here, and we can't tell which one those W-2s show. Look at the employee's copy, or at a copy you kept.";
+  "Some W-2s below are marked \"Check business name and address\". Your business name or address may have changed here, and we can't tell which one those W-2s show. Look at the employee's copy, or at a copy you kept.";
 const L2 = [
   "It was right when you gave out the W-2.",
-  "For example, you moved or changed the name later, or it's only written differently. You don't have to do anything here about the name and address on that W-2. If you print it again, don't write CORRECTED on it. If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.",
+  "For example, you moved or changed the name later, or it's only written differently. You don't have to do anything here about the name and address on that W-2. If you print it again, don't write CORRECTED on it.",
+  "If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.",
 ];
 const L3 = [
   "It was wrong.",
-  "The employee needs a corrected W-2. For the W-2s marked here, we don't make one automatically just because the name or address was wrong. First check that the name and address under Config → Company are right. Then print the employee's W-2 from the list below. If CORRECTED isn't printed on it, write it on Copies B, C and 2. Give it to the employee before you mark the W-2s as filed. If you already printed a paper Copy A (the SSA's copy) with the wrong details, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.",
+  "The employee needs a corrected W-2. For the W-2s marked here, we don't make one automatically just because the name or address was wrong.",
+  "First check that the name and address under Config → Company are right. Then print the employee's W-2 from the list below. If CORRECTED isn't printed on it, write it on Copies B, C and 2. Give it to the employee before you mark the W-2s as filed.",
+  "If you already printed a paper Copy A (the SSA's copy) with the wrong details, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.",
 ];
 const L4 =
   "If you've already sent these W-2s to a state, ask that state whether it wants a correction.";
@@ -37,7 +40,8 @@ const L5 =
   "Already filed these W-2s with Social Security (SSA)? Mark them as filed first, then check this page again. If this note is still here, its steps are different. It can stay here even after you've given out a corrected copy.";
 const L6 = [
   "It was wrong, and the employee hasn't been given a corrected copy yet.",
-  "Give the employee a Form W-2c (a corrected W-2) with the right name and address. This app doesn't make Form W-2c. Don't write CORRECTED on a W-2 from this app instead. Ask a tax professional how to fill in the form, and whether anything has to go to SSA. If SSA might not recognize your business by the name you filed, call SSA at 800-772-6270.",
+  "Give the employee a Form W-2c (a corrected W-2) with the right name and address. This app doesn't make Form W-2c. Don't write CORRECTED on a W-2 from this app instead.",
+  "Ask a tax professional how to fill in the form, and whether anything has to go to SSA. If SSA might not recognize your business by the name you filed, call SSA at 800-772-6270.",
 ];
 const L7 =
   "If you give employees a Form W-2c, ask each state on their W-2s whether it wants one too.";
@@ -46,7 +50,7 @@ const W1 =
 const E1 =
   "The employer's name or address on this copy may be different from an earlier copy, for example if the employer has moved.";
 const M1 =
-  "Another exception: is only your business name or address different from what you sent? You can still record the filing. If they changed here after the filing date, Copy D shows the new ones. We record the ones that were here on the filing date, if we can tell. Keep your own copy of what you sent.";
+  "Another exception: is only your business name or address different from what you sent? You can still record the filing. If they changed here after the filing date, Copy D shows the new ones. We record the ones that were here on the filing date, if we can tell. Keep your own copy of what you sent. If you also changed or added your EIN here after the filing date, the next two paragraphs tell you whether you can record the filing.";
 
 /** The texts, in order; the browser may or may not put a space between two of them. */
 const inOrder = (...texts: string[]): RegExp =>
@@ -193,17 +197,27 @@ async function openFiling(page: Page, s: Setup, width?: number): Promise<void> {
 const note = (page: Page) => page.getByTestId("w2-employer-not-known");
 const rowOf = (page: Page, name: string) => page.locator("tbody tr", { hasText: name });
 
-/** Every text of the note: the paragraphs and the two items, in order, with the bold parts. */
-async function expectNote(page: Page, items: string[][], last: string[]): Promise<void> {
+/** The paragraphs as a reader sees them; a bold start may stand on its own line or not. */
+async function paragraphs(el: Locator, lead: string): Promise<string[]> {
+  const lines = (await el.innerText())
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  return lines[0] === lead ? [`${lead} ${lines[1]}`, ...lines.slice(2)] : lines;
+}
+
+/** Every text of the note: its first paragraphs, then the two items, with the bold parts. */
+async function expectNote(page: Page, first: string[], items: string[][]): Promise<void> {
   const box = note(page);
   await expect(box).toBeVisible();
-  await expect(box).toHaveText(inOrder(L1, ...items.flat(), ...last));
+  await expect(box).toHaveText(inOrder(...first, ...items.flat()));
   const li = box.getByRole("listitem");
   await expect(li).toHaveCount(items.length);
   for (const [i, texts] of items.entries()) {
-    await expect(li.nth(i)).toHaveText(inOrder(...texts));
+    const [lead = "", text, ...rest] = texts;
+    expect(await paragraphs(li.nth(i), lead)).toEqual([`${lead} ${text}`, ...rest]);
     const bold = li.nth(i).locator("strong, b");
-    await expect(bold).toHaveText([texts[0] as string]);
+    await expect(bold).toHaveText([lead]);
     expect(
       await bold.evaluate((el) => Number(getComputedStyle(el).fontWeight)),
     ).toBeGreaterThanOrEqual(600);
@@ -215,6 +229,44 @@ async function above(a: Locator, b: Locator): Promise<void> {
   const [x, y] = [await a.boundingBox(), await b.boundingBox()];
   if (!x || !y) throw new Error("not shown");
   expect(x.y + x.height).toBeLessThanOrEqual(y.y + 1);
+}
+
+/** The lowest contrast of any text and any list bullet in `el` with what is behind it (WCAG 2, relative luminance). */
+async function lowestContrast(el: Locator): Promise<number> {
+  return el.evaluate((root) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("no canvas");
+    /** The colours painted over each other on white, as the browser mixes them. */
+    const painted = (colours: string[]): number => {
+      for (const c of ["#fff", ...colours]) {
+        ctx.fillStyle = c;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r = 0, g = 0, b = 0] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratios: number[] = [];
+    // A bullet has the colour of its item, whatever the paragraphs in it have.
+    const coloured = new Set<Element>(root.querySelectorAll("li"));
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement && node.textContent?.trim()) coloured.add(node.parentElement);
+    }
+    for (const parent of coloured) {
+      const behind: string[] = [];
+      for (let e: Element | null = parent; e; e = e.parentElement) {
+        behind.unshift(getComputedStyle(e).backgroundColor);
+      }
+      const back = painted(behind);
+      const text = painted([...behind, getComputedStyle(parent).color]);
+      ratios.push((Math.max(back, text) + 0.05) / (Math.min(back, text) + 0.05));
+    }
+    if (ratios.length === 0) throw new Error("no text");
+    return Math.min(...ratios);
+  });
 }
 
 /** The words the experts ruled out for these cases (rulings 9 and 31). */
@@ -248,9 +300,9 @@ for (const { name, rows, state, other } of [
     ];
     try {
       await openFiling(page, { rows: list });
-      await expectNote(page, [L2, [...L3, ...(state ? [L4] : [])]], [L5]);
+      await expectNote(page, [L1, L5], [L2, [...L3, ...(state ? [L4] : [])]]);
       await openFiling(page, { rows: list, filed: true });
-      await expectNote(page, [L2, [...L6, ...(other ? [L7] : [])]], []);
+      await expectNote(page, [L1], [L2, [...L6, ...(other ? [L7] : [])]]);
       expect(await note(page).innerText()).not.toMatch(NEVER);
     } finally {
       await page.close();
@@ -278,7 +330,29 @@ test("the note: once, between the heading and the table, not closable, and quiet
   }
 });
 
-test("the tag: only on the rows with the flag, under Delivery, and read out with the print button", async ({
+test("the notes on this page can be read: a contrast of at least 4.5 to 1 for every text", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    for (const filed of [true, false]) {
+      await openFiling(page, { rows: [w2Row(1, PAT, { ...IL, ...FLAG, corrected: true })], filed });
+      await expect(note(page)).toBeVisible();
+      expect(await lowestContrast(note(page))).toBeGreaterThanOrEqual(4.5);
+    }
+    const copyA = page.getByTestId("w2-corrected-ssa-note");
+    expect(await lowestContrast(copyA)).toBeGreaterThanOrEqual(4.5);
+    await page.getByRole("button", { name: "Mark as filed" }).click();
+    const dialog = page.getByRole("dialog", { name: "Mark as filed" });
+    await expect(dialog).not.toHaveClass(/p-dialog-enter-active/);
+    const identity = dialog.getByTestId("mark-filed-identity-note");
+    expect(await lowestContrast(identity)).toBeGreaterThanOrEqual(4.5);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the tag: only on the rows with the flag, last under Checks, and read out with the print button", async ({
   browser,
 }) => {
   const page = await authedPage(browser, "admin");
@@ -287,22 +361,30 @@ test("the tag: only on the rows with the flag, under Delivery, and read out with
       rows: [
         w2Row(1, PAT, FLAG),
         w2Row(2, QUINN),
-        w2Row(3, "Cora Corrected", { ...FLAG, corrected: true, correctionToFurnish: true }),
+        w2Row(3, "Cora Corrected", {
+          ...IL,
+          ...FLAG,
+          corrected: true,
+          correctionToFurnish: true,
+          issues: [{ code: "missing_state_id_zero_tax", severity: "warn", state: "IL" }],
+        }),
       ],
     });
     await expect(page.locator("tbody").getByText(TAG, { exact: true })).toHaveCount(2);
     await expect(rowOf(page, QUINN).getByText(TAG)).toHaveCount(0);
 
-    const header = page.getByRole("columnheader", { name: "Delivery" });
+    const header = page.getByRole("columnheader", { name: "Checks" });
     const column = await header.evaluate((th) => (th as HTMLTableCellElement).cellIndex);
-    for (const [name, button, before] of [
-      [PAT, "Print packet", "paper"],
-      ["Cora Corrected", "Print corrected W-2", "Corrected copy needed"],
+    const checks = (name: string) => rowOf(page, name).locator("td").nth(column);
+    await expect(checks(QUINN)).toHaveText("No problems found");
+    for (const [name, button, tags] of [
+      [PAT, "Print packet", 1],
+      ["Cora Corrected", "Print corrected W-2", 2],
     ] as const) {
       const row = rowOf(page, name);
-      const delivery = row.locator("td").nth(column);
-      const tag = delivery.getByText(TAG, { exact: true });
-      await above(delivery.getByText(before, { exact: true }), tag);
+      await expect(checks(name).locator(".p-tag")).toHaveCount(tags);
+      await expect(checks(name).locator(".p-tag").last()).toHaveText(TAG);
+      await expect(checks(name)).not.toContainText("No problems found");
       const print = row.getByRole("button", { name: button });
       await expect(print).toHaveAccessibleDescription(TAG);
       // Copy D is for the owner's records: nothing to check first.
@@ -391,7 +473,7 @@ test("the filing itself is not known: the line under the W-3 with the filing dat
   }
 });
 
-test("Mark as filed: the last paragraph of the note is about the name and address; not on Form 941", async ({
+test("Mark as filed: the second paragraph of the note is about the name and address, and the note is quiet; not on Form 941", async ({
   browser,
 }) => {
   const page = await authedPage(browser, "admin");
@@ -399,10 +481,19 @@ test("Mark as filed: the last paragraph of the note is about the name and addres
     await openFiling(page, { rows: [w2Row(1, PAT)] });
     await page.getByRole("button", { name: "Mark as filed" }).click();
     const dialog = page.getByRole("dialog", { name: "Mark as filed" });
-    const paragraphs = dialog.getByTestId("mark-filed-identity-note").locator("p");
-    await expect(paragraphs.last()).toHaveText(M1);
-    await expect(paragraphs).toHaveCount(4);
-    await expect(paragraphs.first()).toContainText("Before you record this");
+    const identity = dialog.getByTestId("mark-filed-identity-note");
+    await expect(identity).toHaveAttribute("role", "note");
+    await expect(identity).toHaveAttribute("aria-live", "off");
+    await expect(identity.locator("p")).toHaveCount(4);
+    await expect(identity.locator("p").nth(0)).toContainText("One exception:");
+    await expect(identity.locator("p").nth(1)).toHaveText(M1);
+    // M1 says "the next two paragraphs": they are the ones on the EIN.
+    await expect(identity.locator("p").nth(2)).toHaveText(
+      /^\s*Was there an EIN here on the filing/,
+    );
+    await expect(identity.locator("p").nth(3)).toHaveText(
+      /^\s*Was there no EIN here on the filing/,
+    );
 
     await openFiling(page, { rows: [], formType: "941" });
     await page.getByRole("button", { name: "Mark as filed" }).click();
@@ -497,7 +588,7 @@ test("320 px: the note, the line under the W-3 and the paragraph in Mark as file
   try {
     const rows = [w2Row(1, PAT, { ...IL, ...FLAG })];
     await openFiling(page, { rows }, 320);
-    await expectNote(page, [L2, [...L3, L4]], [L5]);
+    await expectNote(page, [L1, L5], [L2, [...L3, L4]]);
     await fits(page, note(page), 320);
     await page.getByRole("button", { name: "Mark as filed" }).click();
     const dialog = page.getByRole("dialog", { name: "Mark as filed" });
@@ -507,7 +598,7 @@ test("320 px: the note, the line under the W-3 and the paragraph in Mark as file
     await fits(page, m1, 320);
 
     await openFiling(page, { rows, filed: true, filingNotKnown: true }, 320);
-    await expectNote(page, [L2, [...L6, L7]], []);
+    await expectNote(page, [L1], [L2, [...L6, L7]]);
     await fits(page, note(page), 320);
     await fits(page, page.getByText(W1, { exact: true }), 320);
   } finally {

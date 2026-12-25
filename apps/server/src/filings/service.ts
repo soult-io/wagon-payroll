@@ -37,7 +37,7 @@ import {
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
 import type { SentAnswers } from "@payroll/shared";
-import { employerInForceOn, employerOnW2s } from "../company/w2-employer.js";
+import { type EmployerAsFiled, employerInForceOn, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
@@ -936,11 +936,11 @@ export async function markFiled(
   return result;
 }
 
-/** What freezeAsFiled recorded; `employerAsFiled`: where box c came from, never its text. */
+/** What freezeAsFiled recorded. */
 interface RecordedW2s {
   counts: IdentityCounts;
   notice: EinAsFiledNotice | null;
-  employerAsFiled: "on_file" | "earlier" | "not_known";
+  employerAsFiled: EmployerAsFiled;
 }
 
 /**

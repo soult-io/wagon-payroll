@@ -34,6 +34,7 @@ import { and, eq } from "drizzle-orm";
 import { employees } from "@payroll/db";
 import { renderAccessCheckPdf } from "@payroll/documents";
 import type { Db } from "../db.js";
+import { employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Guards } from "../plugins/guards.js";
 import {
@@ -188,6 +189,7 @@ async function formerW2List(deps: { db: Db; config: AppConfig }, userId: string,
   for (const { taxYear: year, accessThrough } of employee ? windows : []) {
     const formCount = await myW2FormCount(db, employee!.id, year);
     const ready = formCount !== null;
+    const employer = await employerOnW2s(db, year);
     w2s.push({
       year,
       availableOn: w2AvailableOn(year),
@@ -197,8 +199,8 @@ async function formerW2List(deps: { db: Db; config: AppConfig }, userId: string,
       formCount,
       accessThrough,
       // PAY-223 (D-4): every version posted online (no amount, hash or id).
-      versions: await myW2Versions(deps, employee!.id, year, today),
-      ...(await employerFlags(db, [employee!.id], year)).get(employee!.id),
+      versions: await myW2Versions(deps, employee!.id, year, today, employer),
+      ...(await employerFlags(db, [employee!.id], year, employer)).get(employee!.id),
     });
   }
   return {
@@ -230,13 +232,14 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
   async function onlineFacts(employeeId: number | null, year: number) {
     if (employeeId === null)
       return { accessThrough: electronicW2AccessThrough(year), versions: [] };
+    const employer = await employerOnW2s(db, year);
     return {
       // PAY-208 (N1, (j)(6)): the last day this W-2 stays online.
       accessThrough: await w2AccessThrough(db, employeeId, year, config.appTz),
       // PAY-223 (D-4): every version posted online (no amount, hash or id).
-      versions: await myW2Versions({ db, config }, employeeId, year, today()),
+      versions: await myW2Versions({ db, config }, employeeId, year, today(), employer),
       // PAY-304: nobody can tell which employer name and address their W-2 shows.
-      ...(await employerFlags(db, [employeeId], year)).get(employeeId),
+      ...(await employerFlags(db, [employeeId], year, employer)).get(employeeId),
     };
   }
 

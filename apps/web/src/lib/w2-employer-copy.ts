@@ -7,29 +7,43 @@ import type { W2FiguresRow } from "./api";
 
 type Row = Pick<W2FiguresRow, "stateLines" | "employerNotKnown">;
 
+/** One case: a bold lead and its paragraphs, the first on the same line as the lead. */
+interface EmployerNoteItem {
+  lead: string;
+  text: string[];
+}
+
 interface EmployerNote {
   intro: string;
-  items: { lead: string; text: string }[];
-  /** Only while the year is not marked as filed. */
-  after: string | null;
+  /** Directly after the intro; only while the year is not marked as filed. */
+  alreadyFiled: string | null;
+  items: EmployerNoteItem[];
 }
 
 const INTRO =
-  "Some W-2s below are marked \"Check name and address\". Your business name or address may have changed here, and we can't tell which one those W-2s show. Look at the employee's copy, or at a copy you kept.";
-const RIGHT = {
+  "Some W-2s below are marked \"Check business name and address\". Your business name or address may have changed here, and we can't tell which one those W-2s show. Look at the employee's copy, or at a copy you kept.";
+const RIGHT: EmployerNoteItem = {
   lead: "It was right when you gave out the W-2.",
-  text: "For example, you moved or changed the name later, or it's only written differently. You don't have to do anything here about the name and address on that W-2. If you print it again, don't write CORRECTED on it. If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.",
+  text: [
+    "For example, you moved or changed the name later, or it's only written differently. You don't have to do anything here about the name and address on that W-2. If you print it again, don't write CORRECTED on it.",
+    "If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.",
+  ],
 };
 const WRONG_LEAD = "It was wrong.";
-const WRONG_TEXT =
-  "The employee needs a corrected W-2. For the W-2s marked here, we don't make one automatically just because the name or address was wrong. First check that the name and address under Config → Company are right. Then print the employee's W-2 from the list below. If CORRECTED isn't printed on it, write it on Copies B, C and 2. Give it to the employee before you mark the W-2s as filed. If you already printed a paper Copy A (the SSA's copy) with the wrong details, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.";
+const WRONG_TEXT = [
+  "The employee needs a corrected W-2. For the W-2s marked here, we don't make one automatically just because the name or address was wrong.",
+  "First check that the name and address under Config → Company are right. Then print the employee's W-2 from the list below. If CORRECTED isn't printed on it, write it on Copies B, C and 2. Give it to the employee before you mark the W-2s as filed.",
+  "If you already printed a paper Copy A (the SSA's copy) with the wrong details, check the VOID box at the top of it. Don't send it, unless a correct W-2 is on the same page. Then send the whole page.",
+];
 const SENT_TO_STATE =
   "If you've already sent these W-2s to a state, ask that state whether it wants a correction.";
 const ALREADY_FILED =
   "Already filed these W-2s with Social Security (SSA)? Mark them as filed first, then check this page again. If this note is still here, its steps are different. It can stay here even after you've given out a corrected copy.";
 const WRONG_FILED_LEAD = "It was wrong, and the employee hasn't been given a corrected copy yet.";
-const WRONG_FILED_TEXT =
-  "Give the employee a Form W-2c (a corrected W-2) with the right name and address. This app doesn't make Form W-2c. Don't write CORRECTED on a W-2 from this app instead. Ask a tax professional how to fill in the form, and whether anything has to go to SSA. If SSA might not recognize your business by the name you filed, call SSA at 800-772-6270.";
+const WRONG_FILED_TEXT = [
+  "Give the employee a Form W-2c (a corrected W-2) with the right name and address. This app doesn't make Form W-2c. Don't write CORRECTED on a W-2 from this app instead.",
+  "Ask a tax professional how to fill in the form, and whether anything has to go to SSA. If SSA might not recognize your business by the name you filed, call SSA at 800-772-6270.",
+];
 const W2C_FOR_STATES =
   "If you give employees a Form W-2c, ask each state on their W-2s whether it wants one too.";
 
@@ -37,22 +51,19 @@ const W2C_FOR_STATES =
 export function employerNote(rows: readonly Row[], filed: boolean): EmployerNote | null {
   if (!rows.some((r) => r.employerNotKnown)) return null;
   const states = rows.flatMap((r) => r.stateLines.map((l) => l.state));
+  // California doesn't take a copy of the W-2: it gets the wages with Form DE 9C.
+  const asksForW2c = states.some((s) => s !== "CA");
   const wrong = filed
     ? {
         lead: WRONG_FILED_LEAD,
-        text: states.some((s) => s !== "CA")
-          ? `${WRONG_FILED_TEXT} ${W2C_FOR_STATES}`
-          : WRONG_FILED_TEXT,
+        text: [...WRONG_FILED_TEXT, ...(asksForW2c ? [W2C_FOR_STATES] : [])],
       }
-    : {
-        lead: WRONG_LEAD,
-        text: states.length > 0 ? `${WRONG_TEXT} ${SENT_TO_STATE}` : WRONG_TEXT,
-      };
-  return { intro: INTRO, items: [RIGHT, wrong], after: filed ? null : ALREADY_FILED };
+    : { lead: WRONG_LEAD, text: [...WRONG_TEXT, ...(states.length > 0 ? [SENT_TO_STATE] : [])] };
+  return { intro: INTRO, alreadyFiled: filed ? null : ALREADY_FILED, items: [RIGHT, wrong] };
 }
 
 /** On each W-2 with the flag. */
-export const EMPLOYER_CHECK_TAG = "Check name and address";
+export const EMPLOYER_CHECK_TAG = "Check business name and address";
 
 /** Under the W-3 of a filed year; `filedOn` as the page writes dates. */
 export function w3EmployerNotKnownText(filedOn: string): string {
@@ -63,6 +74,6 @@ export function w3EmployerNotKnownText(filedOn: string): string {
 export const MY_W2_EMPLOYER_TEXT =
   "The employer's name or address on this copy may be different from an earlier copy, for example if the employer has moved.";
 
-/** The last paragraph of the "Mark as filed" note. */
+/** The second paragraph of the "Mark as filed" note: another exception to the first. */
 export const MARK_FILED_EMPLOYER_TEXT =
-  "Another exception: is only your business name or address different from what you sent? You can still record the filing. If they changed here after the filing date, Copy D shows the new ones. We record the ones that were here on the filing date, if we can tell. Keep your own copy of what you sent.";
+  "Another exception: is only your business name or address different from what you sent? You can still record the filing. If they changed here after the filing date, Copy D shows the new ones. We record the ones that were here on the filing date, if we can tell. Keep your own copy of what you sent. If you also changed or added your EIN here after the filing date, the next two paragraphs tell you whether you can record the filing.";

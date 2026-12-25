@@ -195,11 +195,11 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
 }
 
 /**
- * PAY-222 part 2: the figures of the employee's copy. `inForce`: box c changed
- * since and was not called wrong (PAY-304), or a box 15
- * number is blank now (released, or no number on file and no tax withheld),
- * but the W-2 this employee was given shows it and nothing else changed, so
- * that given version (its hash) stays their W-2. The filing itself (W-3, figures as filed, Copy D) ignores it.
+ * PAY-222 part 2: the figures of the employee's copy. `inForce`: the W-2 this
+ * employee was given stays their W-2 (its hash), because nothing changed but a
+ * box 15 number that is blank now (released, or no number on file and no tax
+ * withheld), or box c, which was not called wrong (PAY-304). The filing itself
+ * (W-3, figures as filed, Copy D) ignores it.
  */
 export interface CopyFigures extends W2HashFigures {
   inForce?: InForceCopy | undefined;

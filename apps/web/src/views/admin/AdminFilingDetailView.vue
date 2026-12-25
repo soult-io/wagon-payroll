@@ -1253,6 +1253,7 @@ onMounted(async () => {
         </Message>
         <Message
           v-if="!w2LoadError && anyW2Corrected && !filed"
+          class="dark-text"
           severity="info"
           :closable="false"
           data-testid="w2-corrected-ssa-note"
@@ -1501,6 +1502,7 @@ onMounted(async () => {
           <h4 id="w2-employees" tabindex="-1" style="margin: 0">Employee W-2s</h4>
           <Message
             v-if="w2EmployerNote"
+            class="dark-text"
             severity="info"
             :closable="false"
             role="note"
@@ -1508,12 +1510,16 @@ onMounted(async () => {
             data-testid="w2-employer-not-known"
           >
             <p class="identity-note">{{ w2EmployerNote.intro }}</p>
-            <ul class="stack" style="margin: 0.5rem 0; padding-left: 1.25rem">
+            <p v-if="w2EmployerNote.alreadyFiled" class="identity-note">
+              {{ w2EmployerNote.alreadyFiled }}
+            </p>
+            <ul class="stack" style="margin: 0.5rem 0 0; padding-left: 1.25rem">
               <li v-for="item in w2EmployerNote.items" :key="item.lead">
-                <strong>{{ item.lead }}</strong> {{ item.text }}
+                <p v-for="(text, i) in item.text" :key="text" class="identity-note">
+                  <strong v-if="i === 0">{{ item.lead }}</strong> {{ text }}
+                </p>
               </li>
             </ul>
-            <p v-if="w2EmployerNote.after" class="identity-note">{{ w2EmployerNote.after }}</p>
           </Message>
           <!-- PAY-23: full column titles; the card scrolls horizontally instead
                of abbreviating or double-wrapping headers. Spec 24 (PAY-116)
@@ -1531,7 +1537,7 @@ onMounted(async () => {
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data)"
+                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1545,6 +1551,12 @@ onMounted(async () => {
                   />
                   <!-- Round 4: the year's state tax check for a state on this W-2. -->
                   <Tag v-if="inHeldState(data)" value="State tax doesn't match" severity="warn" />
+                  <Tag
+                    v-if="data.employerNotKnown"
+                    :id="`w2-employer-${data.employeeId}`"
+                    :value="EMPLOYER_CHECK_TAG"
+                    severity="secondary"
+                  />
                 </div>
                 <span v-else class="muted">No problems found</span>
               </template>
@@ -1578,13 +1590,6 @@ onMounted(async () => {
                   v-else-if="data.correctionToFurnish && !data.consented"
                   value="Corrected copy needed"
                   severity="warn"
-                  style="display: block; margin-top: 0.25rem; width: fit-content"
-                />
-                <Tag
-                  v-if="data.employerNotKnown"
-                  :id="`w2-employer-${data.employeeId}`"
-                  :value="EMPLOYER_CHECK_TAG"
-                  severity="secondary"
                   style="display: block; margin-top: 0.25rem; width: fit-content"
                 />
               </template>
@@ -1927,14 +1932,16 @@ onMounted(async () => {
             v-if="filing.formType === 'w2_w3'"
             severity="info"
             :closable="false"
+            role="note"
+            aria-live="off"
             data-testid="mark-filed-identity-note"
           >
             <p class="identity-note">Before you record this, check that each name, each Social Security number, and your EIN match what you sent. You can see them on each W-2: select Download Copy D on this page. The app keeps a copy of them as filed. If anything is different, don't record the filing yet. Contact support. One exception: you changed or added your EIN here after the filing date, and only the EIN is different (in box b, and in box 15 if we use your EIN there). Then read on.</p>
+            <p class="identity-note">{{ MARK_FILED_EMPLOYER_TEXT }}</p>
             <!-- PAY-299: the EIN as filed is the one in force on the filing date. -->
             <p class="identity-note">Was there an EIN here on the filing date, and did you change it later? Copy D shows the new EIN, but we record the one that was here on the filing date. If that's the EIN you sent, you can record the filing. If that EIN was wrong, you still need to correct it with SSA. If you sent the new EIN, any other one, or none, don't record the filing. Contact support.</p>
             <!-- PAY-304: with no EIN on that date, the server asks what was sent. -->
             <p class="identity-note">Was there no EIN here on the filing date, and did you add one later? Copy D shows the EIN on file now, even if you sent none or a different one. You can still select Record filing. If we need to know what you sent, we'll ask before we record anything.</p>
-            <p class="identity-note">{{ MARK_FILED_EMPLOYER_TEXT }}</p>
           </Message>
           <div class="field">
             <label for="filingMethod">Method</label>

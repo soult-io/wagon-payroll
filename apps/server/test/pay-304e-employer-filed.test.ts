@@ -109,7 +109,8 @@ describe("the change is made late on January 8 (January 9 in the company's time 
       expect(await prints(env, "version 1", pat)).toBe(reasons ? "A" : box);
       const row = await listed(env, pat);
       expect([row.corrected, row.owed, row.current]).toEqual([wrong, wrong, wrong ? 0 : 1]);
-      if (reasons || d > 8) expect(row.notKnown).toBe(!reasons);
+      // Ruling 37: also when it was filed for a date before the change.
+      expect(row.notKnown).toBe(!reasons);
       // No job corrects a filed year.
       expect(await given(env, pat)).toEqual(["admin_print no key", "paper_handed no key"]);
     };
@@ -193,6 +194,25 @@ describe("copies given before the filing was recorded", () => {
     expect(await listed(env, ann)).toEqual(stands());
     expect(await prints(env, "packet", ann)).toBe("A");
   });
+});
+
+it("ruling 37: given with A, changed without a reason, reprinted with B, then filed for a date before the change: the flag stays, and it prints A as filed", async () => {
+  await goTo(env, day(6));
+  const pat = await paper(env, "Pat Paper");
+  await hand(env, pat);
+  await goTo(env, day(8));
+  await change(env, "B");
+  expect(await prints(env, "packet", pat)).toBe("B"); // no record says so
+  await goTo(env, day(12));
+  const id = await fileOn(env, DATE(7));
+  await daily(env);
+  expect(await listed(env, pat)).toEqual(stands(true));
+  for (const place of ["packet", "version 1"] as const) {
+    expect([place, await prints(env, place, pat)]).toEqual([place, "A"]);
+  }
+  await filingPrints("A", [pat]);
+  expect(await filedNotKnown(env, id)).toBe(false);
+  expect(await given(env, pat)).toEqual(["admin_print no key", "paper_handed no key"]);
 });
 
 describe("filed by an earlier release, which wrote no key", () => {

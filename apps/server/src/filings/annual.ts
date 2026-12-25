@@ -859,9 +859,8 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * blank a number (federal SME ruling 2026-12-22). PAY-299: the same for a copy
  * that shows an EIN put on file after the filing date of a filed year. PAY-304:
  * when nobody knows which EIN was filed, any copy that differs only in its EIN
- * and in blank numbers stands: the app can't say that it is wrong. The same for
- * a copy with another box c, unless that was called wrong; it is compared first,
- * and by value: two copies can show the same one with and without the key.
+ * and in blank numbers stands: the app can't say that it is wrong. Box c has its
+ * own rule (copyInForce).
  */
 async function withCopiesInForce(
   db: ReadDb,
@@ -881,31 +880,35 @@ async function withCopiesInForce(
   });
 }
 
+/**
+ * The given copy when it stays the employee's W-2 although its hash differs
+ * from that of `f`. Box c comes first: once called wrong, the copy never stays;
+ * otherwise it is left out of what follows. It is compared by value, not by
+ * hash: two copies can show the same one with and without the key.
+ */
 function copyInForce(
   year: number,
   copy: GivenW2,
   f: ReadableW2Figures,
   eins: ReadonlySet<string | null> | "not_known",
 ): W2Figures["inForce"] {
-  const { boxesHash } = copy;
+  const { boxesHash, figures: shown } = copy;
+  const { employeeId } = f;
   const shows = (figures: ReadableW2Figures) =>
-    w2FiguresHash(f.employeeId, year, figures) === boxesHash;
+    w2FiguresHash(employeeId, year, figures) === boxesHash;
   if (shows(f)) return undefined;
   // Frozen figures that fail their hash can't tell why the two differ.
-  if (copy.figures === null && f.employer) return { boxesHash, unverified: true };
+  if (shown === null && f.employer) return { boxesHash, unverified: true };
   if (!copy.employerStands) return undefined;
   const same = withGivenEmployer(copy, f);
   if (shows(same)) return { boxesHash };
-  if (eins === "not_known") {
-    if (differsInEinOrBlanks(f.employeeId, year, copy, same)) return { boxesHash };
-    return keptForNumber(year, copy, same);
-  }
-  const blank = new Set(blankNumberStates(f));
-  const shown = copy.figures;
-  if (shown && eins.has(shown.einDigest ?? null)) {
-    if (differsOnlyInEin(f.employeeId, year, shown, same, blank)) return { boxesHash };
-  }
-  return keptForNumber(year, copy, same);
+  const onlyEin =
+    eins === "not_known"
+      ? differsInEinOrBlanks(employeeId, year, copy, same)
+      : shown !== null &&
+        eins.has(shown.einDigest ?? null) &&
+        differsOnlyInEin(employeeId, year, shown, same, new Set(blankNumberStates(f)));
+  return onlyEin ? { boxesHash } : keptForNumber(year, copy, same);
 }
 
 /** The given W-2 shows a number that is blank now, and nothing else changed. */
@@ -1532,12 +1535,21 @@ export async function employerBlock(
   config: AppConfig,
   shown?: { ein: string | null; employer: Employer },
 ): Promise<{ legalName: string; ein: string | null; address: FormAddress | null }> {
-  const [row] = shown ? [] : await db.select().from(company).limit(1);
-  const ein = shown ? shown.ein : row?.ein;
+  const { ein, employer } = shown ?? (await employerOnFile(db));
   return {
-    legalName: shown?.employer.name ?? row?.legalName ?? "Unknown",
+    legalName: employer.name,
     ein: ein ? decryptEin(ein, config.encryptionKey) : null,
-    address: shown ? shown.employer.address : asAddress(row?.address),
+    address: employer.address,
+  };
+}
+
+async function employerOnFile(
+  db: Pick<Db, "select">,
+): Promise<{ ein: string | null; employer: Employer }> {
+  const [row] = await db.select().from(company).limit(1);
+  return {
+    ein: row?.ein ?? null,
+    employer: { name: row?.legalName ?? "Unknown", address: asAddress(row?.address) },
   };
 }
 

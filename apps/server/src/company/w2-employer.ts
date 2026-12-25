@@ -4,7 +4,8 @@
  *
  * The `company.update` audit events are the history: each holds the name and
  * address before and after the save. A MARKED save (`after.employerChange`)
- * also says, per part, whether the old value was wrong or changed later.
+ * also says, per part, whether the old value was wrong or changed later. No
+ * release writes that key yet: part 2 of PAY-304 item 3 adds it.
  *
  * A W-2's figures carry `employer` only while box c is not the original one:
  * the value before the first marked save, or the one on file while there is
@@ -219,8 +220,8 @@ export interface YearEmployer {
   /** Filed, and nobody can tell with which name and address: `shown` is the one on file. */
   notKnown: boolean;
   history: History;
-  /** The saves until the filing was recorded: a later one never touches the year's copies. */
-  saves: readonly Save[];
+  /** All of them while the year is not filed; a later one never touches the year's copies. */
+  savesUntilFiled: readonly Save[];
 }
 
 /** Box c of the W-2s of `year`. */
@@ -228,7 +229,8 @@ export async function employerOnW2s(db: ReadDb, year: number): Promise<YearEmplo
   const history = await readHistory(db, year);
   const { onFile, saves, filing } = history;
   if (filing === null) {
-    return { shown: onFile, mark: markFor(history, onFile), notKnown: false, history, saves };
+    const mark = markFor(history, onFile);
+    return { shown: onFile, mark, notKnown: false, history, savesUntilFiled: saves };
   }
   const { filedOn, event, employer } = filing;
   const byThen = (s: Save) => localDate(s.at, appTz()) <= filedOn;
@@ -239,9 +241,12 @@ export async function employerOnW2s(db: ReadDb, year: number): Promise<YearEmplo
     mark: employer ?? undefined,
     notKnown: asFiled === null,
     history,
-    saves: saves.filter(recorded),
+    savesUntilFiled: saves.filter(recorded),
   };
 }
+
+/** Where box c as filed came from; a code, never its text. */
+export type EmployerAsFiled = "on_file" | "earlier" | "not_known";
 
 /**
  * What a W-2/W-3 being marked filed records: box c in force on the filing date
@@ -252,7 +257,7 @@ export async function employerInForceOn(
   db: ReadDb,
   filedOn: string,
   timeZone: string,
-): Promise<{ mark: Employer | undefined; status: "on_file" | "earlier" | "not_known" }> {
+): Promise<{ mark: Employer | undefined; status: EmployerAsFiled }> {
   const history = await readHistory(db, null);
   const value = valueAfter(history, (s) => localDate(s.at, timeZone) <= filedOn);
   if (value === null) return { mark: undefined, status: "not_known" };
@@ -265,21 +270,22 @@ export async function employerInForceOn(
 // ---------------------------------------------------------------------------
 
 /** Nobody can tell whether box c of a copy given on `givenAt` was right. */
-export function copyNotKnown({ history, saves, notKnown }: YearEmployer, givenAt: Date): boolean {
+export function copyNotKnown(year: YearEmployer, givenAt: Date): boolean {
+  const { history, savesUntilFiled, notKnown } = year;
   const last = history.saves.at(-1);
   // Changed past the app since the last save: no telling when.
   const drifted =
     history.filing === null && last !== undefined && !sameEmployer(last.after, history.onFile);
-  return notKnown || drifted || saves.some((s) => s.unexplained && s.at > givenAt);
+  return notKnown || drifted || savesUntilFiled.some((s) => s.unexplained && s.at > givenAt);
 }
 
 /** Box c of a copy whose figures carry none; null when nobody can tell. */
 function unmarkedEmployer(year: YearEmployer, givenAt: Date): Employer | null {
-  const { history, saves, shown } = year;
+  const { history, savesUntilFiled, shown } = year;
   const event = history.filing?.event;
   // Given after the filing was recorded: it shows the value as filed.
   if (event && givenAt >= new Date(event.at)) return shown;
-  const first = saves.find((s) => s.reasons !== null);
+  const first = savesUntilFiled.find((s) => s.reasons !== null);
   if (first && first.at <= givenAt) return first.before;
   const value = valueAfter(history, (s) => s.at <= givenAt);
   // "As given" starts with the first marked save; until then the year's spelling prints.
@@ -308,7 +314,7 @@ export function employerOfCopy(
   const given = copyNotKnown(year, givenAt) ? null : (employer ?? unmarkedEmployer(year, givenAt));
   if (given === null) return { shown: year.shown, stands: true };
   const wrong = PARTS.some(
-    (p) => !samePart(p, given, year.shown) && calledWrong(year.saves, p, given),
+    (p) => !samePart(p, given, year.shown) && calledWrong(year.savesUntilFiled, p, given),
   );
   return { shown: given, stands: !wrong };
 }
