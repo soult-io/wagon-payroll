@@ -83,6 +83,7 @@ import {
 import {
   type AdminW2VersionView,
   adminW2Versions,
+  employerFlags,
   parseVersionParam,
   renderW2VersionCopyD,
   VersionNotAvailableError,
@@ -132,6 +133,7 @@ function listRow(
   consentOutdated: boolean,
   furnishing: FurnishingView | undefined,
   versions: AdminW2VersionView[] | undefined,
+  employerFlag: { employerNotKnown?: true } | undefined,
 ) {
   const { employeeId, legalName, issues } = f;
   const boxes = f.box1Cents === null ? NULL_BOXES : w2BoxStrings(f);
@@ -156,6 +158,8 @@ function listRow(
     ...(furnishing ?? NOT_FURNISHED),
     // PAY-223 (D-8): every furnished version, any method (no amount or hash).
     versions: versions ?? [],
+    // PAY-304: nobody can tell which employer name and address their W-2 shows.
+    ...employerFlag,
   };
 }
 
@@ -251,6 +255,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const outdated = await reconsentNeededFor(db, ids, q.data.year);
     const furnishing = await furnishingViews({ db, config }, q.data.year, figures);
     const versions = await adminW2Versions({ db, config }, q.data.year, figures);
+    const employer = await employerFlags(db, ids, q.data.year);
     return {
       year: q.data.year,
       available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
@@ -264,6 +269,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           outdated.has(f.employeeId),
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
+          employer.get(f.employeeId),
         ),
       ),
       yearIssues,

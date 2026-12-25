@@ -18,7 +18,8 @@
  * v2 covers what box 15 prints by its source and, for an entered ID, the
  * SHA-256 of the stored ciphertext (PR-3 R3). PAY-299: both versions cover
  * the EIN the W-2 shows by `einDigest` (company/w2-ein.ts), a key that is
- * absent while it is the original EIN, so every earlier hash stands.
+ * absent while it is the original EIN, so every earlier hash stands. PAY-304:
+ * the same for box c, the employer name and address (company/w2-employer.ts).
  */
 
 import { createHash } from "node:crypto";
@@ -26,7 +27,15 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures, w2Furnishings } from "@payroll/db";
 import type { GivenCopy } from "@payroll/shared";
 import { storedEnteredStateIds } from "../company/state-ids.js";
+import {
+  type Employer,
+  type EmployerMark,
+  employerMark,
+  employerOfCopy,
+  type YearEmployer,
+} from "../company/w2-employer.js";
 import type { Db } from "../db.js";
+import { appTz, localDayStart } from "../payroll/run-dates.js";
 import { worksheetHash } from "./shared.js";
 import type { W2BoxesCents } from "./w2-boxes.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
@@ -62,7 +71,7 @@ function einMark({ einDigest }: EinMark): { einDigest?: string } {
 }
 
 /** The figures a furnishing hash covers (W2Figures with printable boxes). */
-export interface W2HashFigures extends W2BoxesCents, EinMark {
+export interface W2HashFigures extends W2BoxesCents, EinMark, EmployerMark {
   formCount: number;
   stateLines: readonly {
     state: string;
@@ -95,7 +104,7 @@ const BOX_KEYS = [
 export function w2BoxesHash(
   employeeId: number,
   taxYear: number,
-  boxes: W2BoxesCents & EinMark,
+  boxes: W2BoxesCents & EinMark & EmployerMark,
 ): string {
   for (const key of BOX_KEYS) {
     if (!Number.isSafeInteger(boxes[key])) {
@@ -113,6 +122,7 @@ export function w2BoxesHash(
     box5: boxes.box5Cents,
     box6: boxes.box6Cents,
     ...einMark(boxes),
+    ...employerMark(boxes),
   });
 }
 
@@ -177,6 +187,7 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
     box6: int(figures.box6Cents),
     formCount: int(figures.formCount),
     ...einMark(figures),
+    ...employerMark(figures),
     stateLines,
     // Spec 24 emits no local lines; PAY-171 extends the canonical object.
     localLines: [],
@@ -184,7 +195,8 @@ export function w2FiguresHash(employeeId: number, taxYear: number, figures: W2Ha
 }
 
 /**
- * PAY-222 part 2: the figures of the employee's copy. `inForce`: a box 15
+ * PAY-222 part 2: the figures of the employee's copy. `inForce`: box c changed
+ * since and was not called wrong (PAY-304), or a box 15
  * number is blank now (released, or no number on file and no tax withheld),
  * but the W-2 this employee was given shows it and nothing else changed, so
  * that given version (its hash) stays their W-2. The filing itself (W-3, figures as filed, Copy D) ignores it.
@@ -383,8 +395,8 @@ export interface FrozenStateLine {
 
 /**
  * The figures frozen for one furnished W-2 version: exactly the object the
- * furnishing hash covers, in integer cents. Never an SSN, a name, an
- * address, an EIN or a state ID value.
+ * furnishing hash covers, in integer cents. Never an SSN, the employee's name
+ * or address, an EIN or a state ID value.
  */
 export interface FrozenFigures {
   box1Cents: number;
@@ -399,6 +411,8 @@ export interface FrozenFigures {
   localLines: never[];
   /** PAY-299: absent = the original EIN. */
   einDigest?: string;
+  /** PAY-304: box c; absent = the original one. */
+  employer?: Employer;
 }
 
 /** Fixed-message TypeError for frozenFigures: never echoes the offending value. */
@@ -437,6 +451,7 @@ export function frozenFigures(f: W2HashFigures): FrozenFigures {
     box6Cents: frozenInt(f.box6Cents),
     formCount: frozenInt(f.formCount),
     ...einMark(f),
+    ...employerMark(f),
     stateLines: f.stateLines.map((l) => {
       if (typeof l.state !== "string") throw notFrozenCents();
       return {
@@ -520,6 +535,7 @@ export async function frozenColumns(
     const figures = frozenFigures({
       ...boxesOf(source),
       ...einMark(source),
+      ...employerMark(source),
       formCount: 1,
       stateLines: [],
     });
@@ -603,6 +619,8 @@ function boxesOf(f: W2BoxesCents): W2BoxesCents {
 export interface GivenW2 {
   boxesHash: string;
   figures: FrozenFigures | null;
+  /** PAY-304: box c alone does not make this copy a corrected one (employerOfCopy). */
+  employerStands: boolean;
 }
 
 /** The stored figures when they still re-hash to their key, else null. */
@@ -621,6 +639,29 @@ interface GivenRow {
 }
 
 /**
+ * PAY-304: when the employee got the W-2 with this hash: its first row of any
+ * method. The date of a backfill row is not that date, so it counts from
+ * January 1, the first day it can have been given.
+ */
+export function givenAt(
+  rows: readonly FurnishingRow[],
+  taxYear: number,
+  key: { hashVersion: number; boxesHash: string },
+): Date {
+  const first = rows
+    .filter((r) => r.hashVersion === key.hashVersion && r.boxesHash === key.boxesHash)
+    .reduce<FurnishingRow | null>((a, r) => (a === null || r.id < a.id ? r : a), null);
+  if (first !== null && first.method !== "backfill") return first.furnishedAt;
+  return localDayStart(`${taxYear + 1}-01-01`, appTz());
+}
+
+/** `current` with box c as on the given copy when that stands, so the two compare without it. */
+export function withGivenEmployer<F extends W2HashFigures>(given: GivenW2, current: F): F {
+  if (given.figures === null || !given.employerStands) return current;
+  return { ...current, employer: given.figures.employer };
+}
+
+/**
  * PAY-222 part 2: per employee, the latest furnished W-2 of the year (highest
  * id, any method) with its frozen figures. An employee is left out when none
  * was given, or when it was not frozen under the year's hash version. Frozen
@@ -631,6 +672,7 @@ export async function latestGivenCopies(
   db: Pick<Db, "select">,
   taxYear: number,
   employeeIds: readonly number[],
+  employer: YearEmployer,
 ): Promise<Map<number, GivenW2>> {
   const out = new Map<number, GivenW2>();
   const given = await furnishingRowsByEmployee(db, employeeIds, taxYear);
@@ -660,7 +702,9 @@ export async function latestGivenCopies(
       // Fixed text only: no figure, hash, year or id.
       console.error("[filings] W-2 given copy: frozen figures failed the integrity check");
     }
-    out.set(employeeId, { boxesHash: row.boxesHash, figures });
+    const at = givenAt(rows, taxYear, latest);
+    const employerStands = figures === null || employerOfCopy(employer, figures, at).stands;
+    out.set(employeeId, { boxesHash: row.boxesHash, figures, employerStands });
   }
   return out;
 }

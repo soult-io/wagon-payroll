@@ -14,7 +14,9 @@
  * - A version renders from its FROZEN figures (D-1: the hash input only);
  *   identity fields (SSN, name, address) come from current data at render
  *   time. PAY-299: the EIN (box b, and box 15 for the IL/NY default) is the
- *   one the version was given with (company/w2-ein.ts). Box 15 is else the
+ *   one the version was given with (company/w2-ein.ts). PAY-304: so are the
+ *   employer name and address (box c), unless nobody can tell which they were
+ *   (`employerNotKnown`; company/w2-employer.ts). Box 15 is else the
  *   frozen entered-ID ciphertext (OD-3 A, decrypted here only), or blank.
  * - Read-time integrity check: the frozen figures must re-hash to their key
  *   and each entered line's ciphertext must match its digest; otherwise the
@@ -26,6 +28,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import { hasTemplate, renderW2AdminCopyD, renderW2EmployeePacket } from "@payroll/documents";
+import { copyNotKnown, employerOnW2s, type YearEmployer } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { lockEmployee } from "../payroll/locks.js";
@@ -46,7 +49,9 @@ import {
   type FurnishingRow,
   furnishingRows,
   furnishingRowsByEmployee,
+  givenAt,
   hashVersionFor,
+  latestRow,
 } from "./w2-furnish-core.js";
 import { currentHash, type FurnishedVia } from "./w2-furnish.js";
 
@@ -92,6 +97,7 @@ export interface MyW2VersionView {
   postedOn: string;
   current: boolean;
   downloadable: boolean;
+  employerNotKnown?: true;
 }
 
 /** The admin list row's version. */
@@ -102,6 +108,7 @@ export interface AdminW2VersionView {
   via: Exclude<FurnishedVia, "none">;
   current: boolean;
   frozen: boolean;
+  employerNotKnown?: true;
 }
 
 function keyOf(hashVersion: number, boxesHash: string): string {
@@ -196,6 +203,31 @@ function isCurrent(v: W2Version, current: string | null, year: number): boolean 
   return current !== null && v.hashVersion === hashVersionFor(year) && v.boxesHash === current;
 }
 
+/** PAY-304: the flag of a version when nobody can tell which box c it was given with. A code only. */
+function employerFlag(
+  v: Pick<W2Version, "hashVersion" | "boxesHash">,
+  rows: readonly FurnishingRow[],
+  year: number,
+  employer: YearEmployer,
+): { employerNotKnown?: true } {
+  return copyNotKnown(employer, givenAt(rows, year, v)) ? { employerNotKnown: true } : {};
+}
+
+/** PAY-304: the same for each employee's latest W-2 of the year. */
+export async function employerFlags(
+  db: ReadDb,
+  employeeIds: readonly number[],
+  year: number,
+): Promise<Map<number, { employerNotKnown?: true }>> {
+  const employer = await employerOnW2s(db, year);
+  const flags = new Map<number, { employerNotKnown?: true }>();
+  for (const [id, rows] of await furnishingRowsByEmployee(db, employeeIds, year)) {
+    const latest = latestRow(rows);
+    if (latest) flags.set(id, employerFlag(latest, rows, year, employer));
+  }
+  return flags;
+}
+
 /**
  * The employee list's `versions` of one year: downloadable = frozen and the
  * year inside its (j)(6) window on `today` (onlineW2Windows; D-5 A, the
@@ -213,12 +245,16 @@ export async function myW2Versions(
   const current = await currentHash(db, employeeId, year);
   const windows = await onlineW2Windows(db, employeeId, today, config.appTz);
   const open = windows.some((w) => w.taxYear === year);
+  // Of any method: a version can have been handed out on paper before it was online.
+  const rows = await furnishingRows(db, employeeId, year);
+  const employer = await employerOnW2s(db, year);
   return versions.map((v) => ({
     version: v.version,
     kind: v.kind,
     postedOn: v.postedOn,
     current: isCurrent(v, current, year),
     downloadable: v.frozen && open,
+    ...employerFlag(v, rows, year, employer),
   }));
 }
 
@@ -231,6 +267,7 @@ export async function adminW2Versions(
   const ids = figures.map((f) => f.employeeId);
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
   const frozen = await frozenKeysByEmployee(deps.db, ids, year);
+  const employer = await employerOnW2s(deps.db, year);
   const out = new Map<number, AdminW2VersionView[]>();
   for (const f of figures) {
     const current =
@@ -251,6 +288,7 @@ export async function adminW2Versions(
         via: v.via,
         current: isCurrent(v, current, year),
         frozen: v.frozen,
+        ...employerFlag(v, rows.get(f.employeeId) ?? [], year, employer),
       })),
     );
   }

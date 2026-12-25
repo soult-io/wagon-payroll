@@ -34,6 +34,7 @@ import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { lockEmployee, type Tx } from "../payroll/locks.js";
 import { localDate, localDayStart } from "../payroll/run-dates.js";
+import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
   employeeW2Figures,
@@ -978,8 +979,10 @@ interface GapKey {
  * key is frozen ('reconstructed') only when it is PROVEN equal to the
  * current figures — same hash version as the year's, and the current
  * figures re-hash to it (for v2 that covers the entered IDs' ciphertext
- * digests, so the copied ciphertexts are proven too). Otherwise the posted
- * figures are gone (the hash is one-way): unreconstructable, never frozen.
+ * digests, so the copied ciphertexts are proven too), or to the same figures
+ * without box c (PAY-304: a copy given before the name or address changed).
+ * Otherwise the posted figures are gone (the hash is one-way):
+ * unreconstructable, never frozen.
  */
 async function sweepOneInTx(
   tx: Tx,
@@ -989,18 +992,19 @@ async function sweepOneInTx(
 ): Promise<{ frozen: number; unreconstructable: number }> {
   const figures = await printableFigures(tx, employeeId, year);
   const version = hashVersionFor(year);
-  const hash = figures === null ? null : w2FiguresHash(employeeId, year, figures);
+  const candidates = figures === null ? [] : [figures, { ...figures, employer: undefined }];
   let frozen = 0;
   let unreconstructable = 0;
   for (const key of keys) {
-    if (figures === null || key.hashVersion !== version || key.boxesHash !== hash) {
+    const proven = candidates.find((f) => w2FiguresHash(employeeId, year, f) === key.boxesHash);
+    if (proven === undefined || key.hashVersion !== version) {
       unreconstructable += 1;
       continue;
     }
     const wrote = await freezeFigures(tx, {
       employeeId,
       taxYear: year,
-      figures,
+      figures: proven,
       boxesHash: key.boxesHash,
       source: "reconstructed",
     });
@@ -1197,7 +1201,7 @@ async function stateCountsForYear(
     console.warn("[state-ids] furnished: one year's W-2 state lines could not be planned");
     return { furnished: [], furnishedBlank: [] };
   }
-  const given = await latestGivenCopies(db, taxYear, [...ids]);
+  const given = await latestGivenCopies(db, taxYear, [...ids], await employerOnW2s(db, taxYear));
   const all = new Map<string, number>();
   const blank = new Map<string, number>();
   const add = (counts: Map<string, number>, state: string) =>

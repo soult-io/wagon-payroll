@@ -37,6 +37,7 @@ import {
 import { round2 } from "@payroll/engine/money";
 import { EVENT_TYPE, taxFilingDue as tplTaxFilingDue } from "@payroll/notifications";
 import type { SentAnswers } from "@payroll/shared";
+import { employerInForceOn, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { templateContext } from "../notify/outbox.js";
@@ -763,6 +764,8 @@ export async function getFilingDetail(
   filing: TaxFilingRow;
   adjustments: TaxAdjustmentRow[];
   corrections: CorrectionRow[];
+  /** PAY-304: filed W-2/W-3: nobody can tell which name and address were on file then. */
+  employerNotKnown?: true;
 }> {
   const rows = await db.select().from(taxFilings).where(eq(taxFilings.id, filingId)).limit(1);
   let filing = rows[0];
@@ -800,7 +803,16 @@ export async function getFilingDetail(
       ),
     )
     .orderBy(desc(auditEvents.id));
-  return { filing, adjustments, corrections };
+  const employerNotKnown =
+    filing.formType === "w2_w3" &&
+    filing.status === "filed" &&
+    (await employerOnW2s(db, filing.year)).notKnown;
+  return {
+    filing,
+    adjustments,
+    corrections,
+    ...(employerNotKnown ? { employerNotKnown } : {}),
+  };
 }
 
 /** One worksheet-correction audit row, as shown on the filing detail page. */
@@ -924,13 +936,24 @@ export async function markFiled(
   return result;
 }
 
+/** What freezeAsFiled recorded; `employerAsFiled`: where box c came from, never its text. */
+interface RecordedW2s {
+  counts: IdentityCounts;
+  notice: EinAsFiledNotice | null;
+  employerAsFiled: "on_file" | "earlier" | "not_known";
+}
+
 /**
  * What the audit event says about a W-2/W-3. PAY-291: counts only, never a
- * name or an id. PAY-304: the owner's words; no EIN, number or mask.
+ * name or an id. PAY-304: the owner's words and codes; no EIN, number or mask.
  */
-function filedAudit(frozen: { counts: IdentityCounts } | undefined, sent: SentAnswers | undefined) {
+function filedAudit(frozen: RecordedW2s | undefined, sent: SentAnswers | undefined) {
   return {
     ...(frozen ? { w2Identities: frozen.counts } : {}),
+    // Absent: the name and address as filed are the ones on file.
+    ...(frozen && frozen.employerAsFiled !== "on_file"
+      ? { w2EmployerAsFiled: frozen.employerAsFiled }
+      : {}),
     ...(sent ? { w2OwnerAnswers: { ein: sent.ein, box15: sent.box15 } } : {}),
   };
 }
@@ -985,7 +1008,7 @@ async function freezeAsFiled(
   config: AppConfig,
   filing: TaxFilingRow,
   { filedOn, sent }: Pick<MarkFiledInput, "filedOn" | "sent">,
-): Promise<{ counts: IdentityCounts; notice: EinAsFiledNotice | null } | "worksheet_changed"> {
+): Promise<RecordedW2s | "worksheet_changed"> {
   const { worksheet, figures } = await w3WithFigures(tx, filing.year);
   const hash = worksheetHash(worksheet);
   if (hash !== filing.worksheetHash) return "worksheet_changed";
@@ -1003,6 +1026,9 @@ async function freezeAsFiled(
   // PAY-299: the figures name the EIN in force on the filing date. This read is
   // the one that is kept, so it must add up to the same W-3 too.
   const filed = ein === null ? { worksheet, figures } : await w3WithFigures(tx, filing.year, ein);
+  // PAY-304: and the name and address in force then. Read after the company row
+  // was locked by identitiesAsFiled; they are no part of the W-3 worksheet.
+  const employer = await employerInForceOn(tx, filedOn, config.appTz);
   // With that EIN a New York or Illinois W-2 can lack its state number.
   const blocked = blockCodes(filed.figures);
   if (blocked.length > 0) throw new W2BlockedError(blocked);
@@ -1010,7 +1036,7 @@ async function freezeAsFiled(
   try {
     await freezeFiledFigures(tx, {
       filing,
-      figures: filed.figures,
+      figures: filed.figures.map((f) => ({ ...f, employer: employer.mark })),
       worksheetHash: hash,
       source: "filed",
       identities,
@@ -1019,7 +1045,11 @@ async function freezeAsFiled(
     if (err instanceof FrozenFiguresRaceError) return "worksheet_changed";
     throw err;
   }
-  return { counts: identityCounts(identities.values()), notice };
+  return {
+    counts: identityCounts(identities.values()),
+    notice,
+    employerAsFiled: employer.status,
+  };
 }
 
 async function lockedFilingRow(tx: Tx, filingId: number): Promise<TaxFilingRow | undefined> {

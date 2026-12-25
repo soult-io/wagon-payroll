@@ -66,6 +66,7 @@ import {
   w2AccessThrough,
 } from "../filings/w2-furnish.js";
 import {
+  employerFlags,
   myW2Versions,
   parseVersionParam,
   renderMyW2Version,
@@ -197,6 +198,7 @@ async function formerW2List(deps: { db: Db; config: AppConfig }, userId: string,
       accessThrough,
       // PAY-223 (D-4): every version posted online (no amount, hash or id).
       versions: await myW2Versions(deps, employee!.id, year, today),
+      ...(await employerFlags(db, [employee!.id], year)).get(employee!.id),
     });
   }
   return {
@@ -233,6 +235,8 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
       accessThrough: await w2AccessThrough(db, employeeId, year, config.appTz),
       // PAY-223 (D-4): every version posted online (no amount, hash or id).
       versions: await myW2Versions({ db, config }, employeeId, year, today()),
+      // PAY-304: nobody can tell which employer name and address their W-2 shows.
+      ...(await employerFlags(db, [employeeId], year)).get(employeeId),
     };
   }
 

@@ -45,6 +45,7 @@ import {
 } from "../../lib/api";
 import { addressLine, W2_CARD_HEADING, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { myW2NotReadyText } from "../../lib/w2-issues";
+import { MY_W2_EMPLOYER_TEXT } from "../../lib/w2-employer-copy";
 import { disclosureParts, myMultiW2Text, twoUpHelpText } from "../../lib/w2-filing";
 import { useMoney } from "../../composables/useMoney";
 import { useDates } from "../../composables/useDates";
@@ -93,9 +94,11 @@ function w2Label(w2: MyW2Year): string {
 /** Spec 24 (PAY-116) PR-4: help under a downloadable W-2 (two-up pages, more than one form). */
 function w2HelpLines(w2: MyW2Year): string[] {
   if (!w2.ready) return [];
-  return [myMultiW2Text(w2.formCount, w2.year), twoUpHelpText(w2.year, "employee")].filter(
-    (t): t is string => t !== null,
-  );
+  return [
+    myMultiW2Text(w2.formCount, w2.year),
+    twoUpHelpText(w2.year, "employee"),
+    w2.employerNotKnown ? MY_W2_EMPLOYER_TEXT : null,
+  ].filter((t): t is string => t !== null);
 }
 /** S23a / S23b: only a year still to come. */
 const upcomingText = computed(() => {

@@ -15,6 +15,7 @@ import PageHeader from "../../components/PageHeader.vue";
 import { type FormerW2Info, type MyW2Year, myW2Api } from "../../lib/api";
 import { addressLine } from "@payroll/shared";
 import { myW2NotReadyText } from "../../lib/w2-issues";
+import { MY_W2_EMPLOYER_TEXT } from "../../lib/w2-employer-copy";
 import { myMultiW2Text, twoUpHelpText } from "../../lib/w2-filing";
 import { useDates } from "../../composables/useDates";
 import { useAuthStore } from "../../stores/auth";
@@ -41,9 +42,11 @@ function w2Label(w2: MyW2Year): string {
 /** Two-up pages and more-than-one-form help, as on the employee W-2 card. */
 function w2HelpLines(w2: MyW2Year): string[] {
   if (!w2.ready) return [];
-  return [myMultiW2Text(w2.formCount, w2.year), twoUpHelpText(w2.year, "employee")].filter(
-    (t): t is string => t !== null,
-  );
+  return [
+    myMultiW2Text(w2.formCount, w2.year),
+    twoUpHelpText(w2.year, "employee"),
+    w2.employerNotKnown ? MY_W2_EMPLOYER_TEXT : null,
+  ].filter((t): t is string => t !== null);
 }
 
 onMounted(async () => {
