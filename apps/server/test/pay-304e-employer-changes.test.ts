@@ -32,6 +32,7 @@ import {
   NY_RUN_2025,
   onl,
   paper,
+  type Person,
   prints,
   type Reasons,
   reset304e,
@@ -147,50 +148,76 @@ const CASES: [string, Case][] = [
   ],
 ];
 
-it.each(CASES)("%s", async (_n, { first = "A", steps, corrected = [], owed = false, ...want }) => {
-  await sqlBox(env, BOX[first]);
-  const olga = await onl(env, "Olga Online");
-  const pat = await paper(env, "Pat Paper");
-  const newt = await paper(env, "Newt First");
-  await daily(env);
-  expect(await hand(env, pat)).toBe(first);
-  for (const s of steps) {
-    if (s === "daily") {
-      await daily(env);
-      await hand(env, pat); // the corrected copy, on paper
-    } else await change(env, ...s);
-  }
-  await daily(env);
-  await daily(env); // a second run sends nothing more
-
-  expect(await given(env, olga)).toEqual([
-    FIRST,
-    ...corrected.map((key) => `portal_notice ${key} CORRECTED`),
-  ]);
-  expect(await changedMails(env, olga)).toBe(corrected.length);
+/** One employee per test: the start and the steps are the same, the checks are their own. */
+describe.each(CASES)("%s", (_n, { first = "A", steps, corrected = [], owed = false, ...want }) => {
   const flags = { blocked: false, corrected: corrected.length > 0 };
-  expect(await listed(env, olga)).toEqual(expect.objectContaining({ ...flags, owed: false }));
-  expect(await listed(env, pat)).toEqual(expect.objectContaining({ ...flags, owed }));
+  /** The keys of the copies a holder has had, in order. */
+  const keys = ["no key", ...corrected];
 
-  expect(await prints(env, "download", olga)).toBe(want.holder);
-  expect(await hand(env, pat)).toBe(want.holder);
-  expect((await listed(env, pat)).owed).toBe(false);
-  for (const p of [olga, pat]) {
-    // A reprint is recorded as the copy they have.
-    const has = ["no key", ...corrected].at(-1);
-    const last = (await given(env, p)).at(-1)?.replace(/^\w+ | CORRECTED$/g, "");
-    expect(last).toBe(has);
-    expect(await prints(env, "version 1", p)).toBe(first);
+  /** The first copy with box c `first`, the saves, then two runs of the daily job. */
+  async function through(give: () => Promise<unknown>): Promise<void> {
+    await daily(env);
+    await give();
+    for (const s of steps) {
+      if (s === "daily") {
+        await daily(env);
+        await give(); // on paper: the corrected copy
+      } else await change(env, ...s);
+    }
+    await daily(env);
+    await daily(env); // a second run sends nothing more
   }
-  expect(await prints(env, "my version 1", olga)).toBe(first);
-  const versions = (await listed(env, olga)).versions;
-  expect(versions).toEqual(versions.map(() => false));
-  expect(await myVersions(env, olga)).toEqual(versions);
+  /** What was given last and what version 1 shows; every version is known. */
+  async function holds(p: Person): Promise<boolean[]> {
+    // A reprint is recorded as the copy they have.
+    const last = (await given(env, p)).at(-1)?.replace(/^\w+ | CORRECTED$/g, "");
+    expect(last).toBe(keys.at(-1));
+    expect(await prints(env, "version 1", p)).toBe(first);
+    const { versions } = await listed(env, p);
+    expect(versions).toEqual(versions.map(() => false));
+    return versions;
+  }
 
-  for (const p of [olga, pat, newt]) expect(await prints(env, "copy D", p)).toBe(want.now);
-  expect(await w3Prints(env)).toBe(want.now);
-  expect(await prints(env, "packet", newt)).toBe(want.now);
-  expect(await given(env, newt)).toEqual([`admin_print ${want.key}`]);
+  beforeEach(async () => sqlBox(env, BOX[first]));
+
+  it("online", async () => {
+    const olga = await onl(env, "Olga Online");
+    await through(async () => undefined);
+    expect(await given(env, olga)).toEqual([
+      FIRST,
+      ...corrected.map((key) => `portal_notice ${key} CORRECTED`),
+    ]);
+    expect(await changedMails(env, olga)).toBe(corrected.length);
+    expect(await listed(env, olga)).toEqual(expect.objectContaining({ ...flags, owed: false }));
+    expect(await prints(env, "download", olga)).toBe(want.holder);
+    expect(await prints(env, "my version 1", olga)).toBe(first);
+    expect(await myVersions(env, olga)).toEqual(await holds(olga));
+    expect(await prints(env, "copy D", olga)).toBe(want.now);
+  });
+
+  it("on paper", async () => {
+    const pat = await paper(env, "Pat Paper");
+    const shown: string[] = [];
+    await through(async () => void shown.push(await hand(env, pat)));
+    expect(shown[0]).toBe(first);
+    expect(await listed(env, pat)).toEqual(expect.objectContaining({ ...flags, owed }));
+    expect(await hand(env, pat)).toBe(want.holder);
+    expect((await listed(env, pat)).owed).toBe(false);
+    await holds(pat);
+    expect(await prints(env, "copy D", pat)).toBe(want.now);
+  });
+
+  // Back on the original there is no key, as before the change.
+  const guard = want.key === "no key" ? "guard: " : "";
+  it(`${guard}a first W-2 at the end, and the W-3`, async () => {
+    const pat = await paper(env, "Pat Paper");
+    const newt = await paper(env, "Newt First");
+    await through(async () => givePaper(env, pat.employeeId));
+    expect(await prints(env, "copy D", newt)).toBe(want.now);
+    expect(await w3Prints(env)).toBe(want.now);
+    expect(await prints(env, "packet", newt)).toBe(want.now);
+    expect(await given(env, newt)).toEqual([`admin_print ${want.key}`]);
+  });
 });
 
 it("the versions after a corrected copy: each prints its own box c and has its own mark", async () => {

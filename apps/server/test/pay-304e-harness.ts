@@ -32,8 +32,10 @@
  * a whole, so a wrong amount on a form fails the same assertion as box c.
  */
 
+import { createHash } from "node:crypto";
 import { afterEach, expect, vi } from "vitest";
 import { annualTick } from "../src/payroll/scheduler.js";
+import { pageContent, pdfLib, shownStrings } from "./annual-w2-corrected-harness.js";
 import { type Env222, run } from "./pay-222-harness.js";
 import { consoleOf } from "./pay-222-p2-pr1-harness.js";
 import {
@@ -43,6 +45,7 @@ import {
   online,
   openFiling,
   packet,
+  pdf,
   w2Row,
   w3Url,
 } from "./pay-222-p2-pr2-harness.js";
@@ -59,7 +62,6 @@ import {
   setClock,
 } from "./pay-299b-harness.js";
 import {
-  form,
   packetOf,
   plain,
   type Printed,
@@ -402,6 +404,52 @@ export interface Look {
   more?: Record<string, BoxC>;
 }
 
+const readStreams = new Map<string, string[]>();
+/** The strings of one stream. The printed parts are the same on every form, so each is read once. */
+// biome-ignore lint/suspicious/noExplicitAny: pdf-lib objects (see pdfLib)
+function stringsOf(stream: any): string[] {
+  const raw = stream.getContents() as Uint8Array;
+  const key = `${createHash("sha256").update(raw).digest("hex")} ${stream.dict.toString()}`;
+  let strings = readStreams.get(key);
+  if (strings === undefined) {
+    const plainBytes =
+      stream instanceof pdfLib.PDFRawStream ? pdfLib.decodePDFRawStream(stream).decode() : raw;
+    strings = shownStrings(Buffer.from(plainBytes).toString("latin1")).filter((s) => s !== "");
+    readStreams.set(key, strings);
+  }
+  return strings;
+}
+
+/**
+ * What `form` (pay-304b-harness.ts) reads from a PDF, from one parse in place
+ * of two: the strings of its filled pages, and whether a page says CORRECTED.
+ */
+export async function readForm(env: Env222, url: string, headers = env.admin) {
+  const res = await pdf(env, url, headers);
+  expect(res.statusCode, `${url} ${res.body.slice(0, 160)}`).toBe(200);
+  const doc = await pdfLib.PDFDocument.load(res.rawPayload);
+  const pages: string[][] = [];
+  let corrected = false;
+  for (let i = 0; i < doc.getPageCount(); i += 1) {
+    const page: string[] = [];
+    const seen = new Set<unknown>();
+    // biome-ignore lint/suspicious/noExplicitAny: pdf-lib objects (see pdfLib)
+    const walk = (resources: any) => {
+      for (const [, ref] of resources?.lookup(pdfLib.PDFName.of("XObject"))?.entries() ?? []) {
+        const s = doc.context.lookup(ref);
+        if (seen.has(s) || !s || typeof s.getContents !== "function") continue;
+        seen.add(s);
+        page.push(...stringsOf(s));
+        walk(s.dict.lookup(pdfLib.PDFName.of("Resources")));
+      }
+    };
+    walk(doc.getPage(i).node.Resources());
+    if (page.length > 0) pages.push(page);
+    corrected ||= shownStrings(pageContent(doc, i)).some((s) => s.trim() === "CORRECTED");
+  }
+  return { pages, corrected };
+}
+
 /** The label of the box c on a whole expected form; the pages when nothing fits. */
 function labelOf(
   got: { pages: string[][]; corrected: boolean },
@@ -432,7 +480,7 @@ export async function prints(env: Env222, place: Place, p: Person, o: Look = {})
           ? copyD(p.employeeId, year)
           : myW2(undefined, year);
   const employee = place === "download" || mine !== undefined;
-  const got = await form(env, url, employee ? (p.session as never) : env.admin);
+  const got = await readForm(env, url, employee ? (p.session as never) : env.admin);
   const isPacket = employee || place === "packet";
   return labelOf(
     got,
@@ -454,7 +502,7 @@ export async function w3Prints(env: Env222, ids: Printed = {}, o: Look = {}): Pr
   const people = paidIn(2026);
   const only = { ...people[0]?.printed, ...ids };
   return labelOf(
-    await form(env, w3Url()),
+    await readForm(env, w3Url()),
     (box) => [{ was: "", pages: [withBox(w3Page(people, o.ein ?? EIN_A, only), box)] }],
     o,
   );
