@@ -102,6 +102,7 @@ export const TARGETS = {
       "test/state-deposit-transitions.test.ts",
       // PAY-116 (Spec 24 PR-4): the QA seed EIN suite reads W-2 figures.
       "test/qa-seed-ein.test.ts",
+      "test/qa-seed-standalone.test.ts",
     ],
     thresholds: { high: 80, low: 60, break: 65 },
     // ~23 h of mutant testing at 2026-10-30. At 10 shards one shard (an

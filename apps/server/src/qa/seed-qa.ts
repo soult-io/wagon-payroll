@@ -53,9 +53,10 @@ import { WORKFLOW_EVENTS } from "@payroll/notifications";
 import type { Auth } from "../auth/auth.js";
 import { hashPassword } from "../auth/password.js";
 import type { AppConfig } from "../config.js";
-import { encryptField } from "../crypto/field-encryption.js";
+import { encryptField, registerFieldKey } from "../crypto/field-encryption.js";
 import { addressForStorage, encryptAddress } from "../crypto/address-encryption.js";
 import type { Db } from "../db.js";
+import { registerAppTz } from "../payroll/run-dates.js";
 import { generateDraft, monthlyPeriod, transitionRun, type Period } from "../payroll/runs.js";
 import { syncDeposits } from "../deposits/service.js";
 import { syncAnnualFilings } from "../filings/annual.js";
@@ -1195,6 +1196,10 @@ export async function seedQaDataset(
   if (deps.config.appEnv !== "qa" && deps.config.nodeEnv !== "test") {
     throw new Error("QA seed refused: it runs only with APP_ENV=qa or in a test boot");
   }
+  // The seed command is a process of its own: what buildApp registers for the
+  // W-2 code, it registers here (PAY-304: on QA the seed failed without it).
+  registerFieldKey(deps.config.encryptionKey);
+  registerAppTz(deps.config.appTz);
   const today = opts.today ?? todayIso();
   // Reference data (company, tax tables, pay schedule) — idempotent.
   await seedDatabase(deps.db as unknown as SeedDb);
