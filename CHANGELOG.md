@@ -6,7 +6,7 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
-## [1.42.0] - 2026-12-26
+## [1.42.0] - 2026-12-27
 
 **After you upgrade:** before January 1, check that your business name and
 address are right under Config → Company. From that day, the app can post 2026
