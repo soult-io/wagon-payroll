@@ -27,7 +27,6 @@ import type { Db } from "../src/db.js";
 import { runMigrations } from "./helpers.js";
 
 const TODAY = "2026-12-26";
-const LIMIT = 8_000;
 
 const config = loadConfig({
   nodeEnv: "test",
@@ -183,25 +182,21 @@ async function fileW3(pglite: PGlite): Promise<void> {
 // ------------------------------------------------------------------ tests
 
 describe("PAY-304 the QA seed in a process that never built the app", () => {
-  it(
-    "guard: a fresh database is seeded, and seeded again",
-    async () => {
-      const fresh = new PGlite("memory://");
-      open.push(fresh);
-      await runMigrations(fresh);
-      const first = await seed(fresh);
-      expect(first.payroll).toMatchObject({ existing: 0, latestCoveredYear: 2026 });
-      const rows = await annualFilings(fresh);
-      expect(rows.map((r) => [r.year, r.form_type, r.worksheet !== null])).toEqual([
-        [2025, "940", true],
-        [2025, "w2_w3", true],
-        [2026, "940", true],
-      ]);
-      await blankWorksheets(fresh);
-      await expectSeedsAgain(fresh, "nothing", rows);
-    },
-    LIMIT,
-  );
+  it("guard: a fresh database is seeded, and seeded again", async () => {
+    const fresh = new PGlite("memory://");
+    open.push(fresh);
+    await runMigrations(fresh);
+    const first = await seed(fresh);
+    expect(first.payroll).toMatchObject({ existing: 0, latestCoveredYear: 2026 });
+    const rows = await annualFilings(fresh);
+    expect(rows.map((r) => [r.year, r.form_type, r.worksheet !== null])).toEqual([
+      [2025, "940", true],
+      [2025, "w2_w3", true],
+      [2026, "940", true],
+    ]);
+    await blankWorksheets(fresh);
+    await expectSeedsAgain(fresh, "nothing", rows);
+  });
 
   const given: [string, Method[]][] = [
     ["by the backfill", ["backfill"]],
@@ -210,16 +205,12 @@ describe("PAY-304 the QA seed in a process that never built the app", () => {
     ["guard: by admin print", ["admin_print"]],
     ["guard: online, then by the backfill", ["portal_notice", "backfill"]],
   ];
-  it.each(given)(
-    "%s: 2025 W-2s were given out, and the seed works again",
-    async (_, methods) => {
-      const pglite = await copyOfSeeded();
-      await giveW2s(pglite, ...methods);
-      await blankWorksheets(pglite);
-      await expectSeedsAgain(pglite);
-    },
-    LIMIT,
-  );
+  it.each(given)("%s: 2025 W-2s were given out, and the seed works again", async (_, methods) => {
+    const pglite = await copyOfSeeded();
+    await giveW2s(pglite, ...methods);
+    await blankWorksheets(pglite);
+    await expectSeedsAgain(pglite);
+  });
 
   const filed: [string, Method[]][] = [
     ["none given out", []],
@@ -239,50 +230,50 @@ describe("PAY-304 the QA seed in a process that never built the app", () => {
       await blankWorksheets(pglite);
       await expectSeedsAgain(pglite, "nothing", before);
     },
-    LIMIT,
   );
 
-  it(
-    "the command itself, src/cli/seed-qa.ts, works on a database with backfilled W-2s",
-    async () => {
-      const pglite = await copyOfSeeded();
-      await giveW2s(pglite, "backfill");
-      await blankWorksheets(pglite);
-      vi.resetModules();
-      vi.doMock("../src/db.js", async (original) => ({
-        ...(await original<typeof import("../src/db.js")>()),
-        createDb: () => ({
-          db: dbOf(pglite),
-          dialect: new PGliteDialect({ pglite }),
-          close: async () => {},
-        }),
-      }));
-      vi.stubEnv("BASE_URL", config.baseUrl); // vitest sets "/"
-      vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${TODAY}T12:00:00Z`) });
-      vi.spyOn(console, "log").mockImplementation(() => {});
-      await import("../src/cli/seed-qa.js");
-      expect(await annualFilings(pglite)).toEqual(asSeeded);
-    },
-    LIMIT,
-  );
+  it("the command itself, src/cli/seed-qa.ts, works on a database with backfilled W-2s", async () => {
+    const pglite = await copyOfSeeded();
+    await giveW2s(pglite, "backfill");
+    await blankWorksheets(pglite);
+    vi.resetModules();
+    vi.doMock("../src/db.js", async (original) => ({
+      ...(await original<typeof import("../src/db.js")>()),
+      createDb: () => ({
+        db: dbOf(pglite),
+        dialect: new PGliteDialect({ pglite }),
+        close: async () => {},
+      }),
+    }));
+    vi.stubEnv("BASE_URL", config.baseUrl); // vitest sets "/"
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${TODAY}T12:00:00Z`) });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await import("../src/cli/seed-qa.js");
+    expect(await annualFilings(pglite)).toEqual(asSeeded);
+  });
+
+  it("registers the time zone and the field key of the config it was given", async () => {
+    await seed(await copyOfSeeded());
+    // The modules of the process that seeded: no reset since.
+    const { appTz } = await import("../src/payroll/run-dates.js");
+    const { fieldKey } = await import("../src/crypto/field-encryption.js");
+    expect(appTz()).toBe(config.appTz);
+    expect(fieldKey() === config.encryptionKey).toBe(true);
+  });
 });
 
 describe("PAY-304 the seed stores what a process with the app's registrations stores", () => {
   const all: Registered = "time zone and field key";
 
-  it(
-    "2025 W-2s given out by the backfill: the same annual filings with nothing registered",
-    async () => {
-      const [alone, withApp] = [await copyOfSeeded(), await copyOfSeeded()];
-      for (const pglite of [alone, withApp]) {
-        await giveW2s(pglite, "backfill");
-        await blankWorksheets(pglite);
-      }
-      await expectSeedsAgain(withApp, all);
-      await expectSeedsAgain(alone, "nothing", await annualFilings(withApp));
-    },
-    LIMIT,
-  );
+  it("2025 W-2s given out by the backfill: the same annual filings with nothing registered", async () => {
+    const [alone, withApp] = [await copyOfSeeded(), await copyOfSeeded()];
+    for (const pglite of [alone, withApp]) {
+      await giveW2s(pglite, "backfill");
+      await blankWorksheets(pglite);
+    }
+    await expectSeedsAgain(withApp, all);
+    await expectSeedsAgain(alone, "nothing", await annualFilings(withApp));
+  });
 
   it.each<[string, string | null]>([
     ["a readable EIN", null],
@@ -305,6 +296,5 @@ describe("PAY-304 the seed stores what a process with the app's registrations st
       const expected = ein ? ["ein_unreadable"] : [];
       expect(codes).toEqual([expected, expected]);
     },
-    LIMIT,
   );
 });
