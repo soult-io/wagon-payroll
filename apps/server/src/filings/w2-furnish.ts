@@ -68,6 +68,7 @@ import {
   isCorrected,
   latestGivenCopies,
   latestRow,
+  ONLINE_METHODS,
   offChannelCutoff,
   offChannelCutoffs,
   recordFurnishing,
@@ -129,9 +130,6 @@ export class W2NotAvailableError extends Error {
     this.name = "W2NotAvailableError";
   }
 }
-
-/** The online methods: a W-2 posted (portal_notice) or downloaded (employee_download). */
-const ONLINE_METHODS: ReadonlySet<string> = new Set(["portal_notice", "employee_download"]);
 
 /**
  * PAY-217 (SME R3): some online furnishing of the year carries `hash` —
@@ -339,13 +337,21 @@ const VIA: Record<string, FurnishedVia> = {
 export interface FurnishingView {
   corrected: boolean;
   correctionToFurnish: boolean;
-  /** PAY-304: owed in a filed year for the employer name or address. */
+  /**
+   * PAY-304: owed in a filed year for the employer name or address. Without
+   * correctionToFurnish: called wrong on the W-2 of now, and no copy may go out.
+   */
   employerCorrectionOwed?: true;
   /** PAY-304 (ruling 72): with it, but a copy from the app may not match the W-2 as filed: none is made. */
   employerCorrectionBlocked?: true;
   furnished: FurnishedVia;
   /** Company-local (APP_TZ) date of the latest furnishing. */
   furnishedOn: string | null;
+}
+
+/** Not printable now: an issue, unreadable boxes, or a given copy that can't be verified. */
+function isOnHold(f: W2Figures): boolean {
+  return isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
 }
 
 /** R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected"). */
@@ -356,7 +362,7 @@ function viewOf(
   channel: { consented: boolean; electronicUntil: Date | null },
   appTz: string,
 ): FurnishingView {
-  const blocked = isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
+  const blocked = isOnHold(f);
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
@@ -385,7 +391,8 @@ export async function furnishingViews(
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
   const electronic = await electronicW2Channel(deps.db, ids, year);
   const cutoffs = await offChannelCutoffs(deps.db, ids, deps.config.appTz);
-  const readable = figures.filter((f): f is ReadableW2Figures => f.box1Cents !== null);
+  // A W-2 on hold says so itself and is never owed.
+  const readable = figures.filter((f): f is ReadableW2Figures => !isOnHold(f));
   const forEmployer = await filedEmployerCorrections(deps.db, year, readable, rows);
   return new Map(
     figures.map((f) => {
@@ -394,8 +401,10 @@ export async function furnishingViews(
       const electronicUntil = consented ? null : (cutoffs.get(f.employeeId) ?? null);
       const channel = { consented, electronicUntil };
       const view = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
-      if (owed === undefined || !view.correctionToFurnish) return [f.employeeId, view];
+      if (owed === undefined) return [f.employeeId, view];
       if (owed === "no") return [f.employeeId, { ...view, correctionToFurnish: false }];
+      // The other two also hold a W-2 without a newer copy to give (ruling 83).
+      if (owed === "owed" && !view.correctionToFurnish) return [f.employeeId, view];
       const blocked = owed === "blocked" ? { employerCorrectionBlocked: true as const } : {};
       return [f.employeeId, { ...view, employerCorrectionOwed: true, ...blocked }];
     }),

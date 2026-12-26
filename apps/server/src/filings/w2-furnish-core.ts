@@ -63,6 +63,9 @@ export type FurnishMethod =
   | "paper_handed"
   | "backfill";
 
+/** The online methods: a W-2 posted (portal_notice) or downloaded (employee_download). */
+export const ONLINE_METHODS: ReadonlySet<string> = new Set(["portal_notice", "employee_download"]);
+
 /** Version of the v1 figures hash (boxes 1-6); kept as the v1 alias. */
 export const W2_HASH_VERSION = 1;
 
@@ -723,12 +726,12 @@ interface HeldVerdict {
    * W-2 of now in box c alone, or is that W-2. null: box c isn't what decides.
    */
   owed: boolean | null;
-  /** Ruling 79: not the W-2 of now, and called wrong too late (CopyEmployer.wrongSinceFiled). */
+  /** Rulings 79 and 83: called wrong too late (CopyEmployer.wrongSinceFiled), also when it is the W-2 of now. */
   wrongSince: boolean;
   /**
    * Ruling 80: on the electronic channel, and the one posted last was called
    * wrong in time: the corrected one is still to be posted, also when they have
-   * it on paper.
+   * it on paper. Not when they only ever had paper (ruling 85).
    */
   toPost: boolean;
 }
@@ -753,7 +756,8 @@ async function correctedForEmployer(
     const rows = given.get(f.employeeId) ?? [];
     const held = heldCopy(rows, cutoffs.get(f.employeeId) ?? null);
     if (held === null) continue;
-    const posted = electronic.has(f.employeeId) ? heldCopy(rows, "posted") : null;
+    const online = rows.filter((r) => ONLINE_METHODS.has(r.method));
+    const posted = electronic.has(f.employeeId) ? heldCopy(online, "posted") : null;
     const toPost = posted !== null && calledWrong(taxYear, posted, rows, frozen, employer);
     out.set(f.employeeId, {
       ...heldVerdict(taxYear, f, held, rows, frozen, employer),
@@ -793,7 +797,7 @@ function heldVerdict(
   // They hold the W-2 of now. Without a wrong box c, other amounts keep their own rule.
   const settled =
     wrongSinceFiled || rows.every(onlyEmployer) || wrongCopyGiven(taxYear, rows, frozen, employer);
-  return { owed: settled ? false : null, wrongSince: false };
+  return { owed: settled ? false : null, wrongSince: wrongSinceFiled };
 }
 
 /**
@@ -917,7 +921,7 @@ function correctionKind(
   matches: () => boolean,
 ): EmployerCorrection | undefined {
   const inQuestion = owed === true || wrongSince;
-  if (inQuestion && noEin && owed !== false) return "ein_not_recorded";
+  if (inQuestion && noEin && (owed !== false || !matches())) return "ein_not_recorded";
   if (inQuestion && !noEin && !matches()) return "blocked";
   if (owed || (toPost && !noEin && matches())) return "owed";
   return owed === null ? undefined : "no";
@@ -935,7 +939,7 @@ export async function filedEmployerCorrections(
   const verdicts = await correctedForEmployer(db, taxYear, figures, rows, employer);
   const compares = [...verdicts.values()].some((v) => v.owed || v.wrongSince || v.toPost);
   const noEin = compares && (await einNotRecorded(db, taxYear));
-  const filed = compares && !noEin ? await figuresAsFiled(db, taxYear) : new Map();
+  const filed = compares ? await figuresAsFiled(db, taxYear) : new Map();
   const out = new Map<number, EmployerCorrection>();
   for (const f of figures) {
     const verdict = verdicts.get(f.employeeId);

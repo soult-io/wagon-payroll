@@ -370,10 +370,14 @@ function printHelpIds(row: W2FiguresRow): string | undefined {
 }
 /** PAY-304: this W-2 changed, but a new copy could show another EIN, or other details, than the one sent. */
 function isForSupport(
-  row: Pick<W2FiguresRow, "correctionToFurnish" | "employerCorrectionBlocked">,
+  row: Pick<
+    W2FiguresRow,
+    "correctionToFurnish" | "employerCorrectionOwed" | "employerCorrectionBlocked"
+  >,
 ): boolean {
   return (
-    (einNotRecorded.value && row.correctionToFurnish) || row.employerCorrectionBlocked === true
+    (einNotRecorded.value && (row.correctionToFurnish || row.employerCorrectionOwed === true)) ||
+    row.employerCorrectionBlocked === true
   );
 }
 const supportIds = computed(

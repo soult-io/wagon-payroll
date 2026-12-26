@@ -616,6 +616,32 @@ test("only copies the app can't make: their note alone, counted, also for someon
   }
 });
 
+test("guard: blocked although no newer copy is due (ruling 83): the same tag, text and note, and no print or mark, on paper and online", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    const held = { ...BLOCKED, corrected: true, correctionToFurnish: false };
+    await openFiling(page, { rows: [w2Row(1, PAT, held), w2Row(3, QUINN)], filed: true });
+    await expect(blockedNote(page)).toHaveText(O1_G.one);
+    await expectBlockedRow(page, PAT);
+    await expect(rowOf(page, QUINN).getByRole("link", { name: "Print packet" })).toBeVisible();
+
+    const online = { ...held, corrected: false, consented: true, furnished: "online" };
+    await openFiling(page, {
+      rows: [w2Row(1, PAT, held), w2Row(2, OLGA, online)],
+      filed: true,
+    });
+    await expect(blockedNote(page)).toHaveText(O1_G.two);
+    for (const name of [PAT, OLGA]) await expectBlockedRow(page, name);
+    for (const box of [owedNote(page), onlineNote(page), olderBanner(page)]) {
+      await expect(box).toHaveCount(0);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 test("the list of former employees: 'Contact support' in place of the button for a copy the app can't make", async ({
   browser,
 }) => {
