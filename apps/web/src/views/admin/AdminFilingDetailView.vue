@@ -42,6 +42,7 @@ import BackButton from "../../components/BackButton.vue";
 import StatusChip from "../../components/StatusChip.vue";
 import MissingTaxConfigBanner from "../../components/MissingTaxConfigBanner.vue";
 import FiledEinDialog from "../../components/FiledEinDialog.vue";
+import FiledEmployerNote from "../../components/FiledEmployerNote.vue";
 // biome-ignore lint/style/useImportType: the template renders <FilingQuestions>; a type-only import would leave it out without an error.
 import FilingQuestions from "../../components/FilingQuestions.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
@@ -49,6 +50,7 @@ import {
   adminFilingsApi,
   ApiError,
   type AdjustmentInput,
+  type EmployerAsFiled,
   type FilingAttachment,
   type FilingCorrection,
   type FormerEmployeeW2Access,
@@ -95,6 +97,7 @@ import {
   w2WarningsOnlyText,
 } from "../../lib/w2-issues";
 import { type FiledEinContent, filedEinContent } from "../../lib/filed-ein-copy";
+import { filedEmployerNote, withEmployerNote } from "../../lib/filed-employer-copy";
 import {
   CANT_TELL_LEFT,
   DATE_CHANGED,
@@ -109,8 +112,11 @@ import {
   DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
+  blockedCorrectionText,
   EMPLOYER_CHECK_TAG,
   employerNote,
+  FILED_CORRECTION_ONLINE_TEXT,
+  FILED_CORRECTION_TEXT,
   MARK_FILED_EMPLOYER_TEXT,
   w3EmployerNotKnownText,
 } from "../../lib/w2-employer-copy";
@@ -119,6 +125,7 @@ import {
   box15MissingIdText,
   box15MissingKept,
   bsoMultiFormText,
+  lineStates,
   markFiledLeadText,
   multiW2Text,
   STATE_CHECK_INTRO,
@@ -344,6 +351,14 @@ const anyW2Corrected = computed(() => w2Rows.value.some((r) => r.corrected));
 const einNotRecorded = ref(false);
 /** PAY-304: filed, and nobody can say with which business name and address. */
 const employerNotKnown = ref(false);
+const employerAsFiled = ref<EmployerAsFiled>(null);
+function employerNoteFor(asFiled: EmployerAsFiled | undefined, year: number, on: string) {
+  return filedEmployerNote(asFiled, { year, filedOn: longDate(on) }, lineStates(w2Rows.value));
+}
+const employerFiledNote = computed(() => {
+  const { year, filedOn: on } = filing.value ?? {};
+  return year !== undefined && on ? employerNoteFor(employerAsFiled.value, year, on) : null;
+});
 const w2EmployerNote = computed(() => employerNote(w2Rows.value, filed.value));
 /** The ids of what a screen reader says with a W-2's print button. */
 function printHelpIds(row: W2FiguresRow): string | undefined {
@@ -353,23 +368,50 @@ function printHelpIds(row: W2FiguresRow): string | undefined {
   ];
   return ids.length > 0 ? ids.join(" ") : undefined;
 }
-/** PAY-304: this W-2 changed, but a new copy could show another EIN than the one sent. */
-function isForSupport(row: Pick<W2FiguresRow, "correctionToFurnish">): boolean {
-  return einNotRecorded.value && row.correctionToFurnish;
+/** PAY-304: this W-2 changed, but a new copy could show another EIN, or other details, than the one sent. */
+function isForSupport(
+  row: Pick<
+    W2FiguresRow,
+    "correctionToFurnish" | "employerCorrectionOwed" | "employerCorrectionBlocked"
+  >,
+): boolean {
+  return (
+    (einNotRecorded.value && (row.correctionToFurnish || row.employerCorrectionOwed === true)) ||
+    row.employerCorrectionBlocked === true
+  );
 }
 const supportIds = computed(
   () => new Set(w2Rows.value.filter(isForSupport).map((r) => r.employeeId)),
 );
-/** PAY-206: paper employees still owed the corrected copy. */
-const paperCorrectionRows = computed(() =>
-  w2Rows.value.filter((r) => r.correctionToFurnish && !r.consented && !isForSupport(r)),
+/** PAY-206: still owed the corrected copy on paper. */
+const isOwedOnPaper = (r: W2FiguresRow): boolean =>
+  r.correctionToFurnish && !r.consented && !isForSupport(r);
+const paperCorrectionRows = computed(() => w2Rows.value.filter(isOwedOnPaper));
+/** PAY-304: some of them for the business name or address, in a filed year. */
+const filedCorrectionOwed = computed(() =>
+  paperCorrectionRows.value.some((r) => r.employerCorrectionOwed),
+);
+/** PAY-304: the same, owed online and not posted yet. */
+const filedCorrectionOnline = computed(() =>
+  w2Rows.value.some(
+    (r) => r.employerCorrectionOwed && r.correctionToFurnish && r.consented && !isForSupport(r),
+  ),
+);
+const filedCorrectionBlocked = computed(() =>
+  blockedCorrectionText(
+    w2Rows.value.filter((r) => r.employerCorrectionBlocked).length,
+    filing.value?.year ?? 0,
+  ),
 );
 const markPaperBusy = ref<number | null>(null);
 /** PAY-206: the paper-correction banner, singular or plural. */
 const paperCorrectionBanner = computed(() => {
   const y = filing.value?.year ?? 0;
-  if (supportIds.value.size > 0) return changedW2Banner(supportIds.value.size, y);
-  const n = paperCorrectionRows.value.length;
+  // Its text is about the EIN; the other rows for support have their own note above the list.
+  if (einNotRecorded.value && supportIds.value.size > 0)
+    return changedW2Banner(supportIds.value.size, y);
+  // Those owed for the name or address have their own note above the list.
+  const n = paperCorrectionRows.value.filter((r) => !r.employerCorrectionOwed).length;
   if (n === 0) return null;
   return n === 1
     ? `1 employee needs a corrected paper W-2 for ${y}. Print it, give or mail it to them, then choose "Mark given on paper".`
@@ -488,6 +530,7 @@ async function load() {
     const res = await adminFilingsApi.detail(filingId);
     filing.value = res.filing;
     employerNotKnown.value = res.employerNotKnown ?? false;
+    employerAsFiled.value = res.employerAsFiled ?? null;
     adjustments.value = res.adjustments;
     corrections.value = res.corrections;
     attachments.value = (await adminFilingsApi.listAttachments(filingId)).attachments;
@@ -903,7 +946,11 @@ async function submitFiled(sent: SentAnswers | null) {
   fileRefusal.value = null;
   try {
     const shownHash = filing.value?.worksheetHash;
-    const { filing: recorded, einAsFiled } = await adminFilingsApi.markFiled(filingId, {
+    const {
+      filing: recorded,
+      einAsFiled,
+      employerAsFiled: recordedEmployer,
+    } = await adminFilingsApi.markFiled(filingId, {
       filedOn: iso,
       filingMethod: filingMethod.value,
       filingReference: filingReference.value.trim(),
@@ -940,7 +987,9 @@ async function submitFiled(sent: SentAnswers | null) {
     clearQuestions();
     if (left) return;
     await load();
-    filedEin.value = message;
+    // After load(), which reads the states on the W-2s.
+    const note = employerNoteFor(recordedEmployer, recorded.year, iso);
+    filedEin.value = message && withEmployerNote(message, note);
     filedEinVisible.value = message !== null;
   } catch (err) {
     await onMarkFiledError(err);
@@ -1258,9 +1307,9 @@ onMounted(async () => {
           :closable="false"
           data-testid="w2-corrected-ssa-note"
         >
-          Some W-2s were corrected after employees got them. File the corrected figures with the
+          Some W-2s were corrected after employees got them. File the corrected information with the
           SSA as normal W-2s. Don't mark them CORRECTED. If you already printed a paper Copy A (the
-          SSA's copy) with the old figures, check the VOID box at the top of it. Don't send it, unless a correct
+          SSA's copy) with the old information, check the VOID box at the top of it. Don't send it, unless a correct
           W-2 is on the same page. Then send the whole page.
         </Message>
 
@@ -1396,6 +1445,7 @@ onMounted(async () => {
         >
           {{ w3EmployerNotKnownText(longDate(filing.filedOn)) }}
         </p>
+        <FiledEmployerNote v-if="employerFiledNote" :note="employerFiledNote" />
 
         <template v-if="!w2LoadError">
           <!-- Spec 24 (PAY-116) PR-4 (I3): the state tax check. -->
@@ -1501,6 +1551,41 @@ onMounted(async () => {
 
           <h4 id="w2-employees" tabindex="-1" style="margin: 0">Employee W-2s</h4>
           <Message
+            v-if="filedCorrectionOwed"
+            class="dark-text"
+            severity="warn"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-correction-owed"
+          >
+            <p v-for="text in FILED_CORRECTION_TEXT" :key="text" class="identity-note">{{ text }}</p>
+          </Message>
+          <Message
+            v-if="filedCorrectionOnline"
+            class="dark-text"
+            severity="info"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-correction-online"
+          >
+            <p v-for="text in FILED_CORRECTION_ONLINE_TEXT" :key="text" class="identity-note">
+              {{ text }}
+            </p>
+          </Message>
+          <Message
+            v-if="filedCorrectionBlocked"
+            class="dark-text"
+            severity="warn"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-correction-blocked"
+          >
+            <p class="identity-note">{{ filedCorrectionBlocked }}</p>
+          </Message>
+          <Message
             v-if="w2EmployerNote"
             class="dark-text"
             severity="info"
@@ -1587,7 +1672,7 @@ onMounted(async () => {
                   style="display: block; margin-top: 0.25rem; width: fit-content"
                 />
                 <Tag
-                  v-else-if="data.correctionToFurnish && !data.consented"
+                  v-else-if="isOwedOnPaper(data)"
                   value="Corrected copy needed"
                   severity="warn"
                   style="display: block; margin-top: 0.25rem; width: fit-content"
@@ -1629,9 +1714,9 @@ onMounted(async () => {
                     :id="`w2-compare-${data.employeeId}`"
                     class="muted small"
                   >{{ COMPARE_BEFORE_GIVING }}</span>
-                  <!-- PAY-206: only paper employees still owed the corrected copy. -->
+                  <!-- PAY-206: only employees still owed the corrected copy on paper. -->
                   <Button
-                    v-if="data.correctionToFurnish && !data.consented && !isForSupport(data)"
+                    v-if="isOwedOnPaper(data)"
                     label="Mark given on paper"
                     :aria-label="`Mark ${data.legalName}'s corrected W-2 as given on paper`"
                     icon="pi pi-check"

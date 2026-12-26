@@ -4,8 +4,8 @@
  *
  * The `company.update` audit events are the history: each holds the name and
  * address before and after the save. A MARKED save (`after.employerChange`)
- * also says, per part, whether the old value was wrong or changed later. No
- * release writes that key yet: part 2 of PAY-304 item 3 adds it.
+ * also says, per part, whether the old value was wrong or changed later, when
+ * that had to be asked (company/employer-change.ts writes both).
  *
  * A W-2's figures carry `employer` only while box c is not the original one:
  * the value before the first marked save, or the one on file while there is
@@ -69,8 +69,8 @@ export function employerMark({ employer }: EmployerMark): { employer?: Employer 
 // Comparison
 // ---------------------------------------------------------------------------
 
-type Part = "name" | "address";
-const PARTS: readonly Part[] = ["name", "address"];
+export type Part = "name" | "address";
+export const PARTS: readonly Part[] = ["name", "address"];
 
 /** Upper and lower case and the number of spaces are formatting; a missing space is not. */
 function plain(text: string | undefined): string {
@@ -86,7 +86,8 @@ function comparable(part: Part, e: Employer): string {
   return JSON.stringify([...lines, ...[city, state, zip, country].map(plain)]);
 }
 
-function samePart(part: Part, a: Employer, b: Employer): boolean {
+/** The same name or address, apart from formatting. */
+export function samePart(part: Part, a: Employer, b: Employer): boolean {
   return comparable(part, a) === comparable(part, b);
 }
 
@@ -222,6 +223,8 @@ export interface YearEmployer {
   history: History;
   /** All of them while the year is not filed; a later one never touches the year's copies. */
   savesUntilFiled: readonly Save[];
+  /** Of these, the ones that count as made before the filing date: their reasons can still correct a copy. */
+  savesByFilingDate: readonly Save[];
 }
 
 /** Box c of the W-2s of `year`. */
@@ -230,19 +233,48 @@ export async function employerOnW2s(db: ReadDb, year: number): Promise<YearEmplo
   const { onFile, saves, filing } = history;
   if (filing === null) {
     const mark = markFor(history, onFile);
-    return { shown: onFile, mark, notKnown: false, history, savesUntilFiled: saves };
+    return {
+      shown: onFile,
+      mark,
+      notKnown: false,
+      history,
+      savesUntilFiled: saves,
+      savesByFilingDate: saves,
+    };
   }
   const { filedOn, event, employer } = filing;
   const byThen = (s: Save) => localDate(s.at, appTz()) <= filedOn;
   const recorded = (s: Save) => (event ? s.id < event.id : byThen(s));
+  const savesUntilFiled = saves.filter(recorded);
   const asFiled = employer ?? valueAfter(history, (s) => byThen(s) && recorded(s));
   return {
     shown: asFiled ?? onFile,
     mark: employer ?? undefined,
     notKnown: asFiled === null,
     history,
-    savesUntilFiled: saves.filter(recorded),
+    savesUntilFiled,
+    savesByFilingDate: savesUntilFiled.filter(byThen),
   };
+}
+
+/**
+ * Which parts on file now differ from the ones the year's W-2/W-3 was filed with
+ * (true); null when none does or the year is not filed. Codes only.
+ */
+export type EmployerSinceFiled = Record<Part, boolean> | "not_known" | null;
+
+function differingParts(filed: Employer, onFile: Employer): EmployerSinceFiled {
+  if (sameEmployer(filed, onFile)) return null;
+  return {
+    name: !samePart("name", filed, onFile),
+    address: !samePart("address", filed, onFile),
+  };
+}
+
+export async function employerSinceFiled(db: ReadDb, year: number): Promise<EmployerSinceFiled> {
+  const { shown, notKnown, history } = await employerOnW2s(db, year);
+  if (history.filing === null) return null;
+  return notKnown ? "not_known" : differingParts(shown, history.onFile);
 }
 
 /** Where box c as filed came from; a code, never its text. */
@@ -257,26 +289,49 @@ export async function employerInForceOn(
   db: ReadDb,
   filedOn: string,
   timeZone: string,
-): Promise<{ mark: Employer | undefined; status: EmployerAsFiled }> {
+): Promise<{
+  mark: Employer | undefined;
+  status: EmployerAsFiled;
+  sinceFiled: EmployerSinceFiled;
+}> {
   const history = await readHistory(db, null);
   const value = valueAfter(history, (s) => localDate(s.at, timeZone) <= filedOn);
-  if (value === null) return { mark: undefined, status: "not_known" };
-  const status = sameEmployer(value, history.onFile) ? "on_file" : "earlier";
-  return { mark: markFor(history, value), status };
+  if (value === null) return { mark: undefined, status: "not_known", sinceFiled: "not_known" };
+  const sinceFiled = differingParts(value, history.onFile);
+  const status = sinceFiled === null ? "on_file" : "earlier";
+  return { mark: markFor(history, value), status, sinceFiled };
 }
 
 // ---------------------------------------------------------------------------
 // One given copy
 // ---------------------------------------------------------------------------
 
-/** Nobody can tell whether box c of a copy given on `givenAt` was right. */
-export function copyNotKnown(year: YearEmployer, givenAt: Date): boolean {
+/** When a copy was given: at `to`, or some time since `from` when its record was made later. */
+export interface GivenAt {
+  from: Date;
+  to: Date;
+}
+
+/** Nobody can tell whether box c of a copy given then was right. */
+export function copyNotKnown(year: YearEmployer, given: GivenAt): boolean {
   const { history, savesUntilFiled, notKnown } = year;
   const last = history.saves.at(-1);
   // Changed past the app since the last save: no telling when.
   const drifted =
     history.filing === null && last !== undefined && !sameEmployer(last.after, history.onFile);
-  return notKnown || drifted || savesUntilFiled.some((s) => s.unexplained && s.at > givenAt);
+  const unclear = (s: Save) =>
+    s.at > given.from && (s.unexplained || (s.at <= given.to && !sameEmployer(s.before, s.after)));
+  return (
+    notKnown ||
+    drifted ||
+    savesUntilFiled.some(unclear) ||
+    unmarkedEmployer(year, given.to) === null
+  );
+}
+
+/** The figures of a copy of the year can carry box c: it was filed with one, or a marked save came first. */
+export function mayCarryEmployer({ mark, savesUntilFiled }: YearEmployer): boolean {
+  return mark !== undefined || savesUntilFiled.some((s) => s.reasons !== null);
 }
 
 /** Box c of a copy whose figures carry none; null when nobody can tell. */
@@ -301,20 +356,54 @@ function calledWrong(saves: readonly Save[], part: Part, given: Employer): boole
   return replaced.at(-1)?.reasons?.[part] === "wrong";
 }
 
+/** Box c of one given copy. */
+export interface CopyEmployer {
+  /** What a reprint shows. */
+  shown: Employer;
+  /** False: nobody can tell what the copy shows; `shown` is what the year's W-2s print. */
+  known: boolean;
+  /**
+   * Box c alone never makes the copy a corrected one. False only when a part of
+   * it was called wrong and is not what the year's W-2s show. In a filed year
+   * only a reason given by the filing date counts, and only while neither
+   * part as filed was called wrong: that needs a Form W-2c, not a new W-2.
+   */
+  stands: boolean;
+  /**
+   * Ruling 79: a part of it, or of box c as filed, was called wrong too late for
+   * a corrected copy. That doesn't end `stands`, but the app then makes no new
+   * W-2 for it that may not match the filing.
+   */
+  wrongSinceFiled: boolean;
+}
+
 /**
- * Box c of one given copy. `shown`: what a reprint shows. `stands`: box c alone
- * never makes the copy a corrected one; false only when a part of it was called
- * wrong and is not what the year's W-2s show.
+ * Filed with a name or an address that a save after the filing date called wrong,
+ * also when it came back since. An earlier save says nothing about it: the owner
+ * had put the value on file again by then.
  */
+function filedWrong({ shown, savesByFilingDate, history }: YearEmployer): boolean {
+  if (history.filing === null) return false;
+  const last = savesByFilingDate.at(-1);
+  const since = history.saves.filter((s) => last === undefined || s.id > last.id);
+  return PARTS.some((p) => calledWrong(since, p, shown));
+}
+
 export function employerOfCopy(
   year: YearEmployer,
   { employer }: EmployerMark,
-  givenAt: Date,
-): { shown: Employer; stands: boolean } {
-  const given = copyNotKnown(year, givenAt) ? null : (employer ?? unmarkedEmployer(year, givenAt));
-  if (given === null) return { shown: year.shown, stands: true };
-  const wrong = PARTS.some(
-    (p) => !samePart(p, given, year.shown) && calledWrong(year.savesUntilFiled, p, given),
-  );
-  return { shown: given, stands: !wrong };
+  at: GivenAt,
+): CopyEmployer {
+  const given = copyNotKnown(year, at) ? null : (employer ?? unmarkedEmployer(year, at.to));
+  const wrongAsFiled = filedWrong(year);
+  if (given === null) {
+    const wrongSinceFiled = wrongAsFiled && !year.notKnown;
+    return { shown: year.shown, known: false, stands: true, wrongSinceFiled };
+  }
+  const wrongIn = (saves: readonly Save[]) =>
+    PARTS.some((p) => !samePart(p, given, year.shown) && calledWrong(saves, p, given));
+  const stands = wrongAsFiled || !wrongIn(year.savesByFilingDate);
+  const { filing, saves } = year.history;
+  const wrongSinceFiled = stands && filing !== null && (wrongAsFiled || wrongIn(saves));
+  return { shown: given, known: true, stands, wrongSinceFiled };
 }

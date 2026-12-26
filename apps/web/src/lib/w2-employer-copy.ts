@@ -20,13 +20,20 @@ interface EmployerNote {
   items: EmployerNoteItem[];
 }
 
+/** Whom to tell about a move or a new name; also used by the company window and the filing page. */
+export const TELL_IRS_MOVED = "If your business moved, tell the IRS on Form 8822-B.";
+export const TELL_IRS_RENAMED =
+  "If your business changed its legal name, write to the IRS to tell them.";
+export const TELL_STATES =
+  "If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.";
+
 const INTRO =
   "Some W-2s below are marked \"Check business name and address\". Your business name or address may have changed here, and we can't tell which one those W-2s show. Look at the employee's copy, or at a copy you kept.";
 const RIGHT: EmployerNoteItem = {
   lead: "It was right when you gave out the W-2.",
   text: [
     "For example, you moved or changed the name later, or it's only written differently. You don't have to do anything here about the name and address on that W-2. If you print it again, don't write CORRECTED on it.",
-    "If your business moved or changed its legal name, also update it with each state agency where you have a payroll tax or unemployment account. This app doesn't do that for you.",
+    TELL_STATES,
   ],
 };
 const WRONG_LEAD = "It was wrong.";
@@ -47,19 +54,41 @@ const WRONG_FILED_TEXT = [
 const W2C_FOR_STATES =
   "If you give employees a Form W-2c, ask each state on their W-2s whether it wants one too.";
 
+/** For W-2s with these states; California doesn't take a copy: it gets the wages with Form DE 9C. */
+export const w2cForStates = (states: readonly string[]): string[] =>
+  states.some((s) => s !== "CA") ? [W2C_FOR_STATES] : [];
+
 /** The note above the year's W-2s; null when no W-2 has the flag. */
 export function employerNote(rows: readonly Row[], filed: boolean): EmployerNote | null {
   if (!rows.some((r) => r.employerNotKnown)) return null;
   const states = rows.flatMap((r) => r.stateLines.map((l) => l.state));
-  // California doesn't take a copy of the W-2: it gets the wages with Form DE 9C.
-  const asksForW2c = states.some((s) => s !== "CA");
   const wrong = filed
     ? {
         lead: WRONG_FILED_LEAD,
-        text: [...WRONG_FILED_TEXT, ...(asksForW2c ? [W2C_FOR_STATES] : [])],
+        text: [...WRONG_FILED_TEXT, ...w2cForStates(states)],
       }
     : { lead: WRONG_LEAD, text: [...WRONG_TEXT, ...(states.length > 0 ? [SENT_TO_STATE] : [])] };
   return { intro: INTRO, alreadyFiled: filed ? null : ALREADY_FILED, items: [RIGHT, wrong] };
+}
+
+/** Above the W-2s of a filed year when a row has `employerCorrectionOwed` on paper and isn't blocked. */
+export const FILED_CORRECTION_TEXT = [
+  'Some employees still need a paper copy of a corrected W-2 with the right business name or address. They\'re marked "Corrected copy needed" below. Print it, give it to the employee now, and select Mark given on paper.',
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, don't use this copy. The employee needs a Form W-2c instead, which this app doesn't make.",
+];
+
+/** The same for the rows owed online: the daily job posts the corrected W-2. */
+export const FILED_CORRECTION_ONLINE_TEXT = [
+  "Some employees will get a corrected W-2 online with the right business name or address. We usually post it by the next morning and email them.",
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
+];
+
+/** The same for the rows with `employerCorrectionBlocked`; null when there is none. */
+export function blockedCorrectionText(count: number, year: number): string | null {
+  if (count === 0) return null;
+  return count === 1
+    ? `1 employee still needs a corrected ${year} W-2 with the right business name or address. But other details on their W-2 may have changed here after you marked the W-2s as filed. Don't give them a new copy from this app, because it may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.`
+    : `${count} employees still need a corrected ${year} W-2 with the right business name or address. But other details on their W-2s may have changed here after you marked the W-2s as filed. Don't give them new copies from this app, because they may not match what you filed. If what you filed was wrong, they need a Form W-2c, which this app doesn't make. Contact support.`;
 }
 
 /** On each W-2 with the flag. */

@@ -85,10 +85,17 @@ describe("the locks of a save", () => {
     ["the same", { ein: EIN_A }],
     [
       "changed, with a new address",
-      { ein: EIN_B, einChangeReason: "typed_wrong", address: ADDRESS_NEW },
+      {
+        ein: EIN_B,
+        einChangeReason: "typed_wrong",
+        address: ADDRESS_NEW,
+        employerChange: { revision: 0, address: "changed" },
+      },
     ],
+    // PAY-304 item 3: every save, also of the name and address alone.
+    ["not sent", { address: ADDRESS_NEW, employerChange: { revision: 0, address: "wrong" } }],
   ])(
-    "with an EIN (%s): the filing lock is the first statement, then the company row; no employee lock",
+    "the EIN %s: the filing lock is the first statement, then the company row; no employee lock",
     async (_n, body) => {
       await holder();
       const tx = await saving(body);
@@ -101,12 +108,6 @@ describe("the locks of a save", () => {
       expect(tx.filter((s) => people.test(s))).toEqual([]);
     },
   );
-
-  it("guard: without an EIN: no new lock", async () => {
-    const tx = await saving({ address: ADDRESS_NEW });
-    expect(tx.filter((s) => s.includes(LOCK))).toEqual([]);
-    expect(tx[0]).toMatch(/from company\b[\s\S]*for update/);
-  });
 });
 
 describe("against marking the year filed", () => {
@@ -164,6 +165,7 @@ describe("against marking the year filed", () => {
             w2sGiven: [{ taxYear: 2026, employees: 1, filed: true }],
           }),
           einChanged: true,
+          employerChanged: { name: false, address: false },
         },
       ]);
       expect(await filedEin(env, filing)).toEqual([

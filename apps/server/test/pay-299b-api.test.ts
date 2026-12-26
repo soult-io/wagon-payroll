@@ -62,6 +62,12 @@ const ON_FILE = [
   ],
 ] as const;
 const other = { typed_wrong: "not_on_file", not_on_file: "typed_wrong" } as const;
+/** PAY-304 item 3: a new name or address is asked about too (pay-304g-ask.test.ts). */
+const SAME = { name: false, address: false };
+const BOTH = { name: true, address: true };
+const because = (revision: number, reasons: object) => ({
+  employerChange: { revision, ...reasons },
+});
 
 describe("GET", () => {
   it.each(ON_FILE)("%s on file: einStatus", async (_n, value, einStatus, _r, mask) => {
@@ -102,7 +108,7 @@ describe("PUT: a changed number after a W-2 of an open year was given out", () =
       await given();
       await storeCompanyEin(env, value());
       const before = await everything(env);
-      const body = { legalName: "Renamed Corp", address: ADDRESS_NEW, ein: EIN_B };
+      const body = { address: ADDRESS_OLD, ein: EIN_B };
       for (const wrong of [{}, { einChangeReason: other[reason] }]) {
         const res = await put(env, { ...body, ...wrong });
         expect([wrong, res.statusCode, res.json()]).toEqual([
@@ -116,13 +122,16 @@ describe("PUT: a changed number after a W-2 of an open year was given out", () =
       const res = await put(env, { ...body, einChangeReason: reason });
       const company = {
         id: env.companyId,
-        legalName: "Renamed Corp",
+        legalName: NAME,
         einMasked: "••••0002",
-        address: ADDRESS_NEW,
+        address: ADDRESS_OLD,
         einStatus: "readable", // read after the save (ruling 9)
         w2sGiven: GIVEN_2026,
       };
-      expect([res.statusCode, res.json()]).toEqual([200, { company, einChanged: true }]);
+      expect([res.statusCode, res.json()]).toEqual([
+        200,
+        { company, einChanged: true, employerChanged: SAME },
+      ]);
       expect(await getCompany(env)).toEqual(company);
     },
   );
@@ -157,7 +166,7 @@ describe("PUT: a changed number after a W-2 of an open year was given out", () =
     await env.t.pglite.exec("UPDATE company SET w2_contact_address = NULL");
     const sent = async () => (await mails(env, onl.userId, "w2_contact_changed")).length;
     const n = await sent();
-    const body = { ein: EIN_B, address: ADDRESS_NEW };
+    const body = { ein: EIN_B, address: ADDRESS_NEW, ...because(0, { address: "changed" }) };
     expect((await put(env, body)).statusCode).toBe(409);
     expect(await sent()).toBe(n);
     const ok = await put(env, { ...body, einChangeReason: "typed_wrong" });
@@ -239,7 +248,11 @@ describe("PUT: no reason is needed", () => {
   it("only the name and the address are saved: einChanged is false", async () => {
     await given();
     const ct = await companyEin(env);
-    const res = await put(env, { legalName: "Renamed Corp", address: ADDRESS_NEW });
+    const res = await put(env, {
+      legalName: "Renamed Corp",
+      address: ADDRESS_NEW,
+      ...because(0, { name: "changed", address: "changed" }),
+    });
     expect([res.statusCode, res.json()]).toEqual([
       200,
       {
@@ -252,6 +265,7 @@ describe("PUT: no reason is needed", () => {
           w2sGiven: GIVEN_2026,
         },
         einChanged: false,
+        employerChanged: BOTH,
       },
     ]);
     expect(await companyEin(env)).toBe(ct);
@@ -337,11 +351,20 @@ describe("the audit event", () => {
 
   it("the same EIN, or none sent: the event does not mention the EIN", async () => {
     await given();
-    await put(env, { ein: EIN_A, legalName: "Renamed Corp" });
-    await put(env, { address: ADDRESS_NEW });
+    const [name, address] = [{ name: "changed" }, { address: "changed" }];
+    await put(env, { ein: EIN_A, legalName: "Renamed Corp", ...because(0, name) });
+    const { rows } = await env.t.pglite.query<{ id: number }>(
+      "SELECT max(id)::int AS id FROM audit_events",
+    );
+    await put(env, {
+      legalName: "Renamed Corp",
+      address: ADDRESS_NEW,
+      ...because(rows[0]?.id as number, address),
+    });
+    const renamed = { ...was, legalName: "Renamed Corp" };
     expect(await companyAudits(env)).toEqual([
-      event(was, { ...was, legalName: "Renamed Corp" }),
-      event({ ...was, legalName: "Renamed Corp" }, { ...was, address: ADDRESS_NEW }),
+      event(was, { ...renamed, employerChange: name }),
+      event(renamed, { ...renamed, address: ADDRESS_NEW, employerChange: address }),
     ]);
   });
 });

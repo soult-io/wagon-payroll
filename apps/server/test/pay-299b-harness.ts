@@ -20,8 +20,9 @@
  *
  * Every change here goes through the real routes. The clock is faked for the
  * app only, so a trigger pins the created_at that the database fills in for
- * w2_eins and audit_events to the faked clock; a created_at the app sets
- * itself is kept.
+ * w2_eins and audit_events to the faked clock: now(), or the later
+ * clock_timestamp() of a profile save (PAY-304 item 3, ruling 42). A
+ * created_at the app sets itself is kept.
  */
 
 import { expect, vi } from "vitest";
@@ -50,7 +51,7 @@ export async function boot299b(logs: string[] = []): Promise<Env222> {
     INSERT INTO pay299b_clock VALUES (now());
     CREATE FUNCTION pay299b_at() RETURNS trigger AS $$
     BEGIN
-      IF NEW.created_at = now() THEN
+      IF NEW.created_at BETWEEN now() AND clock_timestamp() THEN
         NEW.created_at := (SELECT c.now FROM pay299b_clock c LIMIT 1);
       END IF;
       RETURN NEW;
@@ -69,9 +70,27 @@ export async function reset299b(env: Env222): Promise<void> {
     NAME,
     JSON.stringify(ADDRESS_OLD),
   ]);
-  await env.t.pglite.exec("DELETE FROM audit_events");
+  // Not DELETE: company.update rows are append-only (PAY-304 item 3, ruling 48).
+  await env.t.pglite.exec("TRUNCATE audit_events");
   await syncClock(env);
 }
+
+/**
+ * Change the audit log as no app path can (ruling 48): rows lost, or written
+ * by another release. Every trigger of the table is off meanwhile.
+ */
+export async function pastTheGuard(env: Env222, fn: () => Promise<unknown>): Promise<void> {
+  await env.t.pglite.exec("ALTER TABLE audit_events DISABLE TRIGGER USER");
+  try {
+    await fn();
+  } finally {
+    await env.t.pglite.exec("ALTER TABLE audit_events ENABLE TRIGGER USER");
+  }
+}
+export const loseSaves = (env: Env222): Promise<void> =>
+  pastTheGuard(env, () =>
+    env.t.pglite.exec("DELETE FROM audit_events WHERE action = 'company.update'"),
+  );
 
 async function syncClock(env: Env222): Promise<void> {
   await env.t.pglite.query("UPDATE pay299b_clock SET now = $1", [new Date().toISOString()]);

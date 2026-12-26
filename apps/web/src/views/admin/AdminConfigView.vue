@@ -29,19 +29,30 @@ import {
   adminSettingsApi,
   type Address,
   type CompanyProfile,
+  type CompanySaved,
   type PaySchedule,
   type StateTaxConfigRow,
   type W2ContactAdmin,
 } from "../../lib/api";
 import {
+  ADDRESS_INCOMPLETE_TEXT,
+  type AskedInWindow,
+  COMPANY_PROFILE_HELP,
+  companyNotSavedText,
+  type CompanyQuestions,
+  companyRefusal,
+  companySaveToasts,
+  type DialogClosed,
+  einQuestions,
+  type ProfilePart,
+} from "../../lib/company-change-copy";
+import {
   type CompanyPayload,
   EIN_UNSURE_RELOAD_TEXT,
   EIN_UNSURE_TEXT,
-  type EinState,
   einHelp,
   einNotSavedText,
   einRefusal,
-  einSaveToasts,
   hasOtherEdits,
 } from "../../lib/ein-copy";
 import { useNotify } from "../../composables/useNotify";
@@ -479,6 +490,15 @@ const companyForm = ref({
   ein: "",
 });
 
+const addressFields = ({ address }: CompanyProfile) => ({
+  line1: address?.line1 ?? "",
+  line2: address?.line2 ?? "",
+  city: address?.city ?? "",
+  state: address?.state ?? "",
+  zip: address?.zip ?? "",
+  country: address?.country ?? "US",
+});
+
 /** Counts up at each save and when the page is left: an older answer is dropped. */
 let companyTurn = 0;
 
@@ -494,16 +514,7 @@ async function loadCompany({ keepForm = false } = {}): Promise<boolean> {
     if (turn !== companyTurn) return true;
     company.value = c;
     if (keepForm) return true;
-    companyForm.value = {
-      legalName: c.legalName,
-      line1: c.address?.line1 ?? "",
-      line2: c.address?.line2 ?? "",
-      city: c.address?.city ?? "",
-      state: c.address?.state ?? "",
-      zip: c.address?.zip ?? "",
-      country: c.address?.country ?? "ES",
-      ein: "",
-    };
+    companyForm.value = { legalName: c.legalName, ...addressFields(c), ein: "" };
     return true;
   } catch (err) {
     if (turn !== companyTurn) return true;
@@ -544,14 +555,21 @@ async function saveCompany() {
   }
 }
 
-// PAY-299: the server refuses a changed EIN when W-2s were already given out;
-// the dialog asks why and sends the same payload again with the reason.
-const einAsk = ref<{ state: EinState; payload: CompanyPayload } | null>(null);
+// PAY-299, PAY-304: the server refuses a changed EIN, name or address when W-2s
+// were already given out; the dialog asks why and sends the same payload again
+// with the reasons.
+const einAsk = ref<{ questions: CompanyQuestions; payload: CompanyPayload } | null>(null);
 const einDialogVisible = ref(false);
 /** Shown under the Save button after the dialog closed without saving. */
 const companyNote = ref("");
 const saveCompanyButton = ref<{ $el: HTMLElement } | null>(null);
 const stateNumbers = ref<{ load: () => Promise<void> } | null>(null);
+/** The last save was refused because the address was not complete. */
+const addressRefused = ref(false);
+const addressErrorBox = ref<HTMLElement | null>(null);
+
+/** `aria-invalid` of an address field that has to be filled in. */
+const emptyField = (value: string) => (addressRefused.value && !value.trim() ? true : undefined);
 
 const einHelpTexts = computed(() =>
   company.value ? einHelp(company.value.einStatus, company.value.einMasked) : [],
@@ -568,58 +586,92 @@ watch(
 async function putCompany(payload: CompanyPayload) {
   const turn = ++companyTurn;
   companyNote.value = "";
-  const before = company.value;
+  addressRefused.value = false;
   try {
-    const { company: saved, einChanged } = await adminSettingsApi.putCompany(payload);
-    companySaved(saved, {
-      before: before ?? saved,
-      einTyped: payload.ein !== undefined,
-      einChanged,
-      fromDialog: false,
-    });
+    companySaved(await adminSettingsApi.putCompany(payload), payload, null);
   } catch (err) {
-    const refusal = err instanceof ApiError ? einRefusal(err) : null;
-    if (!refusal) {
-      notify.error(err, "Could not save company profile");
-      return;
-    }
-    // The page was left: no dialog can open.
-    if (turn !== companyTurn) {
-      notify.error(new Error("Nothing was saved."), "Could not save company profile");
-      return;
-    }
-    einAsk.value = { state: refusal, payload };
-    einDialogVisible.value = true;
+    await companyRefused(err, payload, turn);
   }
 }
 
-function companySaved(
-  saved: CompanyProfile,
-  save: Omit<Parameters<typeof einSaveToasts>[0], "after">,
-) {
+async function companyRefused(err: unknown, payload: CompanyPayload, turn: number) {
+  const known = err instanceof ApiError ? err : null;
+  const questions = known && (einQuestions(einRefusal(known)) ?? companyRefusal(known));
+  const incomplete = known?.code === "company_address_incomplete";
+  if (!questions && !incomplete) {
+    notify.error(err, "Could not save company profile");
+    return;
+  }
+  // The page was left: no dialog can open.
+  if (turn !== companyTurn) {
+    notify.error(new Error("Nothing was saved."), "Could not save company profile");
+    return;
+  }
+  if (questions) {
+    einAsk.value = { questions, payload };
+    einDialogVisible.value = true;
+    return;
+  }
+  addressRefused.value = true;
+  await nextTick();
+  addressErrorBox.value?.focus();
+}
+
+/** `asked`: what the dialog asked and the answers; null when it wasn't needed. */
+function companySaved(result: CompanySaved, payload: CompanyPayload, asked: AskedInWindow | null) {
+  const { company: saved, einChanged, employerChanged } = result;
+  const { einStatus } = company.value ?? saved;
+  const before = {
+    einStatus: asked?.questions.ein?.status ?? einStatus,
+    w2sGiven: saved.w2sGiven,
+  };
+  const einTyped = payload.ein !== undefined;
   company.value = saved;
   companyForm.value.ein = "";
-  for (const t of einSaveToasts({ ...save, after: saved })) notify[t.type](t.summary, t.detail);
-  if (save.einTyped) void stateNumbers.value?.load();
+  const toasts = companySaveToasts({
+    before,
+    after: saved,
+    einTyped,
+    einChanged,
+    employerChanged,
+    asked,
+  });
+  for (const t of toasts) notify[t.type](t.summary, t.detail);
+  if (einTyped) void stateNumbers.value?.load();
 }
 
-function onEinSaved(result: { company: CompanyProfile; einChanged: boolean; before: EinState }) {
-  const { company: saved, einChanged, before } = result;
-  companySaved(saved, { before, einTyped: true, einChanged, fromDialog: true });
-}
-
-async function onEinNotSaved(how: { closedWith: "cancel" | "keep"; unsure: boolean }) {
+function onDialogSaved({ questions, answers, ...result }: CompanySaved & AskedInWindow) {
   const payload = einAsk.value?.payload;
-  if (how.closedWith === "keep") companyForm.value.ein = "";
+  if (payload) companySaved(result, payload, { questions, answers });
+}
+
+/** Put the name or address on file back into the form. */
+function putBack(parts: ProfilePart[], onFile: CompanyProfile) {
+  Object.assign(companyForm.value, {
+    ...(parts.includes("name") ? { legalName: onFile.legalName } : {}),
+    ...(parts.includes("address") ? addressFields(onFile) : {}),
+  });
+}
+
+async function onDialogClosed(how: DialogClosed) {
+  const payload = einAsk.value?.payload;
+  if (how.closedWith === "keep" && how.drop.includes("ein")) companyForm.value.ein = "";
   // Another admin, or a save without an answer, may have changed what is on file.
   const turn = companyTurn;
   const fresh = await loadCompany({ keepForm: true });
-  if (turn !== companyTurn) return;
+  if (turn !== companyTurn || !payload) return;
+  if (company.value) putBack(how.drop, company.value);
   // The form watcher clears the note; let it run first.
   await nextTick();
-  const otherEdits = !!payload && !!company.value && hasOtherEdits(payload, company.value);
-  const unsure = fresh ? EIN_UNSURE_TEXT : EIN_UNSURE_RELOAD_TEXT;
-  companyNote.value = how.unsure ? unsure : einNotSavedText(how.closedWith, otherEdits);
+  companyNote.value = how.einOnly
+    ? einNote(how, payload, fresh)
+    : companyNotSavedText(how, payload, fresh ? company.value : null);
+}
+
+function einNote({ closedWith, unsure }: DialogClosed, payload: CompanyPayload, fresh: boolean) {
+  if (unsure) return fresh ? EIN_UNSURE_TEXT : EIN_UNSURE_RELOAD_TEXT;
+  const otherEdits = !!company.value && hasOtherEdits(payload, company.value);
+  return einNotSavedText(closedWith === "keep" ? "keep" : "cancel", otherEdits);
 }
 
 /** The payload, with the typed EIN in it, goes when the dialog does. */
@@ -990,6 +1042,7 @@ onMounted(() => {
             <h3>Company profile</h3>
             <Skeleton v-if="companyLoading" height="10rem" />
             <template v-else>
+              <p class="muted small" style="margin: 0">{{ COMPANY_PROFILE_HELP }}</p>
               <div class="form-grid">
                 <div class="field">
                   <label for="legalName">Legal name</label>
@@ -1002,7 +1055,7 @@ onMounted(() => {
                 </div>
                 <div class="field">
                   <label for="cLine1">Address line 1</label>
-                  <InputText id="cLine1" v-model="companyForm.line1" />
+                  <InputText id="cLine1" v-model="companyForm.line1" :aria-invalid="emptyField(companyForm.line1)" :invalid="!!emptyField(companyForm.line1)" />
                 </div>
                 <div class="field">
                   <label for="cLine2">Address line 2</label>
@@ -1010,19 +1063,19 @@ onMounted(() => {
                 </div>
                 <div class="field">
                   <label for="cCity">City</label>
-                  <InputText id="cCity" v-model="companyForm.city" />
+                  <InputText id="cCity" v-model="companyForm.city" :aria-invalid="emptyField(companyForm.city)" :invalid="!!emptyField(companyForm.city)" />
                 </div>
                 <div class="field">
                   <label for="cState">State/Province</label>
-                  <InputText id="cState" v-model="companyForm.state" />
+                  <InputText id="cState" v-model="companyForm.state" :aria-invalid="emptyField(companyForm.state)" :invalid="!!emptyField(companyForm.state)" />
                 </div>
                 <div class="field">
                   <label for="cZip">ZIP/Postal code</label>
-                  <InputText id="cZip" v-model="companyForm.zip" />
+                  <InputText id="cZip" v-model="companyForm.zip" :aria-invalid="emptyField(companyForm.zip)" :invalid="!!emptyField(companyForm.zip)" />
                 </div>
                 <div class="field">
                   <label for="cCountry">Country</label>
-                  <InputText id="cCountry" v-model="companyForm.country" maxlength="2" />
+                  <InputText id="cCountry" v-model="companyForm.country" maxlength="2" :aria-invalid="emptyField(companyForm.country)" :invalid="!!emptyField(companyForm.country)" />
                 </div>
               </div>
               <div class="row" style="flex-wrap: wrap; gap: 0.75rem; align-items: center">
@@ -1032,7 +1085,10 @@ onMounted(() => {
                   The W-2 contact uses this address. Saving a change emails the new details to every employee who gets W-2s online.
                 </span>
               </div>
-              <div role="status">
+              <div v-if="addressRefused" ref="addressErrorBox" tabindex="-1" class="dark-message" data-testid="company-address-error">
+                <Message severity="error" :closable="false">{{ ADDRESS_INCOMPLETE_TEXT }}</Message>
+              </div>
+              <div role="status" class="dark-message">
                 <Message v-if="companyNote" severity="info" :closable="false">{{ companyNote }}</Message>
               </div>
             </template>
@@ -1130,10 +1186,10 @@ onMounted(() => {
           <EinChangeDialog
             v-if="einAsk"
             v-model:visible="einDialogVisible"
-            :state="einAsk.state"
+            :questions="einAsk.questions"
             :payload="einAsk.payload"
-            @saved="onEinSaved"
-            @closed="onEinNotSaved"
+            @saved="onDialogSaved"
+            @closed="onDialogClosed"
             @hidden="onEinDialogHidden"
           />
         </TabPanel>
@@ -1143,6 +1199,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* The theme's message colours are too pale for text this long. */
+.dark-message :deep(.p-message) {
+  color: var(--p-text-color);
+}
 .bracket-grid {
   width: 100%;
   border-collapse: collapse;

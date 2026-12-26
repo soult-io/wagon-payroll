@@ -13,9 +13,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env222 } from "./pay-222-harness.js";
 import { openFiling } from "./pay-222-p2-pr2-harness.js";
 import { beforeStatement } from "./pay-299-harness.js";
-import { beforeTransaction, filingId, postFile, put } from "./pay-299b-harness.js";
+import { beforeTransaction, filingId, loseSaves, postFile, put } from "./pay-299b-harness.js";
 import {
   BOX,
+  beforeCompanyLock,
   boot304e,
   change,
   changedMails,
@@ -51,8 +52,8 @@ noAmountMoves(() => env);
 async function clean(): Promise<void> {
   await env.t.pglite.exec(`
     TRUNCATE w2_furnishings, w2_furnished_figures, email_outbox;
-    DELETE FROM app_settings WHERE key LIKE 'w2_%';
-    DELETE FROM audit_events WHERE action = 'company.update'`);
+    DELETE FROM app_settings WHERE key LIKE 'w2_%'`);
+  await loseSaves(env);
   await sqlBox(env, BOX.A);
 }
 
@@ -160,43 +161,6 @@ describe("against giving a W-2 out", () => {
 });
 
 describe("against marking the year filed on January 8", () => {
-  type Query = (text: string, params?: unknown[]) => Promise<unknown>;
-  type Client = { query: Query };
-  /** `other` runs just before the first statement that locks the company row. */
-  async function beforeCompanyLock<T>(
-    other: (q: Query) => Promise<void>,
-    fn: () => Promise<T>,
-  ): Promise<{ result: T; ran: boolean }> {
-    const pg = env.t.pglite as unknown as {
-      transaction: (cb: (c: Client) => Promise<unknown>) => Promise<unknown>;
-    };
-    const orig = pg.transaction;
-    let ran = false;
-    const hooked = (client: Client) =>
-      new Proxy(client, {
-        get(target, prop) {
-          const v = Reflect.get(target, prop) as unknown;
-          if (typeof v !== "function") return v;
-          const bound = (v as (...a: unknown[]) => Promise<unknown>).bind(target);
-          if (prop !== "query") return bound;
-          return async (...args: unknown[]) => {
-            const text = String(args[0]).toLowerCase().replaceAll('"', "");
-            if (!ran && /from company\b[\s\S]*for (share|update)/.test(text)) {
-              ran = true;
-              await other(bound as Query);
-            }
-            return bound(...args);
-          };
-        },
-      });
-    pg.transaction = (cb) => orig.call(pg, (client) => cb(hooked(client)));
-    try {
-      return { result: await fn(), ran };
-    } finally {
-      pg.transaction = orig;
-    }
-  }
-
   const cases = (
     [
       ["a move", { address: "changed" }],
@@ -245,6 +209,7 @@ describe("against marking the year filed on January 8", () => {
     async (c) => {
       const { pat, id, worksheetHash } = await setUp();
       const { result, ran } = await beforeCompanyLock(
+        env,
         (q) => save(env, "B", c.reasons, q),
         () => postFile(env, id, c.on, worksheetHash),
       );
