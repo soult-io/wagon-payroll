@@ -71,10 +71,16 @@ export function employerNote(rows: readonly Row[], filed: boolean): EmployerNote
   return { intro: INTRO, alreadyFiled: filed ? null : ALREADY_FILED, items: [RIGHT, wrong] };
 }
 
-/** Above the W-2s of a filed year when a row has `employerCorrectionOwed` and isn't blocked. */
+/** Above the W-2s of a filed year when a row has `employerCorrectionOwed` on paper and isn't blocked. */
 export const FILED_CORRECTION_TEXT = [
-  "Some employees still need a corrected W-2 with the right business name or address. They're marked \"Corrected copy needed\" below. We don't send it after you've marked the W-2s as filed. Print it, give it to the employee now, and select Mark given on paper.",
+  'Some employees still need a paper copy of a corrected W-2 with the right business name or address. They\'re marked "Corrected copy needed" below. Print it, give it to the employee now, and select Mark given on paper.',
   "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, don't use this copy. The employee needs a Form W-2c instead, which this app doesn't make.",
+];
+
+/** The same for the rows owed online: the daily job posts the corrected W-2. */
+export const FILED_CORRECTION_ONLINE_TEXT = [
+  "Some employees will get a corrected W-2 online with the right business name or address. We usually post it by the next morning and email them.",
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
 ];
 
 /** The same for the rows with `employerCorrectionBlocked`; null when there is none. */

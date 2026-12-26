@@ -115,6 +115,7 @@ import {
   blockedCorrectionText,
   EMPLOYER_CHECK_TAG,
   employerNote,
+  FILED_CORRECTION_ONLINE_TEXT,
   FILED_CORRECTION_TEXT,
   MARK_FILED_EMPLOYER_TEXT,
   w3EmployerNotKnownText,
@@ -380,11 +381,17 @@ const supportIds = computed(
 );
 /** PAY-206: still owed the corrected copy on paper. */
 const isOwedOnPaper = (r: W2FiguresRow): boolean =>
-  r.correctionToFurnish && (!r.consented || r.employerCorrectionOwed === true) && !isForSupport(r);
+  r.correctionToFurnish && !r.consented && !isForSupport(r);
 const paperCorrectionRows = computed(() => w2Rows.value.filter(isOwedOnPaper));
 /** PAY-304: some of them for the business name or address, in a filed year. */
 const filedCorrectionOwed = computed(() =>
   paperCorrectionRows.value.some((r) => r.employerCorrectionOwed),
+);
+/** PAY-304: the same, owed online and not posted yet. */
+const filedCorrectionOnline = computed(() =>
+  w2Rows.value.some(
+    (r) => r.employerCorrectionOwed && r.correctionToFurnish && r.consented && !isForSupport(r),
+  ),
 );
 const filedCorrectionBlocked = computed(() =>
   blockedCorrectionText(
@@ -1549,6 +1556,19 @@ onMounted(async () => {
             data-testid="w2-filed-correction-owed"
           >
             <p v-for="text in FILED_CORRECTION_TEXT" :key="text" class="identity-note">{{ text }}</p>
+          </Message>
+          <Message
+            v-if="filedCorrectionOnline"
+            class="dark-text"
+            severity="info"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-correction-online"
+          >
+            <p v-for="text in FILED_CORRECTION_ONLINE_TEXT" :key="text" class="identity-note">
+              {{ text }}
+            </p>
           </Message>
           <Message
             v-if="filedCorrectionBlocked"

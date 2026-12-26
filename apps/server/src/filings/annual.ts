@@ -2057,9 +2057,8 @@ async function sendOneW2AvailableNotice(
 /**
  * Records that this recipient is being told, or false when they already
  * were. A consented recipient is furnished the current figures
- * (portal_notice; false when the latest row already carries them, or when a
- * filed year owes them a corrected copy for box c, which goes out on paper
- * only: PAY-304, ruling 74). Round 3
+ * (portal_notice; false when the latest row already carries them, or when it
+ * may not match what was filed: PAY-304, recordFurnishing). Round 3
  * R2: a paper recipient has no furnishing row to dedupe on, so the outbox
  * marker is the record that they already got the year's notice.
  */

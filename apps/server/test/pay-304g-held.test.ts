@@ -3,7 +3,8 @@
  * company name is decided from the W-2 the employee HOLDS, the last one
  * delivered (ruling 68). An older W-2 with another amount or EIN, already
  * replaced, changes nothing. What follows from it is as before: rulings 43,
- * 56 to 58, 66 and 67. And the time of the filing's own event (ruling 69).
+ * 56 to 58, 66 and 67; the daily job posts it to someone online (ruling 80).
+ * And the time of the filing's own event (ruling 69).
  * Amounts changed after the filing: pay-304g-held-changed.test.ts.
  *
  * Published method: pay-304e-harness.ts (2026 General Instructions for Forms
@@ -148,6 +149,14 @@ async function owedUntilGiven(p: Person, want: string, o: Look = {}): Promise<vo
   expect([p.name, await prints(env, "packet", p, o)]).toEqual([p.name, want]);
 }
 
+/** Ruling 80: the next daily job posts one corrected copy with one mail, and the one after it nothing. */
+async function postedOnce(p: Person): Promise<void> {
+  const [n, mails] = [await posted(p), await mailsTo(p)];
+  await daily(env);
+  expect([p.name, await posted(p), await mailsTo(p)]).toEqual([p.name, n + 1, mails + 1]);
+  await jobsSendNothing([p]);
+}
+
 describe("ruling 68: an amount was corrected and delivered, then the name called wrong and N filed", () => {
   async function setUp(): Promise<[Person, Person]> {
     const people = await amountDelivered();
@@ -170,39 +179,29 @@ describe("ruling 68: an amount was corrected and delivered, then the name called
     ]); // for the admin, without the word CORRECTED
   });
 
-  it("online: owed on paper; no job, no mail; off the list once marked as given", async () => {
-    const [olga] = await setUp();
-    await jobsSendNothing([olga]);
-    await owedUntilGiven(olga, "N CORRECTED");
-    await jobsSendNothing([olga]);
-    expect(await row(olga)).toEqual(SETTLED);
-  });
-
-  it("online, their own download: the W-2 they hold until the paper copy is marked as given, then the corrected one (ruling 66)", async () => {
+  it("online: owed until the job posts it, once; the download shows the W-2 they hold until then, and the corrected one after it (rulings 66 and 80)", async () => {
     const [olga] = await setUp();
     const mails = await mailsTo(olga);
-    await daily(env);
     expect(await prints(env, "download", olga)).toBe("A CORRECTED");
     expect(await row(olga)).toEqual(OWED); // looking at it settles nothing
     expect(await prints(env, "packet", olga)).toBe("N CORRECTED");
-    expect(await prints(env, "download", olga)).toBe("A CORRECTED"); // printed, not handed over
-    await daily(env);
+    expect(await prints(env, "download", olga)).toBe("A CORRECTED"); // printed, not posted
     expect([await row(olga), await posted(olga), await mailsTo(olga)]).toEqual([OWED, 2, mails]);
-    await givePaper(env, olga.employeeId);
+    await postedOnce(olga);
+    expect(await row(olga)).toEqual(SETTLED);
     expect(await prints(env, "download", olga)).toBe("N CORRECTED");
     expect([
       await prints(env, "my version 1", olga),
       await prints(env, "my version 2", olga),
     ]).toEqual(["old A", "A CORRECTED"]);
     await daily(env);
-    expect([await row(olga), await posted(olga), await mailsTo(olga)]).toEqual([SETTLED, 2, mails]);
+    expect([await row(olga), await posted(olga)]).toEqual([SETTLED, 3]);
   });
 
-  it("a former employee: owed; the download shows the W-2 they hold until the paper copy is marked as given, then it is not available (ruling 67)", async () => {
+  it("a former employee: owed; the download shows the W-2 they hold; marked as given before the daily job, it is not available (ruling 67)", async () => {
     const [olga] = await setUp();
     await goTo(env, day(13));
     await leaves(olga);
-    await jobsSendNothing([olga]);
     expect(await row(olga)).toEqual(OWED);
     const had = await methods(olga);
     expect(await prints(env, "download", olga)).toBe("A CORRECTED");
@@ -227,10 +226,15 @@ describe("ruling 68: the same corrected W-2 also fixes something else that was w
     await goTo(env, day(8));
     await savePage(env, "N", WRONG, { ein: EIN_B, einChangeReason: "typed_wrong" });
     await filed();
-    await jobsSendNothing(people);
     const box15 = { NY: digits(EIN_B) }; // New York's number is the EIN
+    const [olga, pat] = people;
+    expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
+    await postedOnce(olga);
+    expect(await row(olga)).toEqual(SETTLED);
+    const now = { ...olga, printed: box15 };
+    expect(await prints(env, "download", now, { ein: EIN_B })).toBe("N CORRECTED");
+    await owedUntilGiven({ ...pat, printed: box15 }, "N CORRECTED", { ein: EIN_B });
     for (const p of people) {
-      await owedUntilGiven({ ...p, printed: box15 }, "N CORRECTED", { ein: EIN_B });
       expect([p.name, await prints(env, "version 1", p, { ein: EIN_A })]).toEqual([p.name, "A"]);
     }
     expect(await w3Prints(env, box15, { ein: EIN_B })).toBe("N");
@@ -246,10 +250,14 @@ describe("ruling 68: the same corrected W-2 also fixes something else that was w
     await savePage(env, "N", WRONG);
     if (!first) await wagesOf(people);
     await filed();
-    await jobsSendNothing(people);
-    expect(await prints(env, "download", people[0])).toBe("old A");
+    const [olga, pat] = people;
+    expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
+    expect(await prints(env, "download", olga)).toBe("old A");
+    await postedOnce(olga);
+    expect(await row(olga)).toEqual(SETTLED);
+    expect(await prints(env, "download", olga)).toBe("N CORRECTED");
+    await owedUntilGiven(pat, "N CORRECTED");
     for (const p of people) {
-      await owedUntilGiven(p, "N CORRECTED");
       expect([p.name, await prints(env, "version 1", p)]).toEqual([p.name, "old A"]);
     }
     expect(await w3Prints(env)).toBe("N");

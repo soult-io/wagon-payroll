@@ -1,8 +1,10 @@
 /**
  * PAY-304 item 3, PR 2 — a former employee in a filed year who is owed a
  * corrected copy for the company name or address (ruling 67, and where it
- * meets ruling 66). Until the paper copy is marked as given, their own
- * download shows the last copy they were given. After it, the PAY-217 rule
+ * meets ruling 66). Until a corrected copy is out, their own download shows the
+ * last copy they were given. The daily job posts the corrected one online too,
+ * once, and it stays owed on paper (ruling 80). When the paper copy is marked
+ * as given before that, the PAY-217 rule
  * stays: 409 w2_not_available, and the versions given online open until their
  * access ends. A current employee, who then sees the corrected copy:
  * pay-304g-filed.test.ts, "ruling 66".
@@ -140,19 +142,32 @@ describe.each(CASES)("ruling 67, a former employee; %s", (_n, { saves, had, post
   }
   const every = had.map(() => true);
 
-  it("before the paper copy is marked as given: the download shows the copy they were given, and nothing new counts as posted", async () => {
+  it("before the daily job: the download shows the copy they were given, and nothing new counts as posted; then the corrected one is posted once, and is still owed on paper", async () => {
     const olga = await owedAndGone();
     const mails = await changedMails(env, olga);
-    await daily(env);
     expect(await prints(env, "download", olga)).toBe(last);
     expect(await prints(env, "packet", olga)).toBe(asFiled);
     expect(await prints(env, "download", olga)).toBe(last); // printed, not handed over
     await versionsOpen(olga);
-    await daily(env);
     expect(await mine(olga)).toEqual({ main: true, versions: every, through: "2027-10-15" });
     expect(await online(olga)).toEqual(posted);
     expect(await changedMails(env, olga)).toBe(mails);
     expect((await listed(env, olga)).owed).toBe(true); // looking at it settles nothing
+
+    await daily(env);
+    await daily(env);
+    expect(await online(olga)).toEqual([...posted, `portal_notice ${asFiled}`]);
+    expect(await changedMails(env, olga)).toBe(mails + 1);
+    expect(await prints(env, "download", olga)).toBe(asFiled);
+    await versionsOpen(olga);
+    expect(await mine(olga)).toEqual({
+      main: true,
+      versions: [...every, true],
+      through: "2027-10-15",
+    });
+    expect((await listed(env, olga)).owed).toBe(true);
+    await givePaper(env, olga.employeeId);
+    expect((await listed(env, olga)).owed).toBe(false);
   });
 
   it("after it is marked as given: not available, and the versions they were given online still open", async () => {

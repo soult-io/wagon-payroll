@@ -52,6 +52,7 @@ import type { Db } from "../db.js";
 import { appTz, localDayStart } from "../payroll/run-dates.js";
 import { worksheetHash } from "./shared.js";
 import { type W2BoxesCents, W2BlockedError } from "./w2-boxes.js";
+import { electronicW2Channel } from "./w2-consent.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
 
 /** How a W-2 reached (or could reach) the employee. */
@@ -361,12 +362,16 @@ function offChannelDelivered(
  * first W-2 counts however it was given; a corrected one only once posted before
  * `until` or handed over, as in offChannelDelivered. "online": what they keep
  * online, where every corrected copy they could get counts, but not a print.
+ * "posted": on the electronic channel, where only a posting corrects a W-2.
  */
 export function heldCopy<R extends FurnishingRef & { corrected: boolean }>(
   rows: readonly R[],
-  until: Date | null | "online",
+  until: Date | null | "online" | "posted",
 ): R | null {
-  const counts = (r: R) => (until === "online" ? r.method !== "admin_print" : isDelivery(r, until));
+  const counts = (r: R) => {
+    if (until === "online") return r.method !== "admin_print";
+    return until === "posted" ? r.method === "portal_notice" : isDelivery(r, until);
+  };
   return latestRow(rows.filter((r) => !r.corrected || counts(r)));
 }
 
@@ -710,13 +715,27 @@ export function givenAt(
   return { from: first?.method === "backfill" ? january : to, to };
 }
 
+/** What box c of the W-2 an employee holds means in a filed year. */
+interface HeldVerdict {
+  /**
+   * True: it was called wrong in time, so the corrected one is owed, whatever
+   * else it fixes. False: nothing is owed for box c, because it differs from the
+   * W-2 of now in box c alone, or is that W-2. null: box c isn't what decides.
+   */
+  owed: boolean | null;
+  /** Ruling 79: not the W-2 of now, and called wrong too late (CopyEmployer.wrongSinceFiled). */
+  wrongSince: boolean;
+  /**
+   * Ruling 80: on the electronic channel, and the one posted last was called
+   * wrong in time: the corrected one is still to be posted, also when they have
+   * it on paper.
+   */
+  toPost: boolean;
+}
+
 /**
  * PAY-304 (ruling 68): what a filed year owes for box c, decided from the W-2
- * each employee holds; one it replaced says nothing. True: the held one was
- * called wrong in time, so the corrected one is owed, whatever else it fixes.
- * False: nothing is owed for box c, because the held one differs from the W-2 of
- * now in box c alone, or is that W-2. No entry: box c isn't what decides.
- * `cutoffs`: when an employee left the electronic channel (offChannelCutoff).
+ * each employee holds; one it replaced says nothing. No entry: they hold none.
  */
 async function correctedForEmployer(
   db: Pick<Db, "select">,
@@ -724,45 +743,57 @@ async function correctedForEmployer(
   current: readonly (CopyFigures & { employeeId: number })[],
   given: ReadonlyMap<number, readonly FurnishingRow[]>,
   employer: YearEmployer,
-  cutoffs: ReadonlyMap<number, Date>,
-): Promise<Map<number, boolean>> {
-  const frozen = await frozenOfYear(db, taxYear, [...given.keys()]);
-  const out = new Map<number, boolean>();
+): Promise<Map<number, HeldVerdict>> {
+  const ids = [...given.keys()];
+  const frozen = await frozenOfYear(db, taxYear, ids);
+  const electronic = await electronicW2Channel(db, ids, taxYear);
+  const cutoffs = await offChannelCutoffs(db, ids, appTz());
+  const out = new Map<number, HeldVerdict>();
   for (const f of current) {
     const rows = given.get(f.employeeId) ?? [];
     const held = heldCopy(rows, cutoffs.get(f.employeeId) ?? null);
-    const owed = held && owedForEmployer(taxYear, f, held, rows, frozen, employer);
-    if (owed !== null) out.set(f.employeeId, owed);
+    if (held === null) continue;
+    const posted = electronic.has(f.employeeId) ? heldCopy(rows, "posted") : null;
+    const toPost = posted !== null && calledWrong(taxYear, posted, rows, frozen, employer);
+    out.set(f.employeeId, {
+      ...heldVerdict(taxYear, f, held, rows, frozen, employer),
+      toPost,
+    });
   }
   return out;
 }
 
-/** One entry of correctedForEmployer; null: none. */
-function owedForEmployer(
+/** One entry of correctedForEmployer. */
+function heldVerdict(
   taxYear: number,
   current: CopyFigures & { employeeId: number },
   held: FurnishingRow,
   rows: readonly FurnishingRow[],
   frozen: readonly FrozenRow[],
   employer: YearEmployer,
-): boolean | null {
+): Omit<HeldVerdict, "toPost"> {
   const { employeeId } = current;
   const boxesHash = copyHash(employeeId, taxYear, current);
   const now = current.inForce ? frozenOf(taxYear, { employeeId, boxesHash }, frozen) : current;
-  if (now === null) return null;
+  if (now === null) return { owed: null, wrongSince: false };
   const plain = (figures: W2HashFigures) =>
     w2FiguresHash(employeeId, taxYear, { ...figures, employer: undefined });
   const onlyEmployer = (r: FurnishingRow) => {
     const figures = r.boxesHash === boxesHash ? now : frozenOf(taxYear, r, frozen);
     return figures !== null && plain(figures) === plain(now);
   };
+  // A copy that was never frozen was given by a release that knew no box c in the figures.
+  const shown = frozenOf(taxYear, held, frozen) ?? {};
+  const { wrongSinceFiled } = employerOfCopy(employer, shown, givenAt(rows, taxYear, held));
   if (held.boxesHash !== boxesHash) {
-    if (calledWrong(taxYear, held, rows, frozen, employer)) return true;
-    return onlyEmployer(held) ? false : null;
+    if (calledWrong(taxYear, held, rows, frozen, employer))
+      return { owed: true, wrongSince: false };
+    return { owed: onlyEmployer(held) ? false : null, wrongSince: wrongSinceFiled };
   }
-  // They hold the W-2 of now. Without a wrong box c before it, other amounts keep their own rule.
-  const settled = rows.every(onlyEmployer) || wrongCopyGiven(taxYear, rows, frozen, employer);
-  return settled ? false : null;
+  // They hold the W-2 of now. Without a wrong box c, other amounts keep their own rule.
+  const settled =
+    wrongSinceFiled || rows.every(onlyEmployer) || wrongCopyGiven(taxYear, rows, frozen, employer);
+  return { owed: settled ? false : null, wrongSince: false };
 }
 
 /**
@@ -871,12 +902,26 @@ async function figuresAsFiled(
 }
 
 /**
- * What a filed year owes for box c (correctedForEmployer). "blocked": owed, but
- * a copy from the app may not match the W-2 as filed (ruling 72).
+ * What a filed year owes for box c (correctedForEmployer). "blocked": owed, or
+ * called wrong too late (ruling 79), but a copy from the app may not match the
+ * W-2 as filed (ruling 72).
  * "ein_not_recorded": owed, but nobody can say with which EIN it was filed
  * (ruling 59). "no": nothing for box c.
  */
 export type EmployerCorrection = "owed" | "blocked" | "ein_not_recorded" | "no";
+
+/** undefined: box c isn't what decides. */
+function correctionKind(
+  { owed, wrongSince, toPost }: HeldVerdict,
+  noEin: boolean,
+  matches: () => boolean,
+): EmployerCorrection | undefined {
+  const inQuestion = owed === true || wrongSince;
+  if (inQuestion && noEin && owed !== false) return "ein_not_recorded";
+  if (inQuestion && !noEin && !matches()) return "blocked";
+  if (owed || (toPost && !noEin && matches())) return "owed";
+  return owed === null ? undefined : "no";
+}
 
 /** The EmployerCorrection by employee once the year is filed; empty before. */
 export async function filedEmployerCorrections(
@@ -884,20 +929,24 @@ export async function filedEmployerCorrections(
   taxYear: number,
   figures: readonly (CopyFigures & { employeeId: number })[],
   rows: ReadonlyMap<number, readonly FurnishingRow[]>,
-  cutoffs: ReadonlyMap<number, Date>,
 ): Promise<Map<number, EmployerCorrection>> {
   const employer = await employerOnW2s(db, taxYear);
   if (employer.history.filing === null) return new Map();
-  const owed = await correctedForEmployer(db, taxYear, figures, rows, employer, cutoffs);
-  const anyOwed = [...owed.values()].includes(true);
-  const noEin = anyOwed && (await einNotRecorded(db, taxYear));
-  const filed = anyOwed && !noEin ? await figuresAsFiled(db, taxYear) : new Map();
-  const kind = (f: CopyFigures & { employeeId: number }): EmployerCorrection => {
-    if (!owed.get(f.employeeId)) return "no";
-    if (noEin) return "ein_not_recorded";
-    return matchesFiled(f.employeeId, taxYear, f, filed.get(f.employeeId)) ? "owed" : "blocked";
-  };
-  return new Map(figures.filter((f) => owed.has(f.employeeId)).map((f) => [f.employeeId, kind(f)]));
+  const verdicts = await correctedForEmployer(db, taxYear, figures, rows, employer);
+  const compares = [...verdicts.values()].some((v) => v.owed || v.wrongSince || v.toPost);
+  const noEin = compares && (await einNotRecorded(db, taxYear));
+  const filed = compares && !noEin ? await figuresAsFiled(db, taxYear) : new Map();
+  const out = new Map<number, EmployerCorrection>();
+  for (const f of figures) {
+    const verdict = verdicts.get(f.employeeId);
+    const kind =
+      verdict &&
+      correctionKind(verdict, noEin, () =>
+        matchesFiled(f.employeeId, taxYear, f, filed.get(f.employeeId)),
+      );
+    if (kind) out.set(f.employeeId, kind);
+  }
+  return out;
 }
 
 /** filedEmployerCorrections of one employee; undefined: box c isn't what decides. */
@@ -908,24 +957,23 @@ export async function employerCorrectionOf(
   rows: readonly FurnishingRow[],
 ): Promise<EmployerCorrection | undefined> {
   const { employeeId } = figures;
-  const cutoffs = await offChannelCutoffs(db, [employeeId], appTz());
   const given = new Map([[employeeId, rows]]);
-  return (await filedEmployerCorrections(db, taxYear, [figures], given, cutoffs)).get(employeeId);
+  return (await filedEmployerCorrections(db, taxYear, [figures], given)).get(employeeId);
 }
 
 /**
- * PAY-304 (rulings 72, 74 and 76): in a filed year a W-2 owed for box c goes out
- * on paper only, and not at all while it may not match the filing.
+ * PAY-304 (ruling 80): what a filed year posts as the corrected W-2: the one as
+ * filed, also when a copy in force shows a later box c. One that was already
+ * posted stays (ruling 77).
  */
-async function mayFurnish(
-  tx: Pick<Db, "select">,
-  row: { employeeId: number; taxYear: number; figures: CopyFigures; method: FurnishMethod },
-): Promise<boolean> {
-  const { employeeId, taxYear, figures, method } = row;
-  const rows = await furnishingRows(tx, employeeId, taxYear);
-  const owed = await employerCorrectionOf(tx, taxYear, { ...figures, employeeId }, rows);
-  if (owed === undefined || owed === "no") return true;
-  return owed === "owed" && (method === "admin_print" || method === "paper_handed");
+function asPosted(
+  { employeeId, taxYear, figures }: { employeeId: number; taxYear: number; figures: CopyFigures },
+  rows: readonly FurnishingRow[],
+): CopyFigures {
+  const posted = latestRow(rows, "portal_notice")?.boxesHash;
+  return posted === copyHash(employeeId, taxYear, figures)
+    ? figures
+    : { ...figures, inForce: undefined };
 }
 
 /** `current` with box c as on the given copy when that stands, so the two compare without it. */
@@ -1122,10 +1170,10 @@ export function givenCopyCheck(
  * read-then-insert cannot race. FrozenFiguresRaceError when an entered
  * state ID changed since the figures were read. PAY-222 part 2: a version in
  * force is already frozen (its number may be gone from the company's rows),
- * so only the furnishing row is written, with that version's hash. PAY-304:
- * every way of giving out a W-2 passes mayFurnish here. A posting it refuses
- * records nothing and returns false, so the caller sends no mail; anything else
- * is a W2BlockedError.
+ * so only the furnishing row is written, with that version's hash. PAY-304
+ * (rulings 72, 74 and 76): no W-2 that box c is in question for goes out of a
+ * filed year while it may not match the filing. A posting then records nothing
+ * and returns false, so the caller sends no mail; anything else is a W2BlockedError.
  */
 export async function recordFurnishing(
   tx: Pick<Db, "select" | "insert">,
@@ -1138,16 +1186,21 @@ export async function recordFurnishing(
     actorId: string | null;
   },
 ): Promise<boolean> {
-  if (!(await mayFurnish(tx, row))) {
+  const rows = await furnishingRows(tx, row.employeeId, row.taxYear);
+  const current = { ...row.figures, employeeId: row.employeeId };
+  const correction = await employerCorrectionOf(tx, row.taxYear, current, rows);
+  if (correction === "blocked" || correction === "ein_not_recorded") {
     if (row.method === "portal_notice") return false;
     throw new W2BlockedError([]);
   }
-  const boxesHash = copyHash(row.employeeId, row.taxYear, row.figures);
-  if (row.figures.inForce === undefined) {
+  const figures =
+    correction === "owed" && row.method === "portal_notice" ? asPosted(row, rows) : row.figures;
+  const boxesHash = copyHash(row.employeeId, row.taxYear, figures);
+  if (figures.inForce === undefined) {
     await freezeFigures(tx, {
       employeeId: row.employeeId,
       taxYear: row.taxYear,
-      figures: row.figures,
+      figures,
       boxesHash,
       source: "furnishing",
     });

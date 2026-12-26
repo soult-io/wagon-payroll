@@ -344,7 +344,7 @@ function whenYouSave(q: CompanyQuestions, o: Outcome, { filedYears }: Given): st
 
 /** `certain`: some corrected copy is made for sure. */
 const waitToFile = ({ one }: Given, certain: boolean): string =>
-  `${certain ? `Wait until ${one ? "the employee has the" : "everyone has their"} corrected copy` : "If anyone needs a corrected copy, wait until they have it"} before you mark the W-2s as filed in this app. After that, we don't send any more corrected copies. Your SSA due date stays the same.`;
+  `${certain ? `Wait until ${one ? "the employee has the" : "everyone has their"} corrected copy` : "If anyone needs a corrected copy, wait until they have it"} before you mark the W-2s as filed in this app. Your SSA due date stays the same.`;
 
 /** Whom to tell about a move or a new name; one item. */
 function whomToTell(q: CompanyQuestions, { wrong, right }: Outcome): string[] {
@@ -522,7 +522,7 @@ export function companyNotSavedText(
 // ----------------------------------------------------------- after a save
 
 const PUT_BACK = `Put the old name or address back and save. If we ask about that, choose "${RIGHT}". Then make your change again and choose the right answer.`;
-const WRONG_BY_MISTAKE = `Chose "${WRONG}" by mistake? Fix it now, before corrected W-2s go out overnight. ${PUT_BACK} If corrected W-2s have already gone out, contact support.`;
+const WRONG_BY_MISTAKE = `Chose "${WRONG}" by mistake? Fix it now, before corrected W-2s go out. ${PUT_BACK} If corrected W-2s have already gone out, contact support.`;
 const WRONG_ANSWER = `Chose the wrong answer? You can fix it until you mark the W-2s as filed. ${PUT_BACK}`;
 
 const SOME_OTHERS =

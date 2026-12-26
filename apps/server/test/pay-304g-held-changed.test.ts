@@ -175,6 +175,19 @@ async function owedUntilGiven(p: Person): Promise<void> {
   expect([p.name, await row(p)]).toEqual([p.name, SETTLED]);
 }
 
+/** Ruling 80: not blocked, so the next daily job posts one corrected copy with one mail. */
+async function postedOnce(p: Person): Promise<void> {
+  const [had, mails] = [await methods(p), await mailsTo(p)];
+  await daily(env);
+  expect([p.name, await methods(p), await mailsTo(p)]).toEqual([
+    p.name,
+    [...had, "portal_notice"],
+    mails + 1,
+  ]);
+  expect([p.name, await row(p)]).toEqual([p.name, SETTLED]);
+  await jobsSendNothing([p]);
+}
+
 describe("ruling 72: A was called wrong and N filed, then an amount changes", () => {
   amountsAgree();
 
@@ -223,10 +236,12 @@ describe("ruling 72: A was called wrong and N filed, then an amount changes", ()
       behind = null;
       await newBaseline(env);
     }
-    await jobsSendNothing(people);
-    expect(await prints(env, "download", people[0])).toBe(corrected ? "old A" : "A");
-    for (const p of people) await owedUntilGiven(p);
-    expect(await prints(env, "download", people[0])).toBe("N CORRECTED");
+    const [olga, pat] = people;
+    expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
+    expect(await prints(env, "download", olga)).toBe(corrected ? "old A" : "A");
+    await postedOnce(olga);
+    expect(await prints(env, "download", olga)).toBe("N CORRECTED");
+    await owedUntilGiven(pat);
   });
 
   it("only one employee's amounts changed: the other one isn't blocked, and gets the corrected copy", async () => {
@@ -252,10 +267,13 @@ describe("ruling 72: A was called wrong and N filed, then an amount changes", ()
         ALTER TABLE w2_filed_figures ENABLE TRIGGER USER;`);
       expect([await row(gone), await row(other)]).toEqual([BLOCKED, OWED]);
       await refusedForNow(gone);
+      const before = await methods(gone);
+      if (other.session) await postedOnce(other);
       await jobsSendNothing(people);
+      expect(await methods(gone)).toEqual(before);
       if (gone.session) expect(await prints(env, "download", gone)).toBe("A");
       expect(await row(gone)).toEqual(BLOCKED);
-      await owedUntilGiven(other);
+      if (!other.session) await owedUntilGiven(other);
     },
   );
 });

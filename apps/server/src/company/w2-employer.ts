@@ -369,6 +369,12 @@ export interface CopyEmployer {
    * part as filed was called wrong: that needs a Form W-2c, not a new W-2.
    */
   stands: boolean;
+  /**
+   * Ruling 79: a part of it, or of box c as filed, was called wrong too late for
+   * a corrected copy. That doesn't end `stands`, but the app then makes no new
+   * W-2 for it that may not match the filing.
+   */
+  wrongSinceFiled: boolean;
 }
 
 /**
@@ -389,11 +395,15 @@ export function employerOfCopy(
   at: GivenAt,
 ): CopyEmployer {
   const given = copyNotKnown(year, at) ? null : (employer ?? unmarkedEmployer(year, at.to));
-  if (given === null) return { shown: year.shown, known: false, stands: true };
-  const wrong =
-    !filedWrong(year) &&
-    PARTS.some(
-      (p) => !samePart(p, given, year.shown) && calledWrong(year.savesByFilingDate, p, given),
-    );
-  return { shown: given, known: true, stands: !wrong };
+  const wrongAsFiled = filedWrong(year);
+  if (given === null) {
+    const wrongSinceFiled = wrongAsFiled && !year.notKnown;
+    return { shown: year.shown, known: false, stands: true, wrongSinceFiled };
+  }
+  const wrongIn = (saves: readonly Save[]) =>
+    PARTS.some((p) => !samePart(p, given, year.shown) && calledWrong(saves, p, given));
+  const stands = wrongAsFiled || !wrongIn(year.savesByFilingDate);
+  const { filing, saves } = year.history;
+  const wrongSinceFiled = stands && filing !== null && (wrongAsFiled || wrongIn(saves));
+  return { shown: given, known: true, stands, wrongSinceFiled };
 }

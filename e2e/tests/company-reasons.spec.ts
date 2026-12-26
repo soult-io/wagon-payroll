@@ -71,16 +71,16 @@ const D1 =
 const D1_ONE =
   "If the employee gets their W-2 on paper, print the corrected copy and give or mail it to them. We don't mail paper W-2s.";
 const D2 =
-  "Wait until everyone has their corrected copy before you mark the W-2s as filed in this app. After that, we don't send any more corrected copies. Your SSA due date stays the same.";
+  "Wait until everyone has their corrected copy before you mark the W-2s as filed in this app. Your SSA due date stays the same.";
 const D2_ONE =
-  "Wait until the employee has the corrected copy before you mark the W-2s as filed in this app. After that, we don't send any more corrected copies. Your SSA due date stays the same.";
+  "Wait until the employee has the corrected copy before you mark the W-2s as filed in this app. Your SSA due date stays the same.";
 const D1_ANY =
   "If anyone needs a corrected copy on paper, print it and give or mail it to them. We don't mail paper W-2s.";
 const D1_ANY_ONE =
   "If the employee needs a corrected copy on paper, print it and give or mail it to them. We don't mail paper W-2s.";
 /** No corrected copy is certain. */
 const D2_ANY =
-  "If anyone needs a corrected copy, wait until they have it before you mark the W-2s as filed in this app. After that, we don't send any more corrected copies. Your SSA due date stays the same.";
+  "If anyone needs a corrected copy, wait until they have it before you mark the W-2s as filed in this app. Your SSA due date stays the same.";
 const D3 =
   "If you've already sent these W-2s to a state, ask that state whether it wants a correction.";
 const D4 = (years = "2026") =>
@@ -140,7 +140,7 @@ const S2B =
 const S2B_YEARS =
   'Some W-2s need a check. Open Tax filings. For each of 2025 and 2026, set the year and select the W-2/W-3 row. Look for "Check business name and address". Do this before you mark the W-2s as filed.';
 const S3 =
-  'Chose "It was wrong on the W-2s" by mistake? Fix it now, before corrected W-2s go out overnight. Put the old name or address back and save. If we ask about that, choose "It was right when I gave them out". Then make your change again and choose the right answer. If corrected W-2s have already gone out, contact support.';
+  'Chose "It was wrong on the W-2s" by mistake? Fix it now, before corrected W-2s go out. Put the old name or address back and save. If we ask about that, choose "It was right when I gave them out". Then make your change again and choose the right answer. If corrected W-2s have already gone out, contact support.';
 const S4 =
   'Chose the wrong answer? You can fix it until you mark the W-2s as filed. Put the old name or address back and save. If we ask about that, choose "It was right when I gave them out". Then make your change again and choose the right answer.';
 const S5 =

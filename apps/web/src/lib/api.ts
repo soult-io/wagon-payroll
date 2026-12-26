@@ -1608,7 +1608,7 @@ export interface W2FiguresRow {
   corrected: boolean;
   /** PAY-206 — corrected and the current figures are not yet furnished. */
   correctionToFurnish: boolean;
-  /** PAY-304 — owed for the business name or address in a filed year: on paper, also when `consented`. */
+  /** PAY-304 — owed for the business name or address in a filed year. */
   employerCorrectionOwed?: true;
   /** PAY-304 — with it: a new copy may not match what was filed, so the page offers none. */
   employerCorrectionBlocked?: true;

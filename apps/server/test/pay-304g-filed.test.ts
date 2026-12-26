@@ -2,7 +2,9 @@
  * PAY-304 item 3, PR 2 — filed years after saves on the page: they keep the
  * name and address of the filing date, are never asked about, and never show
  * a corrected copy as owed because of box c (rulings 4 and 43); and the copies
- * nobody can tell anything about (rulings 46, 49 and 51). Contract and
+ * nobody can tell anything about (rulings 46, 49 and 51). A corrected copy
+ * still owed when the year is filed goes out as in an open year (ruling 80;
+ * more: pay-304g-filed-online.test.ts). Contract and
  * helpers: pay-304g-harness.ts. Independent test author, fail-first on
  * 900f324; the implementer may not edit this file. Synthetic data only.
  * "guard:" = green before the change too.
@@ -142,10 +144,12 @@ describe("rulings 43 and 56: several marked changes around the filing date, reco
       for (const p of people) {
         const { corrected, owed, notKnown } = await listed(env, p);
         const owes = owedTo.includes(p.name);
-        expect([p.name, corrected, owed, notKnown]).toEqual([p.name, owes, owes, false]);
+        const onPaper = owes && p !== people[0]; // the job posted Olga's (ruling 80)
+        expect([p.name, corrected, owed, notKnown]).toEqual([p.name, owes, onPaper, false]);
       }
-      expect(await given(env, people[0])).toEqual([FIRST]);
-      expect(await changedMails(env, people[0])).toBe(0);
+      const online = owedTo.includes("Olga Online") ? [`portal_notice ${box} CORRECTED`] : [];
+      expect(await given(env, people[0])).toEqual([FIRST, ...online]);
+      expect(await changedMails(env, people[0])).toBe(online.length);
       expect(await filedKeys(env, id)).toEqual(keys);
       expect(await marks(env)).toEqual(said);
     },
@@ -198,77 +202,84 @@ describe("ruling 56: A was called wrong and B filed, before the corrected copies
   };
   const OWED = { corrected: true, owed: true, notKnown: false, why: true };
   const NOT_OWED = { corrected: false, owed: false, notKnown: false, why: undefined };
+  const SETTLED = { ...NOT_OWED, corrected: true };
+  /** Ruling 80: the job posted one corrected copy, as filed, with one mail. */
+  async function postedAsFiled(olga: Person): Promise<void> {
+    expect(await row(olga)).toEqual(SETTLED);
+    const online = (await given(env, olga)).filter((g) => g.startsWith("portal_notice"));
+    expect(online).toEqual([FIRST, "portal_notice B CORRECTED"]);
+    expect(await changedMails(env, olga)).toBe(1);
+    expect(await prints(env, "download", olga)).toBe("B CORRECTED");
+    expect(await prints(env, "my version 1", olga)).toBe("A");
+  }
 
-  it("(1) owed, online and on paper; no job, no mail; the print shows B with CORRECTED; off the list once marked as given", async () => {
+  it("(1) owed, online and on paper; the job posts the online one once, as filed; on paper it shows B with CORRECTED; off the list once marked as given", async () => {
     const people = await filed({
       // Before the filing: owed as ever, without the flag of a filed year.
       before: async (p) => expect(await row(p)).toEqual({ ...OWED, why: undefined }),
     });
     const [olga, pat] = people;
-    await daily(env);
-    await daily(env);
     expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
-    expect(await given(env, olga)).toEqual([FIRST]);
+    await daily(env);
+    await daily(env);
+    await postedAsFiled(olga);
+    expect(await row(pat)).toEqual(OWED);
     expect((await given(env, pat)).length).toBe(2);
-    expect(await changedMails(env, olga)).toBe(0);
+    expect(await prints(env, "packet", pat)).toBe("B CORRECTED");
+    // Printed, not handed over yet.
+    expect(await row(pat)).toEqual(OWED);
+    expect(await hand(env, pat)).toBe("B CORRECTED");
+    expect((await listed(env, pat)).owed).toBe(false);
     for (const p of people) {
-      expect([p.name, await prints(env, "packet", p)]).toEqual([p.name, "B CORRECTED"]);
-      // Printed, not handed over yet.
-      expect([p.name, await row(p)]).toEqual([p.name, OWED]);
-      expect([p.name, await hand(env, p)]).toEqual([p.name, "B CORRECTED"]);
-      expect([p.name, (await listed(env, p)).owed]).toEqual([p.name, false]);
-      expect(await prints(env, "version 1", p)).toBe("A");
-      expect(await prints(env, "copy D", p)).toBe("B");
+      expect([p.name, await prints(env, "version 1", p)]).toEqual([p.name, "A"]);
+      expect([p.name, await prints(env, "copy D", p)]).toEqual([p.name, "B"]);
     }
     await daily(env);
     expect([(await listed(env, olga)).owed, (await listed(env, pat)).owed]).toEqual([false, false]);
-    expect(await changedMails(env, olga)).toBe(0);
+    await postedAsFiled(olga);
     expect(await w3Prints(env)).toBe("B");
   });
 
-  it("ruling 66: until it is marked as given, the employee's own download shows the W-2 they were given, and nothing counts as posted; then the corrected one", async () => {
+  it("ruling 66: until the corrected copy is posted, the employee's own download shows the W-2 they were given, and nothing counts as posted; then the corrected one", async () => {
     const [olga] = await filed({});
     const posted = async () =>
       (await given(env, olga)).filter((g) => g.startsWith("portal_notice"));
-    await daily(env);
     expect(await prints(env, "download", olga)).toBe("A");
     expect(await row(olga)).toEqual(OWED); // looking at it settles nothing
     expect(await prints(env, "packet", olga)).toBe("B CORRECTED");
-    expect(await prints(env, "download", olga)).toBe("A"); // printed, not handed over
-    await daily(env);
+    expect(await prints(env, "download", olga)).toBe("A"); // printed, not posted
     expect([await row(olga), await posted()]).toEqual([OWED, [FIRST]]);
-    await givePaper(env, olga.employeeId);
-    expect(await prints(env, "download", olga)).toBe("B CORRECTED");
-    expect(await prints(env, "my version 1", olga)).toBe("A");
     await daily(env);
-    expect((await listed(env, olga)).owed).toBe(false);
-    expect([await posted(), await changedMails(env, olga)]).toEqual([[FIRST], 0]);
+    await postedAsFiled(olga);
+    await daily(env);
+    await postedAsFiled(olga);
   });
 
-  it("(2) printed before the filing, marked as given after it: owed until then, and off the list after", async () => {
+  it("(2) printed before the filing: online the job still posts it; on paper it is owed until it is marked as given after the filing", async () => {
     const people = await filed({
       before: async (p) => expect(await prints(env, "packet", p)).toBe("B CORRECTED"),
     });
+    const [olga, pat] = people;
+    expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
     await daily(env);
-    for (const p of people) {
-      expect([p.name, await row(p)]).toEqual([p.name, OWED]);
-      await givePaper(env, p.employeeId);
-      expect([p.name, (await listed(env, p)).owed]).toEqual([p.name, false]);
-      expect(await prints(env, "packet", p)).toBe("B CORRECTED");
-    }
-    expect(await changedMails(env, people[0])).toBe(0);
+    await postedAsFiled(olga);
+    expect(await row(pat)).toEqual(OWED);
+    await givePaper(env, pat.employeeId);
+    expect((await listed(env, pat)).owed).toBe(false);
+    expect(await prints(env, "packet", pat)).toBe("B CORRECTED");
   });
 
-  it("(3) then a move to C: still owed, and the print still shows B, as filed", async () => {
+  it("(3) then a move to C: still owed, and what is posted and printed shows B, as filed", async () => {
     const people = await filed({});
+    const [olga, pat] = people;
     await goTo(env, day(14));
     await savePage(env, "C"); // not asked: the year is filed
+    expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
     await daily(env);
-    for (const p of people) {
-      expect([p.name, await row(p)]).toEqual([p.name, OWED]);
-      expect([p.name, await hand(env, p)]).toEqual([p.name, "B CORRECTED"]);
-      expect([p.name, (await listed(env, p)).owed]).toEqual([p.name, false]);
-    }
+    await postedAsFiled(olga);
+    expect(await row(pat)).toEqual(OWED);
+    expect(await hand(env, pat)).toBe("B CORRECTED");
+    expect((await listed(env, pat)).owed).toBe(false);
     expect(await w3Prints(env)).toBe("B");
   });
 

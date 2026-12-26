@@ -404,47 +404,105 @@ test("the older note on corrected W-2s says what to do with a printed Copy A (ru
   }
 });
 
-// ------------------------------------------------------------------ ruling 56: still owed in a filed year
+// ------------------------------------------------------------------ rulings 56 and 80: still owed in a filed year
 
 const O1_F = [
-  "Some employees still need a corrected W-2 with the right business name or address. They're marked \"Corrected copy needed\" below. We don't send it after you've marked the W-2s as filed. Print it, give it to the employee now, and select Mark given on paper.",
+  'Some employees still need a paper copy of a corrected W-2 with the right business name or address. They\'re marked "Corrected copy needed" below. Print it, give it to the employee now, and select Mark given on paper.',
   "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, don't use this copy. The employee needs a Form W-2c instead, which this app doesn't make.",
+];
+const O1_H = [
+  "Some employees will get a corrected W-2 online with the right business name or address. We usually post it by the next morning and email them.",
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
 ];
 /** `employerCorrectionOwed`: owed because of the name or address, not of an amount or the EIN. */
 const OWED = { corrected: true, correctionToFurnish: true, employerCorrectionOwed: true };
 
-test("a filed year with a corrected copy still owed: one note above the list, and the row keeps its tag and buttons, also for someone who gets the W-2 online", async ({
+const OLGA = "Olga Online";
+/** Owed online: the daily job hasn't posted it yet. */
+const ONLINE = { ...OWED, consented: true, furnished: "online" };
+const owedNote = (page: Page) => page.getByTestId("w2-filed-correction-owed");
+const onlineNote = (page: Page) => page.getByTestId("w2-filed-correction-online");
+
+async function expectOrdinaryRow(page: Page, name: string): Promise<void> {
+  const row = rowOf(page, name);
+  await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
+  await expect(row.getByText(/contact support/i)).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "Print corrected W-2" })).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: `Mark ${name}'s corrected W-2 as given on paper` }),
+  ).toBeVisible();
+}
+/** As in an open year: nothing for the owner to do. */
+async function expectOnlineRow(page: Page, name: string): Promise<void> {
+  const row = rowOf(page, name);
+  await expect(row.getByRole("link", { name: "Download Copy D" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "Print corrected W-2" })).toBeVisible();
+  await expect(row.getByText("Corrected copy needed")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: /mark/i })).toHaveCount(0);
+  await expect(row.getByText(/contact support/i)).toHaveCount(0);
+}
+/** A quiet note above the list, not closable, that can be read at every width. */
+async function expectQuietNote(page: Page, box: Locator, texts: string[]): Promise<void> {
+  await expect(box).toHaveCount(1);
+  await expect(box.locator("p")).toHaveText(texts);
+  await expect(box).toHaveAttribute("role", "note");
+  await expect(box).toHaveAttribute("aria-live", "off");
+  await expect(box.getByRole("button")).toHaveCount(0);
+  await above(page.getByRole("heading", { name: "Employee W-2s" }), box);
+  await above(box, page.locator("tbody tr").last());
+  expect(await lowestContrast(box)).toBeGreaterThanOrEqual(4.5);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await fits(page, box, 320);
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+test("a filed year with a corrected copy still owed on paper: its note alone above the list, and the row keeps its tag and buttons", async ({
   browser,
 }) => {
   const page = await authedPage(browser, "admin");
   try {
-    await openFiling(page, {
-      rows: [
-        w2Row(1, PAT, OWED),
-        w2Row(2, "Olga Online", { ...OWED, consented: true, furnished: "online" }),
-        w2Row(3, QUINN),
-      ],
-      filed: true,
-    });
-    const box = page.getByRole("note").filter({ hasText: "still need a corrected W-2" });
-    await expect(box).toHaveCount(1);
-    await expect(box.locator("p")).toHaveText(O1_F);
-    await expect(box).toHaveClass(/p-message-warn/);
-    await expect(box).toHaveAttribute("aria-live", "off");
-    await expect(box.getByRole("button")).toHaveCount(0);
-    await above(box, rowOf(page, PAT));
-    expect(await lowestContrast(box)).toBeGreaterThanOrEqual(4.5);
-    for (const name of [PAT, "Olga Online"]) {
-      const row = rowOf(page, name);
-      await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
-      await expect(row.getByRole("button", { name: "Print corrected W-2" })).toBeVisible();
-      await expect(
-        row.getByRole("button", { name: `Mark ${name}'s corrected W-2 as given on paper` }),
-      ).toBeVisible();
-    }
+    await openFiling(page, { rows: [w2Row(1, PAT, OWED), w2Row(3, QUINN)], filed: true });
+    await expectQuietNote(page, owedNote(page), O1_F);
+    await expect(owedNote(page)).toHaveClass(/p-message-warn/);
+    await expect(onlineNote(page)).toHaveCount(0);
+    await expectOrdinaryRow(page, PAT);
     await expect(rowOf(page, QUINN).getByText("Corrected copy needed")).toHaveCount(0);
-    await page.setViewportSize({ width: 320, height: 640 });
-    await fits(page, box, 320);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a filed year with a corrected copy still to be posted online: its note alone, and the row has no tag and no mark button; once posted, no note", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    await openFiling(page, { rows: [w2Row(2, OLGA, ONLINE), w2Row(3, QUINN)], filed: true });
+    await expectQuietNote(page, onlineNote(page), O1_H);
+    await expect(owedNote(page)).toHaveCount(0);
+    await expect(page.getByTestId("w2-paper-correction-banner")).toHaveCount(0);
+    await expectOnlineRow(page, OLGA);
+
+    const posted = { corrected: true, consented: true, furnished: "online" };
+    await openFiling(page, { rows: [w2Row(2, OLGA, posted)], filed: true });
+    await expectOnlineRow(page, OLGA);
+    await expect(onlineNote(page)).toHaveCount(0);
+    await expect(owedNote(page)).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("one owed on paper and one online: both notes, each with its own two paragraphs, and each row its own way", async ({
+  browser,
+}) => {
+  const page = await authedPage(browser, "admin");
+  try {
+    await openFiling(page, { rows: [w2Row(1, PAT, OWED), w2Row(2, OLGA, ONLINE)], filed: true });
+    await expectQuietNote(page, owedNote(page), O1_F);
+    await expectQuietNote(page, onlineNote(page), O1_H);
+    await expectOrdinaryRow(page, PAT);
+    await expectOnlineRow(page, OLGA);
   } finally {
     await page.close();
   }
@@ -478,8 +536,6 @@ const O1_G = {
 };
 /** An amount changed after the filing. */
 const BLOCKED = { ...OWED, employerCorrectionBlocked: true };
-const OLGA = "Olga Online";
-const owedNote = (page: Page) => page.getByTestId("w2-filed-correction-owed");
 const blockedNote = (page: Page) => page.getByTestId("w2-filed-correction-blocked");
 /** Of the EIN that isn't recorded, and of the copies owed for another reason. */
 const olderBanner = (page: Page) => page.getByTestId("w2-paper-correction-banner");
@@ -495,16 +551,6 @@ async function expectBlockedRow(page: Page, name: string): Promise<void> {
   await expect(row.getByRole("link")).toHaveCount(1);
   await expect(row.getByRole("link", { name: "Download Copy D" })).toBeVisible();
 }
-async function expectOrdinaryRow(page: Page, name: string): Promise<void> {
-  const row = rowOf(page, name);
-  await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
-  await expect(row.getByText(/contact support/i)).toHaveCount(0);
-  await expect(row.getByRole("link", { name: "Print corrected W-2" })).toBeVisible();
-  await expect(
-    row.getByRole("button", { name: `Mark ${name}'s corrected W-2 as given on paper` }),
-  ).toBeVisible();
-}
-
 for (const width of [390, 1280]) {
   test(`a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at ${width} px`, async ({
     browser,
@@ -514,10 +560,7 @@ for (const width of [390, 1280]) {
       await openFiling(
         page,
         {
-          rows: [
-            w2Row(1, PAT, BLOCKED),
-            w2Row(2, OLGA, { ...OWED, consented: true, furnished: "online" }),
-          ],
+          rows: [w2Row(1, PAT, BLOCKED), w2Row(2, OLGA, OWED)],
           filed: true,
         },
         width,
@@ -559,6 +602,7 @@ test("only copies the app can't make: their note alone, counted, also for someon
     await openFiling(page, { rows: [w2Row(1, PAT, BLOCKED), olga, w2Row(3, QUINN)], filed: true });
     await expect(blockedNote(page)).toHaveText(O1_G.two);
     await expect(owedNote(page)).toHaveCount(0);
+    await expect(onlineNote(page)).toHaveCount(0);
     await expect(olderBanner(page)).toHaveCount(0);
     for (const name of [PAT, OLGA]) await expectBlockedRow(page, name);
     await expect(rowOf(page, QUINN).getByRole("link", { name: "Print packet" })).toBeVisible();
@@ -620,7 +664,7 @@ test("guard: that note isn't there in an open year, for a copy owed for another 
     ]) {
       await openFiling(page, { rows: [w2Row(1, PAT, more)], filed });
       await expect(rowOf(page, PAT)).toBeVisible();
-      await expect(page.getByText("Some employees still need a corrected W-2")).toHaveCount(0);
+      await expect(page.getByText(/^Some employees (still need|will get)/)).toHaveCount(0);
     }
   } finally {
     await page.close();

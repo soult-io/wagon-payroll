@@ -1,7 +1,8 @@
 /**
  * PAY-304 item 3, PR 2 — a filed year, a corrected W-2 owed for the company
- * name: agreeing to get W-2s online posts nothing and mails nothing (ruling
- * 74), and nothing is printed or marked as given while the EIN as filed isn't
+ * name: agreeing to get W-2s online posts it as filed, once, as in an open year
+ * (ruling 80); while it is blocked, nothing goes out (rulings 72 and 74). And
+ * nothing is printed or marked as given while the EIN as filed isn't
  * recorded (ruling 76). Consent goes through the employee's own route.
  *
  * Published method: pay-304e-harness.ts (2026 General Instructions for Forms
@@ -145,48 +146,45 @@ const WHO = [
   ["on paper so far, agrees for the first time", false],
   ["online, withdraws and agrees again", true],
 ] as const;
-const CASES = WHO.flatMap(([who, online]) => [
-  [who, "owed", online, false] as const,
-  [who, "owed and blocked", online, true] as const,
-]);
-
-describe("ruling 74: a corrected W-2 is owed for the name in a filed year, and the employee agrees to W-2s online", () => {
-  it.each(CASES)(
-    "%s; %s: stored, nothing posted, no mail; still on the list; the download shows the W-2 they hold",
-    async (_who, _what, online, blocked) => {
+describe("rulings 74 and 80: a corrected W-2 is owed for the name in a filed year, and the employee agrees to W-2s online", () => {
+  it.each(WHO)(
+    "%s; owed and blocked: stored, nothing posted, no mail; still on the list; the download shows the W-2 they hold",
+    async (_who, online) => {
       const p = await hasA(online);
-      await filed(p, true, blocked);
+      await filed(p, true, true);
       if (online) await withdraws(p);
-      const want = blocked ? BLOCKED : OWED;
-      expect(await row(p)).toEqual({ ...want, online: false });
+      expect(await row(p)).toEqual({ ...BLOCKED, online: false });
       const before = await record(p);
       await consents(p);
       expect(await record(p)).toEqual(before);
-      expect(await row(p)).toEqual(want);
+      expect(await row(p)).toEqual(BLOCKED);
       await daily(env);
       await daily(env);
       expect(await record(p)).toEqual(before);
-      expect(await prints(env, "download", p)).toBe(blocked ? "old A" : "A");
+      expect(await prints(env, "download", p)).toBe("old A");
       expect(await record(p)).toEqual(before);
-      expect(await row(p)).toEqual(want);
+      expect(await row(p)).toEqual(BLOCKED);
     },
   );
 
   it.each(WHO)(
-    "%s, then the paper copy is printed and marked as given: off the list, and the download shows it",
+    "%s; owed: posted as filed with one mail; off the list, and the download shows it; the daily job adds nothing",
     async (_who, online) => {
       const p = await hasA(online);
       await filed(p, true);
       if (online) await withdraws(p);
+      expect(await row(p)).toEqual({ ...OWED, online: false });
+      const { copies, mails } = await record(p);
       await consents(p);
-      expect(await prints(env, "packet", p)).toBe("N CORRECTED");
-      expect(await row(p)).toEqual(OWED);
-      await givePaper(env, p.employeeId);
+      const after = {
+        copies: [...copies, "portal_notice"],
+        mails: [...mails, "w2_available"],
+      };
+      expect(await record(p)).toEqual(after);
       expect(await row(p)).toEqual(SETTLED);
-      const before = await record(p);
       await daily(env);
       await daily(env);
-      expect(await record(p)).toEqual(before);
+      expect(await record(p)).toEqual(after);
       expect(await prints(env, "download", p)).toBe("N CORRECTED");
     },
   );

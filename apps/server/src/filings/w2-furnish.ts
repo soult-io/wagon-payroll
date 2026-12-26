@@ -339,7 +339,7 @@ const VIA: Record<string, FurnishedVia> = {
 export interface FurnishingView {
   corrected: boolean;
   correctionToFurnish: boolean;
-  /** PAY-304: owed in a filed year for the employer name or address; on paper, whatever the channel. */
+  /** PAY-304: owed in a filed year for the employer name or address. */
   employerCorrectionOwed?: true;
   /** PAY-304 (ruling 72): with it, but a copy from the app may not match the W-2 as filed: none is made. */
   employerCorrectionBlocked?: true;
@@ -386,12 +386,11 @@ export async function furnishingViews(
   const electronic = await electronicW2Channel(deps.db, ids, year);
   const cutoffs = await offChannelCutoffs(deps.db, ids, deps.config.appTz);
   const readable = figures.filter((f): f is ReadableW2Figures => f.box1Cents !== null);
-  const forEmployer = await filedEmployerCorrections(deps.db, year, readable, rows, cutoffs);
+  const forEmployer = await filedEmployerCorrections(deps.db, year, readable, rows);
   return new Map(
     figures.map((f) => {
       const owed = forEmployer.get(f.employeeId);
-      // No job posts a correction of a filed year: only paper settles it.
-      const consented = electronic.has(f.employeeId) && owed === undefined;
+      const consented = electronic.has(f.employeeId);
       const electronicUntil = consented ? null : (cutoffs.get(f.employeeId) ?? null);
       const channel = { consented, electronicUntil };
       const view = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
@@ -571,9 +570,9 @@ async function onlineCopy(
 
 /**
  * PAY-304 (ruling 66): in a filed year an employee who is owed a corrected copy
- * for the employer name or address gets it on paper. Until it is marked as
- * given, online they keep the copy they were given; a new one there would need
- * its own notice (26 CFR 31.6051-1(j)(5)). null: nothing of the kind is owed.
+ * for the employer name or address keeps, online, the copy they were given until
+ * the corrected one is posted or marked as given: a new one there needs its own
+ * notice (26 CFR 31.6051-1(j)(5)). null: nothing of the kind is owed.
  */
 async function copyUntilCorrected(
   db: Pick<Db, "select">,
@@ -633,6 +632,13 @@ export async function w2w3Filed(db: Pick<Db, "select">, year: number): Promise<b
   return (await filedW2Years(db)).has(year);
 }
 
+/** The number in the marker of sendPaperCourtesy. */
+function correctionNumber(rows: readonly FurnishingRow[], currentHash: string): number {
+  const hashes = [...rows].sort((x, y) => x.id - y.id).map((r) => r.boxesHash);
+  while (hashes.at(-1) === currentHash) hashes.pop();
+  return hashes.filter((h, i) => h !== hashes[i - 1]).length;
+}
+
 /**
  * The paper courtesy mail, once per correction: the marker carries n = the
  * number of runs of equal hashes in id order, after dropping the trailing
@@ -648,14 +654,14 @@ async function sendPaperCourtesy(
   employeeId: number,
   year: number,
   rows: readonly FurnishingRow[],
-  currentHash: string,
+  figures: CopyFigures,
 ): Promise<void> {
-  const ordered = [...rows].sort((x, y) => x.id - y.id);
-  while (ordered.length > 0 && ordered[ordered.length - 1]!.boxesHash === currentHash) {
-    ordered.pop();
-  }
-  const n = ordered.filter((r, i) => i === 0 || r.boxesHash !== ordered[i - 1]!.boxesHash).length;
-  const marker = `<!-- w2-changed:${year}:${employeeId}:${n} -->`;
+  const currentHash = copyHash(employeeId, year, figures);
+  const n = correctionNumber(countedRows(rows, figures), currentHash);
+  const marker = (i: number) => `<!-- w2-changed:${year}:${employeeId}:${i} -->`;
+  // An earlier release numbered the prints that countedRows leaves out too.
+  const last = correctionNumber(rows, currentHash);
+  const markers = Array.from({ length: last - n + 1 }, (_, i) => marker(n + i));
   const sent = await tx
     .select({ id: emailOutbox.id })
     .from(emailOutbox)
@@ -663,7 +669,7 @@ async function sendPaperCourtesy(
       and(
         eq(emailOutbox.eventType, EVENT_TYPE.w2Changed),
         eq(emailOutbox.userId, userId),
-        like(emailOutbox.bodyHtml, `%${marker}%`),
+        or(...markers.map((m) => like(emailOutbox.bodyHtml, `%${m}%`))),
       ),
     )
     .limit(1);
@@ -676,7 +682,7 @@ async function sendPaperCourtesy(
     userId,
     eventType: EVENT_TYPE.w2Changed,
     subject: rendered.subject,
-    bodyHtml: `${rendered.html}${marker}`,
+    bodyHtml: `${rendered.html}${marker(n)}`,
   });
 }
 
@@ -761,8 +767,9 @@ async function postCorrectionOnline(
  * → "w2_changed_notice_sent"; a former employee's mail also says a paper
  * copy is coming (R2, one combined mail). Otherwise → paper: a courtesy
  * mail when there is a login → "w2_paper_correction_needed". Not furnished,
- * filed with SSA, blocked or not yet available → null. The caller holds the
- * employee lock in `tx`.
+ * blocked or not yet available → null; so is a year filed with SSA, unless the
+ * W-2 as filed is owed for box c (PAY-304, ruling 80: a changed amount, EIN or
+ * state number alone sends nothing then). The caller holds the employee lock in `tx`.
  */
 export async function furnishCorrectionIfNeeded(
   tx: Tx,
@@ -773,9 +780,11 @@ export async function furnishCorrectionIfNeeded(
 ): Promise<CorrectionFollowUp | null> {
   if (!isW2Available(taxYear, today)) return null;
   const rows = await furnishingRows(tx, employeeId, taxYear);
-  if (rows.length === 0 || (await w2w3Filed(tx, taxYear))) return null;
+  if (rows.length === 0) return null;
   const figures = await printableFigures(tx, employeeId, taxYear);
   if (figures === null) return null;
+  const isFiled = await w2w3Filed(tx, taxYear);
+  if (isFiled && (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed") return null;
   const hash = copyHash(employeeId, taxYear, figures);
   const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
   const employee = found[0];
@@ -805,7 +814,7 @@ export async function furnishCorrectionIfNeeded(
     return posted ? "w2_changed_notice_sent" : null;
   }
   if (employee.userId) {
-    await sendPaperCourtesy(tx, config, employee.userId, employeeId, taxYear, rows, hash);
+    await sendPaperCourtesy(tx, config, employee.userId, employeeId, taxYear, rows, figures);
   }
   return "w2_paper_correction_needed";
 }
@@ -821,7 +830,7 @@ function logFailure(step: string, year: number, err: unknown): void {
 
 /**
  * R6 caller 2 (daily, after syncAnnualFilings): every employee-year with a
- * furnishing in an available, unfiled year gets furnishCorrectionIfNeeded
+ * furnishing in an available year gets furnishCorrectionIfNeeded
  * under its own lock. Catches figure changes that are not an issue (e.g. a
  * tax_config edit). Idempotent: once the correction is furnished the latest
  * delivery equals the current figures. D5: one failing employee-year is
