@@ -20,7 +20,7 @@
     "@payroll/engine": "workspace:*",
     "@payroll/shared": "workspace:*",
     "pdf-lib": "^1.17.1",
-    "pdfmake": "~0.3.7"
+    "pdfmake": "~0.3.16"
   },
   "devDependencies": {
     "@types/node": "~26.6.1",
