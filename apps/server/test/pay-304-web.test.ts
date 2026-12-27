@@ -55,7 +55,7 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
     {
       title: "Filing recorded. Check which EIN you sent.",
       lead: [
-        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ••••1234, and that was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ••••1234, and that was the right EIN for those wages, there's nothing to fix about the EIN.",
         "We recorded ••••1234 because it was on file here on January 20, 2027, your filing date. The EIN on file now is ••••5678.",
       ],
       subheading: "If that's not what happened",
@@ -84,7 +84,7 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
     {
       title: "Filing recorded. Check which EIN you sent.",
       lead: [
-        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix about the EIN.",
         "That's the EIN we recorded. It isn't the one on file now, but both end in ••••1234. To see the whole number we recorded, close this window and select Download Copy D next to an employee. It's in box b.",
       ],
       subheading: "If that's not what happened",
@@ -134,7 +134,7 @@ const CASES: [string, Notice, ReturnType<typeof shown>][] = [
     {
       title: "Filing recorded. Keep a copy of what you sent.",
       lead: [
-        "Keep your own copy of the 2026 W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix.",
+        "Keep your own copy of the 2026 W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix about the EIN.",
         "We don't know which EIN was on file here on January 20, 2027, your filing date, so we didn't record one. The 2026 W-2s in this app show the EIN on file now, ••••5678, which may not be the one you sent.",
       ],
       subheading: "If the EIN wasn't right, or you're not sure",
@@ -212,7 +212,7 @@ describe("section 5: masks as a screen reader gets them", () => {
       "3.1",
       DIFFERENT,
       [
-        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ending in 1 2 3 4, and that was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ending in 1 2 3 4, and that was the right EIN for those wages, there's nothing to fix about the EIN.",
         "We recorded ending in 1 2 3 4 because it was on file here on January 20, 2027, your filing date. The EIN on file now is ending in 5 6 7 8.",
       ],
     ],
@@ -220,7 +220,7 @@ describe("section 5: masks as a screen reader gets them", () => {
       "3.2, the digits only",
       SAME_LAST_FOUR,
       [
-        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix about the EIN.",
         "That's the EIN we recorded. It isn't the one on file now, but both end in 1 2 3 4. To see the whole number we recorded, close this window and select Download Copy D next to an employee. It's in box b.",
       ],
     ],
@@ -236,7 +236,7 @@ describe("section 5: masks as a screen reader gets them", () => {
       "3.4",
       NOT_RECORDED,
       [
-        "Keep your own copy of the 2026 W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix.",
+        "Keep your own copy of the 2026 W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix about the EIN.",
         "We don't know which EIN was on file here on January 20, 2027, your filing date, so we didn't record one. The 2026 W-2s in this app show the EIN on file now, ending in 5 6 7 8, which may not be the one you sent.",
       ],
     ],

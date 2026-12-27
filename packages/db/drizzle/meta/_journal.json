@@ -253,6 +253,13 @@
       "when": 1798053773289,
       "tag": "0035_w2_eins",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798230514275,
+      "tag": "0036_company_update_audit",
+      "breakpoints": true
     }
   ]
 }

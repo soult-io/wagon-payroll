@@ -87,6 +87,7 @@ import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import {
+  copyHash,
   differsInEinOrBlanks,
   differsOnlyInEin,
   type EinMark,
@@ -96,6 +97,7 @@ import {
   givenCopyCheck,
   type InForceCopy,
   latestGivenCopies,
+  type W2HashFigures,
   w2FiguresHash,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
@@ -119,6 +121,7 @@ import {
   type W2Issue,
   type W2IssueCode,
   type W2Sums,
+  W2BlockedError,
   w2Boxes,
   w3Totals,
 } from "./w2-boxes.js";
@@ -201,17 +204,7 @@ export class MissingTaxConfigError extends Error {
   }
 }
 
-/**
- * PAY-162: a W-2 (or the W-3 of its year) cannot be issued while a block
- * issue stands. Fixed message; carries issue codes only, never amounts.
- * Deliberately not a FilingServiceError (whose mappers copy err.message).
- */
-export class W2BlockedError extends Error {
-  constructor(public readonly issues: readonly W2IssueCode[]) {
-    super("W-2 not ready");
-    this.name = "W2BlockedError";
-  }
-}
+export { W2BlockedError };
 
 /**
  * PAY-162: the year has no bundled official W-2/W-3 form, so no PDF can be
@@ -553,6 +546,8 @@ export type W2Figures = {
    * The figures themselves are those of the filing.
    */
   inForce?: InForceCopy;
+  /** PAY-304: prints that don't count (CopyFigures). Never in an API body. */
+  notGiven?: readonly string[];
   /** PAY-299: which EIN this W-2 shows; no key = the original (company/w2-ein.ts). Never in an API body. */
   einDigest?: string;
   /** PAY-304: box c when it is not the original one (company/w2-employer.ts). Never in an API body. */
@@ -876,8 +871,45 @@ async function withCopiesInForce(
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
     const inForce = copyInForce(year, copy, f, notKnown ? "not_known" : eins);
-    return inForce ? { ...f, inForce } : f;
+    const notGiven = printsLeftOut(year, copy, f, inForce);
+    return {
+      ...f,
+      ...(inForce ? { inForce } : {}),
+      ...(notGiven.length > 0 ? { notGiven } : {}),
+    };
   });
+}
+
+/**
+ * PAY-304 (ruling 75): a print of a corrected copy that wasn't marked as given
+ * comes after the W-2 they have otherwise, which stays theirs if it still stands.
+ */
+function copyInForce(
+  year: number,
+  copy: GivenW2,
+  f: ReadableW2Figures,
+  eins: ReadonlySet<string | null> | "not_known",
+): W2Figures["inForce"] {
+  const otherwise = copy.otherwise && copyStays(year, copy.otherwise, f, eins);
+  return otherwise ?? copyStays(year, copy, f, eins);
+}
+
+/** The prints of `copy` that differ from the W-2 of now in box c alone (countedRows). */
+function printsLeftOut(
+  year: number,
+  copy: GivenW2,
+  f: ReadableW2Figures,
+  inForce: W2Figures["inForce"],
+): string[] {
+  const given = [copy, copy.otherwise].find((c) => c && c.boxesHash === inForce?.boxesHash);
+  const now = inForce ? given?.figures : f;
+  if (!now) return [];
+  const plain = (figures: W2HashFigures) =>
+    w2FiguresHash(f.employeeId, year, { ...figures, employer: undefined });
+  const hash = copyHash(f.employeeId, year, { ...f, inForce });
+  return copy.prints
+    .filter((p) => p.boxesHash !== hash && plain(p.figures) === plain(now))
+    .map((p) => p.boxesHash);
 }
 
 /**
@@ -886,7 +918,7 @@ async function withCopiesInForce(
  * otherwise it is left out of what follows. It is compared by value, not by
  * hash: two copies can show the same one with and without the key.
  */
-function copyInForce(
+function copyStays(
   year: number,
   copy: GivenW2,
   f: ReadableW2Figures,
@@ -898,8 +930,8 @@ function copyInForce(
     w2FiguresHash(employeeId, year, figures) === boxesHash;
   if (shows(f)) return undefined;
   // Frozen figures that fail their hash can't tell why the two differ.
-  if (shown === null && f.employer) return { boxesHash, unverified: true };
-  if (!copy.employerStands) return undefined;
+  if (copy.employer === null) return { boxesHash, unverified: true };
+  if (!copy.employer.stands) return undefined;
   const same = withGivenEmployer(copy, f);
   if (shows(same)) return { boxesHash };
   const onlyEin =
@@ -1204,8 +1236,9 @@ export async function w2FiguresWithYearIssues(
  * such a W-2:
  *  - employeeW2Figures: markFurnishedOnPaper, sendOneW2AvailableNotice
  *    (every recipient, PAY-222 part 2 R5), isMyW2Ready, and in
- *    w2-furnish.ts printableFigures → currentHash (furnishCorrectionIfNeeded
- *    from reconcileW2Furnishings and runs.ts applyLateIssueEffects) and
+ *    w2-furnish.ts printableFigures → onlineCopy (onlineHash and
+ *    isMyW2Corrected), furnishCorrectionIfNeeded (from
+ *    reconcileW2Furnishings and runs.ts applyLateIssueEffects) and
  *    backfillOneInTx (backfillEmployeeYearIfNeeded, backfillW2Furnishings).
  *  - w2FiguresWithYearIssues: the admin W-2 list, yearW2BlockCodes
  *    (w2sIssuable → markFiled, the filings list, and whether
@@ -2024,7 +2057,8 @@ async function sendOneW2AvailableNotice(
 /**
  * Records that this recipient is being told, or false when they already
  * were. A consented recipient is furnished the current figures
- * (portal_notice; false when the latest row already carries them). Round 3
+ * (portal_notice; false when the latest row already carries them, or when it
+ * may not match what was filed: PAY-304, recordFurnishing). Round 3
  * R2: a paper recipient has no furnishing row to dedupe on, so the outbox
  * marker is the record that they already got the year's notice.
  */

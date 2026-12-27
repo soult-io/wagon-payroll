@@ -549,6 +549,38 @@ export interface W2sGivenYear {
 /** PAY-299: needed to change the EIN once a W-2 of a year not filed was given out. */
 export type EinChangeReason = "typed_wrong" | "not_on_file";
 
+/** PAY-304: an answer about the old name or address; `changed`: it was right when given. */
+export type EmployerReason = "wrong" | "changed";
+
+export interface EmployerQuestion {
+  /** missing: the W-2s given out have no address. */
+  was: "readable" | "missing";
+  /** `employees`: their W-2 shows the old value; `notKnown`: nobody can tell. */
+  years: { taxYear: number; employees: number; notKnown: number; stateLines: boolean }[];
+}
+
+/** PAY-304: the 409 `company_reasons_needed`; null = not asked. Codes, years and counts only. */
+export interface CompanyAsk {
+  revision: number;
+  ein: { status: EinStatus } | null;
+  name: EmployerQuestion | null;
+  address: EmployerQuestion | null;
+}
+
+export interface EmployerChangeInput {
+  /** From the 409 that these reasons answer. */
+  revision: number;
+  name?: EmployerReason;
+  address?: EmployerReason;
+}
+
+export interface CompanySaved {
+  company: CompanyProfile;
+  einChanged: boolean;
+  /** PAY-304: more than the way of writing changed. */
+  employerChanged?: { name: boolean; address: boolean };
+}
+
 export interface CompanyProfile {
   id: number;
   legalName: string;
@@ -985,7 +1017,8 @@ export const adminSettingsApi = {
     address?: Address;
     ein?: string;
     einChangeReason?: EinChangeReason;
-  }) => put<{ company: CompanyProfile; einChanged: boolean }>("/api/admin/company", input),
+    employerChange?: EmployerChangeInput;
+  }) => put<CompanySaved>("/api/admin/company", input),
   /** PAY-208 — the W-2 contact (26 CFR 31.6051-1(j)(3)(v)(A)). */
   w2Contact: () => get<{ w2Contact: W2ContactAdmin }>("/api/admin/company/w2-contact"),
   putW2Contact: (input: {
@@ -1415,6 +1448,12 @@ export interface EinAsFiled {
   currentMasked: string | null;
 }
 
+/**
+ * PAY-304: a filed W-2/W-3; true = this part on file now is not the one it was
+ * filed with. null: both are the same, or it is another form or not filed.
+ */
+export type EmployerAsFiled = { name: boolean; address: boolean } | "not_known" | null;
+
 export type TaxFilingStatus = "not_started" | "ready" | "filed";
 export type TaxFormType = "941" | "940" | "w2_w3";
 
@@ -1569,6 +1608,10 @@ export interface W2FiguresRow {
   corrected: boolean;
   /** PAY-206 — corrected and the current figures are not yet furnished. */
   correctionToFurnish: boolean;
+  /** PAY-304 — owed for the business name or address in a filed year. */
+  employerCorrectionOwed?: true;
+  /** PAY-304 — with it: a new copy may not match what was filed, so the page offers none. */
+  employerCorrectionBlocked?: true;
   /** PAY-206 — how the latest copy reached the employee ("unknown" = backfilled, not recorded). */
   furnished: "none" | "online" | "printed" | "paper" | "unknown";
   /** PAY-206 — company-local date of the latest furnishing. */
@@ -1706,6 +1749,7 @@ export const adminFilingsApi = {
       corrections: FilingCorrection[];
       /** PAY-304: filed W-2/W-3; nobody can tell which business name and address were on file then. */
       employerNotKnown?: true;
+      employerAsFiled?: EmployerAsFiled;
     }>(`/api/admin/tax-filings/${id}`),
   markFiled: (
     id: number,
@@ -1719,10 +1763,11 @@ export const adminFilingsApi = {
       sent?: SentAnswers;
     },
   ) =>
-    post<{ filing: TaxFilingRow; einAsFiled?: EinAsFiled | null }>(
-      `/api/admin/tax-filings/${id}/file`,
-      input,
-    ),
+    post<{
+      filing: TaxFilingRow;
+      einAsFiled?: EinAsFiled | null;
+      employerAsFiled?: EmployerAsFiled;
+    }>(`/api/admin/tax-filings/${id}/file`, input),
   setFractionsOfCents: (id: number, amount: string) =>
     put<{ filing: TaxFilingRow }>(`/api/admin/tax-filings/${id}/fractions-of-cents`, { amount }),
   // PAY-25 — audited worksheet correction for filed filings

@@ -179,7 +179,7 @@ test("different: focus, keyboard, what a screen reader gets, and it is not shown
 
     await expect(dialog).toHaveAccessibleDescription(
       description(
-        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ending in 1 2 3 4, and that was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with EIN ending in 1 2 3 4, and that was the right EIN for those wages, there's nothing to fix about the EIN.",
         "We recorded ending in 1 2 3 4 because it was on file here on January 20, 2027, your filing date. The EIN on file now is ending in 5 6 7 8.",
       ),
     );
@@ -339,7 +339,7 @@ test("320 px, same last four digits: no sideways scrolling, Close in view, the t
     const dialog = await message(page, CHECK);
     await expect(dialog).toHaveAccessibleDescription(
       description(
-        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix.",
+        "If you sent your 2026 W-2s to Social Security (SSA) with the EIN that was on file here on January 20, 2027, your filing date, and it was the right EIN for those wages, there's nothing to fix about the EIN.",
         "That's the EIN we recorded. It isn't the one on file now, but both end in 1 2 3 4. To see the whole number we recorded, close this window and select Download Copy D next to an employee. It's in box b.",
       ),
     );

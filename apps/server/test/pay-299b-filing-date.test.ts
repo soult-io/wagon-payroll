@@ -552,8 +552,10 @@ describe("ruling 12: EIN events without a row", () => {
     const cts = new Map([[EIN_A, await companyEin(env)]]);
     for (const [how, when, ein] of c.steps) {
       await setClock(env, `2027-01-${when}:00:00Z`);
-      if (how === "name") await put(env, { legalName: "Renamed Corp" });
-      else if (how === "old") await savedByOldImage(env, ein as string);
+      if (how === "name") {
+        const res = await put(env, { legalName: "Renamed Corp" });
+        expect(res.statusCode, res.body).toBe(200); // no W-2 given yet: no question
+      } else if (how === "old") await savedByOldImage(env, ein as string);
       else await saveEin(env, ein as string);
       if (ein !== undefined) cts.set(ein, await companyEin(env));
     }

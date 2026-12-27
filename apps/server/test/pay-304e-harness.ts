@@ -252,7 +252,7 @@ const other = async (env: Env222): Promise<string[]> => {
   return [...(await rowsOf(env, "tax_deposits")), ...filings.filter((r) => !r.includes('"w2_w3"'))];
 };
 /** Taken at the first step, when the wages are in. */
-async function start(env: Env222): Promise<void> {
+export async function start(env: Env222): Promise<void> {
   if (baseline === null) baseline = { year: 2026, rows: await other(env) };
 }
 const paidIn = (year: number) =>
@@ -668,3 +668,43 @@ export async function filedAudit(env: Env222, id: number): Promise<unknown> {
 }
 
 export const isFaked = () => vi.isFakeTimers();
+
+// ------------------------------------------------------------------ interleaving
+
+type Client = { query: Query };
+
+/** `other` runs just before the first statement that locks the company row. */
+export async function beforeCompanyLock<T>(
+  env: Env222,
+  other: (q: Query) => Promise<void>,
+  fn: () => Promise<T>,
+): Promise<{ result: T; ran: boolean }> {
+  const pg = env.t.pglite as unknown as {
+    transaction: (cb: (c: Client) => Promise<unknown>) => Promise<unknown>;
+  };
+  const orig = pg.transaction;
+  let ran = false;
+  const hooked = (client: Client) =>
+    new Proxy(client, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop) as unknown;
+        if (typeof v !== "function") return v;
+        const bound = (v as (...a: unknown[]) => Promise<unknown>).bind(target);
+        if (prop !== "query") return bound;
+        return async (...args: unknown[]) => {
+          const text = String(args[0]).toLowerCase().replaceAll('"', "");
+          if (!ran && /from company\b[\s\S]*for (share|update)/.test(text)) {
+            ran = true;
+            await other(bound as Query);
+          }
+          return bound(...args);
+        };
+      },
+    });
+  pg.transaction = (cb) => orig.call(pg, (client) => cb(hooked(client)));
+  try {
+    return { result: await fn(), ran };
+  } finally {
+    pg.transaction = orig;
+  }
+}

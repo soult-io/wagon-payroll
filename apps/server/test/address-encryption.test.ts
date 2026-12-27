@@ -77,6 +77,14 @@ const MAIL_NEW = {
   zip: "34568",
   country: "US",
 } satisfies AddressPayload;
+const PROFILE_SAVE = {
+  actorId: "legacy-admin",
+  action: "company.update",
+  entity: "company",
+  entityId: "1",
+  before: { legalName: "Example Corp", address: MAIL_OLD },
+  after: { legalName: "Example Corp", address: MAIL_NEW },
+};
 
 let t: TestContext;
 let ADMIN: Record<string, string>;
@@ -167,6 +175,8 @@ beforeAll(async () => {
     before: { mailingAddress: MAIL_OLD },
     after: { applied: MAIL_NEW, effectiveFrom: "2025-06-01" },
   });
+  // PAY-304 item 3 (ruling 48): append-only, and not the migration's business.
+  await t.db.insert(auditEvents).values(PROFILE_SAVE);
 }, 120_000);
 
 afterAll(async () => {
@@ -374,6 +384,11 @@ describe("encryptStoredAddresses migration", () => {
     expect(first.employeesUpdated).toBe(1);
     expect(first.requestsUpdated).toBe(1);
     expect(first.auditRowsUpdated).toBe(1);
+    const saves = await t.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "company.update"));
+    expect(saves).toEqual([expect.objectContaining(PROFILE_SAVE)]);
 
     // Every store now holds ciphertext that decrypts to the original object.
     const row = await rawEmployee(migEmployeeId);

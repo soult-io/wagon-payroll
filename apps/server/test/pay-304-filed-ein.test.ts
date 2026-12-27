@@ -288,7 +288,7 @@ describe("a W-2/W-3 is recorded and there is something to say", () => {
   it("the field stands next to the filing, not in it", async () => {
     await play([["new", 10, EIN_B]]);
     const body = await record(day(9));
-    expect(Object.keys(body).sort()).toEqual([FIELD, "filing"]);
+    expect(Object.keys(body).sort()).toEqual([FIELD, "employerAsFiled", "filing"]);
     expect(body.filing).toMatchObject({ status: "filed", filedOn: day(9) });
     expect(body.filing).not.toHaveProperty(FIELD);
   });
@@ -335,7 +335,11 @@ it.each([
   const id = await insertFiling(env as never, { year: 2026, formType, quarter });
   const res = await postFile(env, id, day(9));
   expect(res.statusCode, res.body).toBe(200);
-  expect(Object.keys(res.json() as object)).toEqual(["filing"]);
+  const body = res.json() as Record<string, unknown>;
+  expect([Object.keys(body).sort(), body.employerAsFiled]).toEqual([
+    ["employerAsFiled", "filing"],
+    null,
+  ]);
 });
 
 describe("guard: a refused filing has no field", () => {

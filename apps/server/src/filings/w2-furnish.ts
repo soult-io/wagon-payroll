@@ -22,7 +22,6 @@ import {
   emailOutbox,
   employees,
   taxFilings,
-  w2DeliveryConsents,
   w2FurnishedFigures,
   w2Furnishings,
 } from "@payroll/db";
@@ -33,7 +32,7 @@ import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { lockEmployee, type Tx } from "../payroll/locks.js";
-import { localDate, localDayStart } from "../payroll/run-dates.js";
+import { localDate } from "../payroll/run-dates.js";
 import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
@@ -55,16 +54,23 @@ import {
 import {
   type CopyFigures,
   copyHash,
+  countedRows,
   electronicW2AccessThrough,
+  employerCorrectionOf,
+  filedEmployerCorrections,
   type FurnishingRow,
   furnishingRows,
   furnishingRowsByEmployee,
   freezeFigures,
   furnishingState,
   hashVersionFor,
+  heldCopy,
   isCorrected,
   latestGivenCopies,
   latestRow,
+  ONLINE_METHODS,
+  offChannelCutoff,
+  offChannelCutoffs,
   recordFurnishing,
   showsStateNumber,
   w2FiguresHash,
@@ -114,7 +120,7 @@ interface Deps {
 
 /**
  * PAY-217: a former employee asked for a year that is not online for them
- * — never furnished online, its window closed, or its current figures were
+ * — never furnished online, its window closed, or the copy due online was
  * never posted (SME ruling R3, reading B). One error for every cause (no
  * enumeration); the route answers 409 w2_not_available.
  */
@@ -124,9 +130,6 @@ export class W2NotAvailableError extends Error {
     this.name = "W2NotAvailableError";
   }
 }
-
-/** The online methods: a W-2 posted (portal_notice) or downloaded (employee_download). */
-const ONLINE_METHODS: ReadonlySet<string> = new Set(["portal_notice", "employee_download"]);
 
 /**
  * PAY-217 (SME R3): some online furnishing of the year carries `hash` —
@@ -143,7 +146,7 @@ function figuresWentOnline(rows: readonly FurnishingRow[], hash: string, year: n
 
 /**
  * PAY-217: true when a former employee's download of `year` would succeed
- * on its figures — the current figures went online (figuresWentOnline).
+ * on its figures — the copy the download shows went online (onlineHash).
  * The list's `downloadable` flag; the PDF route re-checks under the lock.
  */
 export async function currentFiguresWentOnline(
@@ -151,7 +154,7 @@ export async function currentFiguresWentOnline(
   employeeId: number,
   year: number,
 ): Promise<boolean> {
-  const hash = await currentHash(db, employeeId, year);
+  const hash = await onlineHash(db, employeeId, year);
   if (hash === null) return false;
   return figuresWentOnline(await furnishingRows(db, employeeId, year), hash, year);
 }
@@ -167,7 +170,7 @@ export async function currentFiguresWentOnline(
  * with other figures.
  *
  * PAY-217 `formerEmployee`: after the lock, the year must be inside an
- * online window on `today` (onlineW2Windows) and its current figures must
+ * online window on `today` (onlineW2Windows) and the copy due online must
  * have gone online (figuresWentOnline) — else W2NotAvailableError and
  * nothing is recorded or rendered. Both checks sit inside the locked
  * transaction, so a correction committing meanwhile is never rendered
@@ -186,13 +189,7 @@ export async function furnishAndRender(
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
     if (furnishing.formerEmployee) {
-      const windows = await onlineW2Windows(
-        tx,
-        employeeId,
-        furnishing.formerEmployee.today,
-        deps.config.appTz,
-      );
-      if (!windows.some((w) => w.taxYear === year)) throw new W2NotAvailableError();
+      await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
     const { input, boxes } = await w2InputWithBoxes(
       { db: tx, config: deps.config },
@@ -201,11 +198,17 @@ export async function furnishAndRender(
       // PAY-208: the January gate on the company-local date, like the list.
       { requireBundledForm: true, today: localDate(new Date(), deps.config.appTz) },
     );
+    const earlier =
+      furnishing.method === "employee_download"
+        ? await copyUntilCorrected(tx, employeeId, year, boxes)
+        : null;
     if (furnishing.formerEmployee) {
-      const hash = copyHash(employeeId, year, boxes);
-      if (!figuresWentOnline(await furnishingRows(tx, employeeId, year), hash, year)) {
-        throw new W2NotAvailableError();
-      }
+      const hash = earlier?.boxesHash ?? copyHash(employeeId, year, boxes);
+      await assertWentOnline(tx, employeeId, year, hash);
+    }
+    if (earlier) {
+      const given = await inForceInput({ db: tx, config: deps.config }, employeeId, year, earlier);
+      return renderW2EmployeePacket(given, { corrected: earlier.corrected });
     }
     const { corrected } = await furnishCurrent(tx, {
       employeeId,
@@ -219,6 +222,29 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/** PAY-217: the W-2 with this hash went online (figuresWentOnline), or W2NotAvailableError. */
+async function assertWentOnline(
+  tx: Tx,
+  employeeId: number,
+  year: number,
+  hash: string,
+): Promise<void> {
+  const rows = await furnishingRows(tx, employeeId, year);
+  if (!figuresWentOnline(rows, hash, year)) throw new W2NotAvailableError();
+}
+
+/** PAY-217: a former employee's year is inside an online window on `today`, or W2NotAvailableError. */
+async function assertOnlineWindow(
+  tx: Tx,
+  employeeId: number,
+  year: number,
+  today: string,
+  config: AppConfig,
+): Promise<void> {
+  const windows = await onlineW2Windows(tx, employeeId, today, config.appTz);
+  if (!windows.some((w) => w.taxYear === year)) throw new W2NotAvailableError();
 }
 
 /**
@@ -311,9 +337,21 @@ const VIA: Record<string, FurnishedVia> = {
 export interface FurnishingView {
   corrected: boolean;
   correctionToFurnish: boolean;
+  /**
+   * PAY-304: owed in a filed year for the employer name or address. Without
+   * correctionToFurnish: called wrong on the W-2 of now, and no copy may go out.
+   */
+  employerCorrectionOwed?: true;
+  /** PAY-304 (ruling 72): with it, but a copy from the app may not match the W-2 as filed: none is made. */
+  employerCorrectionBlocked?: true;
   furnished: FurnishedVia;
   /** Company-local (APP_TZ) date of the latest furnishing. */
   furnishedOn: string | null;
+}
+
+/** Not printable now: an issue, unreadable boxes, or a given copy that can't be verified. */
+function isOnHold(f: W2Figures): boolean {
+  return isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
 }
 
 /** R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected"). */
@@ -324,13 +362,17 @@ function viewOf(
   channel: { consented: boolean; electronicUntil: Date | null },
   appTz: string,
 ): FurnishingView {
-  const blocked = isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
+  const blocked = isOnHold(f);
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
     ? furnishingState(rows, "", opts)
-    : furnishingState(rows, copyHash(f.employeeId, year, f as ReadableW2Figures), opts);
-  const latest = state.latest;
+    : furnishingState(
+        countedRows(rows, f),
+        copyHash(f.employeeId, year, f as ReadableW2Figures),
+        opts,
+      );
+  const latest = latestRow(rows);
   return {
     corrected: !blocked && state.corrected,
     correctionToFurnish: !blocked && state.correctionToFurnish,
@@ -349,73 +391,24 @@ export async function furnishingViews(
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
   const electronic = await electronicW2Channel(deps.db, ids, year);
   const cutoffs = await offChannelCutoffs(deps.db, ids, deps.config.appTz);
+  // A W-2 on hold says so itself and is never owed.
+  const readable = figures.filter((f): f is ReadableW2Figures => !isOnHold(f));
+  const forEmployer = await filedEmployerCorrections(deps.db, year, readable, rows);
   return new Map(
     figures.map((f) => {
+      const owed = forEmployer.get(f.employeeId);
       const consented = electronic.has(f.employeeId);
       const electronicUntil = consented ? null : (cutoffs.get(f.employeeId) ?? null);
-      return [
-        f.employeeId,
-        viewOf(
-          f,
-          year,
-          rows.get(f.employeeId) ?? [],
-          { consented, electronicUntil },
-          deps.config.appTz,
-        ),
-      ];
+      const channel = { consented, electronicUntil };
+      const view = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
+      if (owed === undefined) return [f.employeeId, view];
+      if (owed === "no") return [f.employeeId, { ...view, correctionToFurnish: false }];
+      // The other two also hold a W-2 without a newer copy to give (ruling 83).
+      if (owed === "owed" && !view.correctionToFurnish) return [f.employeeId, view];
+      const blocked = owed === "blocked" ? { employerCorrectionBlocked: true as const } : {};
+      return [f.employeeId, { ...view, employerCorrectionOwed: true, ...blocked }];
     }),
   );
-}
-
-/**
- * PAY-208 + PAY-217: when the employee left the electronic channel — the
- * consent withdrawal, or the first company-local instant of the termination
- * date (a terminated row without a date: its last update, else the epoch —
- * every posting then needs paper too), whichever is
- * earlier. A portal_notice posted at or after it is not a delivery: a
- * correction posted online then is ALSO owed on paper (federal SME rulings
- * 2026-10-04 and 2026-10-05 R2). null = still on the channel's terms.
- */
-function offChannelCutoff(
-  employee: { status: string; terminationDate: string | null; updatedAt: Date | null },
-  withdrawnAt: Date | null,
-  appTz: string,
-): Date | null {
-  const terminated =
-    employee.status !== "terminated"
-      ? null
-      : employee.terminationDate
-        ? localDayStart(employee.terminationDate, appTz)
-        : (employee.updatedAt ?? new Date(0));
-  if (withdrawnAt === null) return terminated;
-  if (terminated === null) return withdrawnAt;
-  return withdrawnAt.getTime() < terminated.getTime() ? withdrawnAt : terminated;
-}
-
-/** offChannelCutoff of every employee among `ids` that has one. */
-async function offChannelCutoffs(
-  db: Pick<Db, "select">,
-  ids: readonly number[],
-  appTz: string,
-): Promise<Map<number, Date>> {
-  if (ids.length === 0) return new Map();
-  const rows = await db
-    .select({
-      id: employees.id,
-      status: employees.status,
-      terminationDate: employees.terminationDate,
-      updatedAt: employees.updatedAt,
-      withdrawnAt: w2DeliveryConsents.withdrawnAt,
-    })
-    .from(employees)
-    .leftJoin(w2DeliveryConsents, eq(w2DeliveryConsents.employeeId, employees.id))
-    .where(inArray(employees.id, [...ids]));
-  const out = new Map<number, Date>();
-  for (const r of rows) {
-    const cutoff = offChannelCutoff(r, r.withdrawnAt ?? null, appTz);
-    if (cutoff !== null) out.set(r.id, cutoff);
-  }
-  return out;
 }
 
 /**
@@ -487,9 +480,7 @@ export async function undeliveredW2Notices(
 
 /** R7: the bare corrected flag of the employee's W-2 (false when not ready). */
 export async function isMyW2Corrected(db: Db, employeeId: number, year: number): Promise<boolean> {
-  const current = await currentHash(db, employeeId, year);
-  if (current === null) return false;
-  return isCorrected(await furnishingRows(db, employeeId, year), current, hashVersionFor(year));
+  return (await onlineCopy(db, employeeId, year))?.corrected ?? false;
 }
 
 /**
@@ -562,14 +553,52 @@ export async function w2AccessThrough(
   );
 }
 
-/** The current figures hash, or null (no W-2, blocked, or unreadable). */
-export async function currentHash(
+/** The hash of the W-2 the employee gets online, or null (no W-2, blocked, or unreadable). */
+export async function onlineHash(
   db: Pick<Db, "select">,
   employeeId: number,
   year: number,
 ): Promise<string | null> {
+  return (await onlineCopy(db, employeeId, year))?.boxesHash ?? null;
+}
+
+/** The W-2 the employee gets online: the one they keep for now (copyUntilCorrected), else their W-2 of now. */
+async function onlineCopy(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<{ boxesHash: string; corrected: boolean } | null> {
   const figures = await printableFigures(db, employeeId, year);
-  return figures === null ? null : copyHash(employeeId, year, figures);
+  if (figures === null) return null;
+  const earlier = await copyUntilCorrected(db, employeeId, year, figures);
+  if (earlier) return earlier;
+  const boxesHash = copyHash(employeeId, year, figures);
+  const rows = countedRows(await furnishingRows(db, employeeId, year), figures);
+  return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
+}
+
+/**
+ * PAY-304 (ruling 66): in a filed year an employee who is owed a corrected copy
+ * for the employer name or address keeps, online, the copy they were given until
+ * the corrected one is posted or marked as given: a new one there needs its own
+ * notice (26 CFR 31.6051-1(j)(5)). null: nothing of the kind is owed.
+ */
+async function copyUntilCorrected(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<{ boxesHash: string; corrected: boolean } | null> {
+  const rows = await furnishingRows(db, employeeId, year);
+  const owed = await employerCorrectionOf(db, year, figures, rows);
+  if (owed === undefined || owed === "no") return null;
+  const given = heldCopy(rows, "online");
+  if (given === null) return null;
+  const { boxesHash } = given;
+  const first = rows
+    .filter((r) => r.boxesHash === boxesHash)
+    .reduce((a, r) => (r.id < a.id ? r : a), given);
+  return { boxesHash, corrected: first.corrected };
 }
 
 /**
@@ -612,6 +641,13 @@ export async function w2w3Filed(db: Pick<Db, "select">, year: number): Promise<b
   return (await filedW2Years(db)).has(year);
 }
 
+/** The number in the marker of sendPaperCourtesy. */
+function correctionNumber(rows: readonly FurnishingRow[], currentHash: string): number {
+  const hashes = [...rows].sort((x, y) => x.id - y.id).map((r) => r.boxesHash);
+  while (hashes.at(-1) === currentHash) hashes.pop();
+  return hashes.filter((h, i) => h !== hashes[i - 1]).length;
+}
+
 /**
  * The paper courtesy mail, once per correction: the marker carries n = the
  * number of runs of equal hashes in id order, after dropping the trailing
@@ -627,14 +663,14 @@ async function sendPaperCourtesy(
   employeeId: number,
   year: number,
   rows: readonly FurnishingRow[],
-  currentHash: string,
+  figures: CopyFigures,
 ): Promise<void> {
-  const ordered = [...rows].sort((x, y) => x.id - y.id);
-  while (ordered.length > 0 && ordered[ordered.length - 1]!.boxesHash === currentHash) {
-    ordered.pop();
-  }
-  const n = ordered.filter((r, i) => i === 0 || r.boxesHash !== ordered[i - 1]!.boxesHash).length;
-  const marker = `<!-- w2-changed:${year}:${employeeId}:${n} -->`;
+  const currentHash = copyHash(employeeId, year, figures);
+  const n = correctionNumber(countedRows(rows, figures), currentHash);
+  const marker = (i: number) => `<!-- w2-changed:${year}:${employeeId}:${i} -->`;
+  // An earlier release numbered the prints that countedRows leaves out too.
+  const last = correctionNumber(rows, currentHash);
+  const markers = Array.from({ length: last - n + 1 }, (_, i) => marker(n + i));
   const sent = await tx
     .select({ id: emailOutbox.id })
     .from(emailOutbox)
@@ -642,7 +678,7 @@ async function sendPaperCourtesy(
       and(
         eq(emailOutbox.eventType, EVENT_TYPE.w2Changed),
         eq(emailOutbox.userId, userId),
-        like(emailOutbox.bodyHtml, `%${marker}%`),
+        or(...markers.map((m) => like(emailOutbox.bodyHtml, `%${m}%`))),
       ),
     )
     .limit(1);
@@ -655,7 +691,7 @@ async function sendPaperCourtesy(
     userId,
     eventType: EVENT_TYPE.w2Changed,
     subject: rendered.subject,
-    bodyHtml: `${rendered.html}${marker}`,
+    bodyHtml: `${rendered.html}${marker(n)}`,
   });
 }
 
@@ -740,8 +776,9 @@ async function postCorrectionOnline(
  * → "w2_changed_notice_sent"; a former employee's mail also says a paper
  * copy is coming (R2, one combined mail). Otherwise → paper: a courtesy
  * mail when there is a login → "w2_paper_correction_needed". Not furnished,
- * filed with SSA, blocked or not yet available → null. The caller holds the
- * employee lock in `tx`.
+ * blocked or not yet available → null; so is a year filed with SSA, unless the
+ * W-2 as filed is owed for box c (PAY-304, ruling 80: a changed amount, EIN or
+ * state number alone sends nothing then). The caller holds the employee lock in `tx`.
  */
 export async function furnishCorrectionIfNeeded(
   tx: Tx,
@@ -752,9 +789,11 @@ export async function furnishCorrectionIfNeeded(
 ): Promise<CorrectionFollowUp | null> {
   if (!isW2Available(taxYear, today)) return null;
   const rows = await furnishingRows(tx, employeeId, taxYear);
-  if (rows.length === 0 || (await w2w3Filed(tx, taxYear))) return null;
+  if (rows.length === 0) return null;
   const figures = await printableFigures(tx, employeeId, taxYear);
   if (figures === null) return null;
+  const isFiled = await w2w3Filed(tx, taxYear);
+  if (isFiled && (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed") return null;
   const hash = copyHash(employeeId, taxYear, figures);
   const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
   const employee = found[0];
@@ -765,7 +804,8 @@ export async function furnishCorrectionIfNeeded(
     ? null
     : offChannelCutoff(employee, consent?.withdrawnAt ?? null, config.appTz);
   const version = hashVersionFor(taxYear);
-  const state = furnishingState(rows, hash, { consented, version, electronicUntil });
+  const counted = countedRows(rows, figures);
+  const state = furnishingState(counted, hash, { consented, version, electronicUntil });
   if (!state.correctionToFurnish) return null;
   const postOnline = consented || yearWentOnline(rows, consent, taxYear);
   if (postOnline && employee.userId) {
@@ -783,7 +823,7 @@ export async function furnishCorrectionIfNeeded(
     return posted ? "w2_changed_notice_sent" : null;
   }
   if (employee.userId) {
-    await sendPaperCourtesy(tx, config, employee.userId, employeeId, taxYear, rows, hash);
+    await sendPaperCourtesy(tx, config, employee.userId, employeeId, taxYear, rows, figures);
   }
   return "w2_paper_correction_needed";
 }
@@ -799,7 +839,7 @@ function logFailure(step: string, year: number, err: unknown): void {
 
 /**
  * R6 caller 2 (daily, after syncAnnualFilings): every employee-year with a
- * furnishing in an available, unfiled year gets furnishCorrectionIfNeeded
+ * furnishing in an available year gets furnishCorrectionIfNeeded
  * under its own lock. Catches figure changes that are not an issue (e.g. a
  * tax_config edit). Idempotent: once the correction is furnished the latest
  * delivery equals the current figures. D5: one failing employee-year is

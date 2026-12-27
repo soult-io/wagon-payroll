@@ -466,21 +466,26 @@ export const authEvents = pgTable("auth_events", {
 });
 
 /**
- * Admin mutations to payroll-critical config. Never delete or edit a
- * `company.update` row (PAY-304): they are the only history of the employer name
- * and address, and W-2s and W-3s as given out and as filed are printed from it.
+ * Admin mutations to payroll-critical config. A `company.update` row is never
+ * changed or deleted (PAY-304; trigger in migration 0036): they are the only
+ * history of the employer name and address, and W-2s and W-3s as given out and as
+ * filed are printed from it. The index serves that read.
  */
-export const auditEvents = pgTable("audit_events", {
-  id: bigserial("id", { mode: "bigint" }).primaryKey(),
-  actorId: text("actor_id").notNull(),
-  /** e.g. compensation.update, tax_config.upsert, run.approve */
-  action: text("action").notNull(),
-  entity: text("entity").notNull(),
-  entityId: text("entity_id").notNull(),
-  before: jsonb("before"),
-  after: jsonb("after"),
-  createdAt: createdAt(),
-});
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    actorId: text("actor_id").notNull(),
+    /** e.g. compensation.update, tax_config.upsert, run.approve */
+    action: text("action").notNull(),
+    entity: text("entity").notNull(),
+    entityId: text("entity_id").notNull(),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_events_action_entity_idx").on(t.action, t.entityId, t.id)],
+);
 
 // ---------------------------------------------------------------------------
 // 7. Future-designed (D10): schema only, no UI in v1

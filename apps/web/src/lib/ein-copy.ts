@@ -1,6 +1,7 @@
 /**
  * PAY-299 part 2: every string and condition of the company EIN field, the
- * "Why are you changing your EIN?" dialog and the messages after a save.
+ * "Why are you changing your EIN?" dialog and the messages after a save. When
+ * the name or address is asked about too, company-change-copy.ts uses its parts.
  * Pure: no Vue, no I/O. Counts and years only; the masked EIN appears in the
  * help under the field and nowhere else.
  */
@@ -17,7 +18,7 @@ export interface CompanyPayload {
   ein?: string;
 }
 
-type EinPart =
+export type EinPart =
   | { kind: "text"; text: string }
   | { kind: "warn"; text: string }
   | { kind: "list"; heading: string; items: string[] };
@@ -33,7 +34,7 @@ export interface EinDialogContent {
 }
 
 /** The W-2s given out, as the copy needs them. */
-interface Given {
+export interface Given {
   open: W2sGivenYear[];
   openYears: string;
   filedYears: string;
@@ -41,7 +42,7 @@ interface Given {
   one: boolean;
 }
 
-function givenOf(state: EinState): Given {
+export function givenOf(state: Pick<EinState, "w2sGiven">): Given {
   const sorted = [...state.w2sGiven].sort((a, b) => a.taxYear - b.taxYear);
   const years = (entries: W2sGivenYear[]) => joinLabels(entries.map((e) => String(e.taxYear)));
   const open = sorted.filter((g) => !g.filed && g.employees > 0);
@@ -84,8 +85,11 @@ export function einHelp(status: EinStatus, einMasked: string | null): [string, s
 
 const ONLINE_ONE =
   "If they get their W-2 online, they usually have the corrected one by the next morning, and we email them.";
-const ONLINE_MANY =
+export const ONLINE_MANY =
   "Employees who get their W-2 online usually have the corrected one by the next morning, and we email them.";
+export const SOME_MAY_NEED_ONE = "Some employees may need a corrected W-2.";
+export const SENT_WITHOUT_EIN =
+  "If you already sent W-2s to a state without an EIN, ask that state how to correct them.";
 const CORRECT_ALL = "We make a corrected W-2 for everyone whose W-2 shows a different EIN.";
 const NO_PAPER_MAIL = "We don't mail paper W-2s.";
 const SSA_DATE = "Your SSA due date stays the same.";
@@ -93,13 +97,13 @@ const SSA_DATE = "Your SSA due date stays the same.";
 const OLD_EIN_WAGES =
   "Use the EIN your business had when it paid these wages. If you've gotten a new EIN since then, don't enter the new one here yet.";
 
-const STATE_DEFAULTS =
+export const STATE_DEFAULTS =
   "If you left your New York or Illinois account number blank, we use your EIN there. Corrected W-2s will show the EIN you just typed there too. A state number you typed in yourself stays as it is.";
 
-const STATE_FOLLOW_UP =
+export const STATE_FOLLOW_UP =
   "If you typed in a state number that includes the wrong EIN, change it under State tax account numbers right after you save. If you sent W-2s, payroll tax returns or unemployment reports to a state with the wrong EIN, ask the state agency you sent them to how to correct them.";
 
-const FEDERAL_FOLLOW_UP =
+export const FEDERAL_FOLLOW_UP =
   'If you filed Forms 941 (your quarterly payroll tax returns) or other federal tax forms with a wrong EIN, ask the IRS or a tax professional how to fix them. If a Form 941 for the same year has a wrong EIN, also enter that EIN in box h of your Form W-3, "Other EIN used this year".';
 
 /** "3 employees already have their 2026 W-2", one sentence per open year. */
@@ -114,7 +118,11 @@ function countSentences(given: Given, ending = ""): string {
 }
 
 /** "Did you already file…?": once SSA has the W-2s, this app's corrected copies are the wrong form. */
-function filedQuestion({ open, openYears }: Given, problem = "under a wrong EIN"): EinPart {
+export function filedQuestion(
+  { open, openYears }: Given,
+  /** What can be wrong about the EIN; null: the EIN isn't asked about. */
+  problem: string | null = "under a wrong EIN",
+): EinPart {
   const several = open.length > 1;
   const which = several ? `any of your ${openYears}` : `your ${openYears}`;
   const mark = several ? "those years" : "them";
@@ -122,7 +130,7 @@ function filedQuestion({ open, openYears }: Given, problem = "under a wrong EIN"
   const unable = several ? "a year" : "them";
   return {
     kind: "warn",
-    text: `Did you already file ${which} W-2s with Social Security (SSA) ${problem}? If so, select Cancel and mark ${mark} as filed first. ${whose} employees need Form W-2c, not the corrected W-2s this app makes. If you can't mark ${unable} as filed, or if SSA got the right EIN, contact support before you save.`,
+    text: `Did you already file ${which} W-2s with Social Security (SSA)${problem === null ? "" : ` ${problem}`}? If so, select Cancel and mark ${mark} as filed first. ${whose} employees need Form W-2c, not the corrected W-2s this app makes. If you can't mark ${unable} as filed, or if SSA got the right ${problem === null ? "name and address" : "EIN"}, contact support before you save.`,
   };
 }
 
@@ -133,10 +141,14 @@ function filedYearsNote({ filedYears }: Given): string[] {
   ];
 }
 
-const printCopies = ({ one }: Given): string =>
+export const printCopies = ({ one }: Given): string =>
   one
     ? `If the employee gets their W-2 on paper, print the corrected copy and give or mail it to them. ${NO_PAPER_MAIL}`
     : `Print the corrected copies for employees who get their W-2 on paper, and give or mail them. ${NO_PAPER_MAIL}`;
+
+/** When nobody can say yet whether a corrected copy is needed. */
+export const printIfNeeded = ({ one }: Given): string =>
+  `If ${one ? "the employee" : "anyone"} needs a corrected copy on paper, print it and give or mail it to them. ${NO_PAPER_MAIL}`;
 
 const waitToFile = ({ one }: Given): string =>
   `Wait until ${one ? "the employee has the" : "everyone has their"} corrected copy before you mark the W-2s as filed in this app. ${SSA_DATE}`;
@@ -174,7 +186,7 @@ const NOT_SURE_PARTS: EinPart[] = [
   'If the number you just typed is the only EIN the IRS has given your business, come back and choose "The old number was typed wrong". If you have letters with two different EINs, talk to a tax professional first.',
 ].map(text);
 
-const SAVE_AND_CORRECT = { action: "save", label: "Save and correct W-2s" } as const;
+export const SAVE_AND_CORRECT = { action: "save", label: "Save and correct W-2s" } as const;
 const KEEP = { action: "keep", label: "Keep the current EIN" } as const;
 
 type FollowUp = Pick<EinDialogContent, "parts" | "primary" | "cancel">;
@@ -205,7 +217,7 @@ function missingParts(given: Given): EinPart[] {
     ...filedYearsNote(given).map(text),
     text(printCopies(given)),
     text(waitToFile(given)),
-    text("If you already sent W-2s to a state without an EIN, ask that state how to correct them."),
+    text(SENT_WITHOUT_EIN),
   ];
 }
 
@@ -222,9 +234,7 @@ function unreadableParts(given: Given): EinPart[] {
     ),
     text(STATE_DEFAULTS),
     ...filedYearsNote(given).map(text),
-    text(
-      `If ${given.one ? "the employee" : "anyone"} needs a corrected copy on paper, print it and give or mail it to them. ${NO_PAPER_MAIL}`,
-    ),
+    text(printIfNeeded(given)),
     text(
       `Check the W-2 list the next day. If anyone needs a corrected copy, wait until they have it before you mark the W-2s as filed in this app. ${SSA_DATE}`,
     ),
@@ -273,9 +283,9 @@ export function einReason(status: EinStatus): EinChangeReason {
 
 // ------------------------------------------------------------------ errors
 
-const EIN_STATUSES: readonly unknown[] = ["readable", "missing", "unreadable"];
+export const EIN_STATUSES: readonly unknown[] = ["readable", "missing", "unreadable"];
 
-function isGivenYear(value: unknown): value is W2sGivenYear {
+export function isGivenYear(value: unknown): value is W2sGivenYear {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
@@ -322,7 +332,7 @@ export function einFailure(
       text: "We can't tell whether that was saved. Check your connection and try again. Trying again is safe.",
     };
   }
-  if (status === 409 && code === "ein_reason_required") {
+  if (status === 409 && (code === "ein_reason_required" || code === "company_reasons_needed")) {
     return {
       kind: "changed",
       text: "Nothing was saved. Something changed while this window was open. Read this again, then choose what to do.",
@@ -364,24 +374,30 @@ export const WRONG_EIN_AT_STATE = toState("the wrong EIN");
 export const WRONG_EIN_AT_IRS =
   "If your Forms 941 also had the wrong EIN, ask the IRS or a tax professional how to fix them.";
 
-function filedYearsToast(before: EinStatus, years: string): string {
+export function filedYearsToast(before: EinStatus, years: string): string {
   const lead = `Your ${years} W-2s are marked as filed, so this didn't correct them.`;
   return before === "missing"
     ? `${lead} If you filed them with no EIN or a wrong one, ask SSA (800-772-6270) or a tax professional how to correct them. This app doesn't make the forms for that. ${toState("no EIN or a wrong one")}`
     : `${lead} If you filed them with a wrong EIN, you'll need ${W2C_SETS} ${WRONG_EIN_AT_STATE} ${WRONG_EIN_AT_IRS} If your business got a new EIN, that alone isn't a reason to correct them.`;
 }
 
-function correctionsToast(before: EinStatus, { open, openYears }: Given): EinToast {
-  const who = before === "unreadable" ? "Some employees may need a corrected W-2." : CORRECT_ALL;
+/** Where to see who needs a paper copy; nothing when no year is open any more. */
+export function paperCopiesText({ open, openYears }: Given): string[] {
+  if (!openYears) return [];
   // The Tax filings list opens on the current calendar year.
   const rows =
     open.length > 1
       ? `. For each of ${openYears}, set the year and select the W-2/W-3 row`
       : `, set the year to ${openYears}, and select the W-2/W-3 row`;
-  const next = openYears
-    ? ` To see who needs a paper copy, open Tax filings${rows}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`
-    : "";
-  return { type: "stickyInfo", summary: "EIN saved", detail: `${who} ${ONLINE_MANY}${next}` };
+  return [
+    `To see who needs a paper copy, open Tax filings${rows}. Wait until everyone has their corrected copy before you mark the W-2s as filed.`,
+  ];
+}
+
+function correctionsToast(before: EinStatus, given: Given): EinToast {
+  const who = before === "unreadable" ? SOME_MAY_NEED_ONE : CORRECT_ALL;
+  const detail = [who, ONLINE_MANY, ...paperCopiesText(given)].join(" ");
+  return { type: "stickyInfo", summary: "EIN saved", detail };
 }
 
 /**
@@ -430,18 +446,22 @@ export function einSaveToasts(save: {
 
 const ADDRESS_LINES = ["line1", "line2", "city", "state", "zip"] as const;
 
-/** Whether the name or address in the form differs from the saved profile. */
-export function hasOtherEdits(
-  payload: CompanyPayload,
-  saved: Pick<CompanyProfile, "legalName" | "address">,
-): boolean {
-  const { address } = saved;
-  if (payload.legalName !== saved.legalName.trim()) return true;
+type OnFile = Pick<CompanyProfile, "legalName" | "address">;
+
+export const nameDiffers = (payload: CompanyPayload, saved: OnFile): boolean =>
+  payload.legalName !== saved.legalName.trim();
+
+export function addressDiffers(payload: CompanyPayload, { address }: OnFile): boolean {
   if (ADDRESS_LINES.some((k) => (payload.address[k] ?? "") !== (address?.[k] ?? "").trim())) {
     return true;
   }
   // With no address saved, the form fills in a country by itself.
   return address !== null && payload.address.country !== address.country.trim().toUpperCase();
+}
+
+/** Whether the name or address in the form differs from the saved profile. */
+export function hasOtherEdits(payload: CompanyPayload, saved: OnFile): boolean {
+  return nameDiffers(payload, saved) || addressDiffers(payload, saved);
 }
 
 /** Under the Save button after the dialog closed without saving. */

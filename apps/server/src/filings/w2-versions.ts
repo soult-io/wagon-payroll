@@ -53,7 +53,7 @@ import {
   hashVersionFor,
   latestRow,
 } from "./w2-furnish-core.js";
-import { currentHash, type FurnishedVia } from "./w2-furnish.js";
+import { type FurnishedVia, onlineHash } from "./w2-furnish.js";
 
 export { VersionNotAvailableError, VersionUnreadableError } from "./w2-frozen.js";
 
@@ -201,7 +201,7 @@ export async function allVersions(
   return versionsOf(rows, frozen ?? new Set(), appTz);
 }
 
-/** The version carries the figures hashed `current` under the year's hash version. */
+/** The version is the W-2 hashed `current` (the one online now, or the W-2 of now) under the year's hash version. */
 function isCurrent(v: W2Version, current: string | null, year: number): boolean {
   return current !== null && v.hashVersion === hashVersionFor(year) && v.boxesHash === current;
 }
@@ -246,7 +246,7 @@ export async function myW2Versions(
   const { db, config } = deps;
   const versions = await onlineVersions(db, employeeId, year, config.appTz);
   if (versions.length === 0) return [];
-  const current = await currentHash(db, employeeId, year);
+  const current = await onlineHash(db, employeeId, year);
   const windows = await onlineW2Windows(db, employeeId, today, config.appTz);
   const open = windows.some((w) => w.taxYear === year);
   // Of any method: a version can have been handed out on paper before it was online.

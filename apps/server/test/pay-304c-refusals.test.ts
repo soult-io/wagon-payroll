@@ -237,7 +237,12 @@ describe("answers where nothing is asked: ask is null, and the same try without 
     const id = await insertFiling(env as never, { year: 2026, formType, quarter });
     await expectRefused(env, id, { sent: answer("on_file", { NY: "ein" }) }, needs(null));
     const res = await tryFile(env, id);
-    expect([res.statusCode, Object.keys(res.json() as object)]).toEqual([200, ["filing"]]);
+    const body = res.json() as Record<string, unknown>;
+    expect([res.statusCode, Object.keys(body).sort(), body.employerAsFiled]).toEqual([
+      200,
+      ["employerAsFiled", "filing"],
+      null,
+    ]);
   });
 });
 

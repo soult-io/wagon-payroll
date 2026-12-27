@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env222 } from "./pay-222-harness.js";
 import { furnishModule, insertFrozen, insertRawFurnishing } from "./pay-223-harness.js";
-import { companyAudits, put } from "./pay-299b-harness.js";
+import { companyAudits, loseSaves } from "./pay-299b-harness.js";
 import {
   asSaved,
   BOX,
@@ -46,6 +46,7 @@ import {
   step,
   w3Prints,
 } from "./pay-304e-harness.js";
+import { savePage } from "./pay-304g-harness.js";
 
 let env: Env222;
 beforeAll(async () => {
@@ -58,26 +59,20 @@ noAmountMoves(() => env);
 const MOVE = { address: "changed" } as const;
 const TYPO = { address: "wrong" } as const;
 
-/** Save through the page, as v1.41.0 and PR 1 do: no reason, no mark. */
-async function savePage(to: Label): Promise<void> {
-  await step(env);
-  const { name: legalName, address } = BOX[to];
-  const res = await put(env, { legalName, address });
-  expect(res.statusCode, res.body).toBe(200);
-}
-
-it("guard: the helper leaves what the page leaves: the company row and the event", async () => {
-  const p = await paper(env, "Pat Paper");
-  await hand(env, p);
-  await savePage("NB");
-  const real = [await onFile(env), (await companyAudits(env)).map((a) => ({ ...a, actor_id: "" }))];
-  await env.t.pglite.exec("DELETE FROM audit_events WHERE action = 'company.update'");
-  await sqlBox(env, BOX.A);
-  await save(env, "NB");
-  expect([
+it("the helper leaves what the page leaves: the company row and the event, with the owner's reasons", async () => {
+  const reasons = { name: "wrong", address: "changed" } as const;
+  const seen = async () => [
     await onFile(env),
     (await companyAudits(env)).map((a) => ({ ...a, actor_id: "" })),
-  ]).toEqual(real);
+  ];
+  const pat = await paper(env, "Pat Paper");
+  await hand(env, pat);
+  await savePage(env, "NB", reasons);
+  const real = await seen();
+  await loseSaves(env);
+  await sqlBox(env, BOX.A);
+  await save(env, "NB", reasons);
+  expect(await seen()).toEqual(real);
 });
 
 describe("a change without a reason", () => {
@@ -105,11 +100,11 @@ describe("a change without a reason", () => {
 
       let filing: number | undefined;
       const steps = [
-        () => savePage("B"),
+        () => change(env, "B"), // by the previous release: this one asks
         async () => {
           filing = await fileOn(env, localDay());
         },
-        () => savePage("C"),
+        () => savePage(env, "C"), // not asked: the year is filed
       ];
       for (const next of steps.slice(0, count)) {
         await next();
@@ -281,7 +276,7 @@ describe("a change without a reason", () => {
   it("guard: a save of another field, with the same name and address: no flag", async () => {
     const pat = await paper(env, "Pat Paper");
     await hand(env, pat);
-    await savePage("A");
+    await savePage(env, "A");
     expect(await listed(env, pat)).toEqual(stands());
   });
 });
@@ -523,7 +518,7 @@ describe("the log rows are lost: copies are compared by value", () => {
       await change(env, "B", MOVE);
       await hand(env, quinn); // B, with the key
       if (later) await change(env, later, MOVE);
-      await env.t.pglite.exec("DELETE FROM audit_events WHERE action = 'company.update'");
+      await loseSaves(env);
       await daily(env);
       await daily(env);
       expect([await listed(env, pat), await listed(env, quinn)]).toEqual([stands(), stands()]);
@@ -549,7 +544,7 @@ describe("marked saves are there, and PR 1 runs again (a rollback from PR 2)", (
     expect(await given(env, olga)).toEqual(["portal_notice no key", "portal_notice B CORRECTED"]);
     expect(await changedMails(env, olga)).toBe(1);
     // A save without a mark now: a new W-2 has the new value and its key.
-    await savePage("C");
+    await change(env, "C");
     expect(await hand(env, zoe)).toBe("C");
     expect((await given(env, zoe))[0]).toBe("admin_print C");
     await daily(env);

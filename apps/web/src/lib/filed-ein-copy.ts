@@ -63,11 +63,11 @@ function different(filed: string, current: string, year: number, on: string): Bo
     title: "Filing recorded. Check which EIN you sent.",
     lead: same
       ? [
-          `If you sent your ${year} W-2s to Social Security (SSA) with the EIN that was on file here on ${on}, your filing date, and it was the right EIN for those wages, there's nothing to fix.`,
+          `If you sent your ${year} W-2s to Social Security (SSA) with the EIN that was on file here on ${on}, your filing date, and it was the right EIN for those wages, there's nothing to fix about the EIN.`,
           `That's the EIN we recorded. It isn't the one on file now, but both end in ${filed}. To see the whole number we recorded, close this window and select Download Copy D next to an employee. It's in box b.`,
         ]
       : [
-          `If you sent your ${year} W-2s to Social Security (SSA) with EIN ${filed}, and that was the right EIN for those wages, there's nothing to fix.`,
+          `If you sent your ${year} W-2s to Social Security (SSA) with EIN ${filed}, and that was the right EIN for those wages, there's nothing to fix about the EIN.`,
           `We recorded ${filed} because it was on file here on ${on}, your filing date. The EIN on file now is ${current}.`,
         ],
     subheading: "If that's not what happened",
@@ -163,7 +163,7 @@ function notRecorded(current: string, year: number, on: string): Body {
   return {
     title: "Filing recorded. Keep a copy of what you sent.",
     lead: [
-      `Keep your own copy of the ${year} W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix.`,
+      `Keep your own copy of the ${year} W-2s and W-3 you sent to Social Security (SSA). If they had the right EIN for those wages, there's nothing to fix about the EIN.`,
       `We don't know which EIN was on file here on ${on}, your filing date, so we didn't record one. The ${year} W-2s in this app show the EIN on file now, ${current}, which may not be the one you sent.`,
     ],
     subheading: "If the EIN wasn't right, or you're not sure",

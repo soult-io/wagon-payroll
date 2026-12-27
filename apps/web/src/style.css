@@ -195,3 +195,9 @@ a {
 .p-component {
   font-family: inherit;
 }
+
+/* Several long messages at once: the stack scrolls, so each can be read and closed. */
+.p-toast {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}

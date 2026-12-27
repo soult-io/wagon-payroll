@@ -374,7 +374,7 @@ describe("8: edits committed while the filing is being recorded", () => {
     const [ha, hb] = [await held(env, a), await held(env, b)];
     const restore = async () => {
       await env.t.pglite.exec(
-        `TRUNCATE w2_filed_figures; TRUNCATE change_requests CASCADE; DELETE FROM audit_events;
+        `TRUNCATE w2_filed_figures; TRUNCATE change_requests CASCADE; TRUNCATE audit_events;
          UPDATE tax_filings SET status = 'ready', filed_on = NULL`,
       );
       await storeSsn(env, a, ha.ssn);

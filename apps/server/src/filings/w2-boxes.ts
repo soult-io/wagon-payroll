@@ -182,3 +182,15 @@ export function w3Totals(boxes: readonly W2BoxesCents[]): W3TotalsCents {
   if (BOX_KEYS.some((k) => !Number.isSafeInteger(totals[k]))) throw new AnnualFiguresDefectError();
   return totals;
 }
+
+/**
+ * PAY-162: a W-2 (or the W-3 of its year) cannot be issued while a block
+ * issue stands. Fixed message; carries issue codes only, never amounts.
+ * Deliberately not a FilingServiceError (whose mappers copy err.message).
+ */
+export class W2BlockedError extends Error {
+  constructor(public readonly issues: readonly W2IssueCode[]) {
+    super("W-2 not ready");
+    this.name = "W2BlockedError";
+  }
+}
