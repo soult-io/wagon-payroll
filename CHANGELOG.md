@@ -6,6 +6,77 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.43.0] - 2026-12-27
+
+**After you upgrade:** before January 1, check that your business name and
+address are right under Config → Company. From that day, the app can post 2026
+W-2s online for employees who agreed to that. Upgrading changes no amounts,
+corrects no W-2s and sends no emails.
+
+**Going back to an older version:** you can go back to 1.42.0. If you told the
+app that an old business name or address was wrong, first wait until the
+corrected W-2s are online, and until you've handed out the paper ones and marked
+them as given. Then don't change the name or address in the older version. Don't
+go back to 1.42.0 if you told the app by mistake that the old one was wrong,
+printed a corrected W-2, and then fixed your answer. Don't go back to 1.41.0 or
+older if you changed your business name or address after you gave out a W-2 or
+marked a year's W-2s as filed. Also don't go back that far if you changed one of
+them and then recorded a W-2/W-3 filing dated before that change. The older
+version could send employees a corrected W-2 they don't need, or tell you to
+hand one out.
+
+### Added
+
+- **The app asks why your business name or address changed (PAY-304)** — if you
+  change one of them after you gave out W-2s that show the old one, or may show
+  it, the app asks before it saves: was the old one wrong on the W-2s, or was it
+  right when you gave them out? It asks only about years you haven't marked as
+  filed, and not if you change only capital letters or extra spaces. If both
+  changed, it asks about each. If you're not sure, nothing is saved, and the app
+  tells you how to find out. If those W-2s had no complete address, there's no
+  question about the address: when you add the address and confirm, the app
+  makes corrected W-2s.
+- **Corrected W-2s after a mistake in your business name or address (PAY-304)**
+  — if you say the old one was wrong, the app makes a corrected W-2, marked
+  CORRECTED, for each employee it knows was given a W-2 with it, for years you
+  haven't marked as filed. Employees who get their W-2s online usually get it by
+  the next morning, with an email. For the others, print it, give it to them,
+  and select "Mark given on paper". If the old one was right at the time, the
+  W-2s you gave out keep it, also after you mark the year as filed.
+- **What to do if the name or address changed after you filed (PAY-304)** — if
+  the business name or address in the app is no longer the one from your filing
+  date, the W-2/W-3 page now says so. It explains what to do if you moved or
+  changed the name, and what to do if the W-2s you filed were wrong.
+
+### Changed
+
+- **Corrected W-2s you still owe after filing (PAY-304)** — this is for a name
+  or address that you told the app was wrong, on or before your filing date. If
+  an employee still has a W-2 with the wrong one when you mark the year as
+  filed, they can still get a corrected W-2. It shows the name and address the
+  app had on your filing date. The app posts it online, lists the employee as
+  needing a paper copy, or both. If the W-2s you filed had the wrong name or
+  address too, contact support right away, before the corrected ones go out. If
+  other details on that W-2 may no longer match what you filed, the app makes no
+  new copy and tells you to contact support.
+- **Your address can't be left incomplete (PAY-304)** — once you've given out a
+  W-2 for a year you haven't marked as filed, the company page doesn't save
+  without a complete business address. It needs address line 1, city, state, ZIP
+  and country.
+
+### Known limits
+
+- Your answer counts for every W-2 with the old name or address. If it was right
+  for some employees and wrong for others, contact support before you save.
+- If the app can't tell which name or address a W-2 shows, it doesn't correct
+  that W-2 only because the name or address was wrong. The W-2 is marked "Check
+  business name and address", and the W-2/W-3 page tells you what to do. This
+  includes W-2s you gave out before a name or address change that you made in an
+  older version.
+- The app doesn't make Forms W-2c (corrected W-2s for a year you've already
+  filed). If the W-2s you filed had a wrong business name or address, employees
+  need a Form W-2c.
+
 ## [1.42.0] - 2026-12-27
 
 **After you upgrade:** before January 1, check that your business name and
