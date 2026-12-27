@@ -1,0 +1,1976 @@
+{
+  "schemaVersion": 2,
+  "runId": "52142107573",
+  "source": "nightly",
+  "gitSha": "34c7998bb9b2fcb721b8a2daf83f7861695e3265",
+  "gitRef": "refs/heads/main",
+  "generatedAt": "2026-12-27T17:06:42.796Z",
+  "overallStatus": "passed",
+  "counts": {
+    "passed": 48,
+    "failed": 0,
+    "skipped": 173,
+    "executed": 48,
+    "total": 221,
+    "flaky": 0
+  },
+  "suites": [
+    {
+      "key": "e2e",
+      "name": "Playwright journeys",
+      "status": "passed",
+      "durationMs": 91998,
+      "counts": {
+        "passed": 48,
+        "failed": 0,
+        "flaky": 0,
+        "skipped": 173,
+        "executed": 48,
+        "total": 221
+      },
+      "tests": [
+        {
+          "name": "login page shows the product name in the tab title and the card",
+          "fullName": "brand.spec.ts login page shows the product name in the tab title and the card",
+          "status": "passed",
+          "durationMs": 426,
+          "file": "brand.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "clock-shift job: runner and server both run at PAYROLL_CLOCK_TARGET (PAY-225)",
+          "fullName": "clock-shift-boot.spec.ts clock-shift job: runner and server both run at PAYROLL_CLOCK_TARGET (PAY-225)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "clock-shift-boot.spec.ts",
+          "attempts": 1,
+          "skipReason": "only in the clock-shift job (CLOCK_SHIFT_REQUIRED=1)"
+        },
+        {
+          "name": "three questions in one window, in the order name, address, EIN; nothing chosen, only Cancel",
+          "fullName": "company-reasons.spec.ts three questions in one window, in the order name, address, EIN; nothing chosen, only Cancel",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the count of the question on the name: one employee",
+          "fullName": "company-reasons.spec.ts the count of the question on the name: one employee",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the count of the question on the name: several, and one not known",
+          "fullName": "company-reasons.spec.ts the count of the question on the name: several, and one not known",
+          "status": "skipped",
+          "durationMs": 2,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the count of the question on the name: only not known",
+          "fullName": "company-reasons.spec.ts the count of the question on the name: only not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the count of the question on the address: two years",
+          "fullName": "company-reasons.spec.ts the count of the question on the address: two years",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the name was wrong",
+          "fullName": "company-reasons.spec.ts what happens: the name was wrong",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the address was wrong, one employee, no state line",
+          "fullName": "company-reasons.spec.ts what happens: the address was wrong, one employee, no state line",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: both were wrong, in two years",
+          "fullName": "company-reasons.spec.ts what happens: both were wrong, in two years",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the name was right",
+          "fullName": "company-reasons.spec.ts what happens: the name was right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the address was right",
+          "fullName": "company-reasons.spec.ts what happens: the address was right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: both were right, with a filed year",
+          "fullName": "company-reasons.spec.ts what happens: both were right, with a filed year",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the name was wrong, the address right, with a filed year",
+          "fullName": "company-reasons.spec.ts what happens: the name was wrong, the address right, with a filed year",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: no address on the W-2s: nothing to choose",
+          "fullName": "company-reasons.spec.ts what happens: no address on the W-2s: nothing to choose",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: no address, and the name was wrong",
+          "fullName": "company-reasons.spec.ts what happens: no address, and the name was wrong",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: no address, and the name was right",
+          "fullName": "company-reasons.spec.ts what happens: no address, and the name was right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: wrong, but nobody's W-2 is known to show it",
+          "fullName": "company-reasons.spec.ts what happens: wrong, but nobody's W-2 is known to show it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: wrong, and some W-2s are not known",
+          "fullName": "company-reasons.spec.ts what happens: wrong, and some W-2s are not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: right, and some W-2s are not known: nothing to check",
+          "fullName": "company-reasons.spec.ts what happens: right, and some W-2s are not known: nothing to check",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the EIN was typed wrong, name and address right",
+          "fullName": "company-reasons.spec.ts what happens: the EIN was typed wrong, name and address right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the EIN was typed wrong, and the address was wrong",
+          "fullName": "company-reasons.spec.ts what happens: the EIN was typed wrong, and the address was wrong",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: no EIN on file, the name was right",
+          "fullName": "company-reasons.spec.ts what happens: no EIN on file, the name was right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: an unreadable EIN is the only thing to correct",
+          "fullName": "company-reasons.spec.ts what happens: an unreadable EIN is the only thing to correct",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: an unreadable EIN is the only thing to correct, one employee",
+          "fullName": "company-reasons.spec.ts what happens: an unreadable EIN is the only thing to correct, one employee",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: no address on file, but nobody's W-2 is known to be without one",
+          "fullName": "company-reasons.spec.ts what happens: no address on file, but nobody's W-2 is known to be without one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "what happens: the same, and the name was wrong on W-2s we know: only the name is certain",
+          "fullName": "company-reasons.spec.ts what happens: the same, and the name was wrong on W-2s we know: only the name is certain",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no address on the W-2s, and an EIN that is missing: both stand there without a choice",
+          "fullName": "company-reasons.spec.ts no address on the W-2s, and an EIN that is missing: both stand there without a choice",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not sure: the name",
+          "fullName": "company-reasons.spec.ts not sure: the name",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not sure: the address, after the name was answered: the name stays typed",
+          "fullName": "company-reasons.spec.ts not sure: the address, after the name was answered: the name stays typed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not sure: a new EIN: name and address stay typed",
+          "fullName": "company-reasons.spec.ts not sure: a new EIN: name and address stay typed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not sure, then another answer: the guidance goes, the results come",
+          "fullName": "company-reasons.spec.ts not sure, then another answer: the guidance goes, the results come",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Cancel: nothing is saved, everything typed stays",
+          "fullName": "company-reasons.spec.ts Cancel: nothing is saved, everything typed stays",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Escape: nothing is saved, everything typed stays",
+          "fullName": "company-reasons.spec.ts Escape: nothing is saved, everything typed stays",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the close icon: nothing is saved, everything typed stays",
+          "fullName": "company-reasons.spec.ts the close icon: nothing is saved, everything typed stays",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "refused again: rebuilt from the new answer, the choices cleared, the new revision is sent",
+          "fullName": "company-reasons.spec.ts refused again: rebuilt from the new answer, the choices cleared, the new revision is sent",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer: the choices are off, Try again sends the same, and it is saved",
+          "fullName": "company-reasons.spec.ts no answer: the choices are off, Try again sends the same, and it is saved",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, no answer, but it was saved: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, no answer, but it was saved: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, no answer, and something else is there: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, no answer, and something else is there: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, no answer, and the old one is there: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, no answer, and the old one is there: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, the other admin saved the same: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, the other admin saved the same: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, the other admin saved something else: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, the other admin saved something else: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, no answer, with an EIN: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, no answer, with an EIN: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, the other admin, with an EIN: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, the other admin, with an EIN: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing is left to ask, the profile can't be read: the window closes and the page says what it knows",
+          "fullName": "company-reasons.spec.ts nothing is left to ask, the profile can't be read: the window closes and the page says what it knows",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer, then Cancel; and no answer, then a refusal: nobody says that nothing was saved",
+          "fullName": "company-reasons.spec.ts no answer, then Cancel; and no answer, then a refusal: nobody says that nothing was saved",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a 400 in the window",
+          "fullName": "company-reasons.spec.ts a 400 in the window",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a 403 in the window",
+          "fullName": "company-reasons.spec.ts a 403 in the window",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "guard: the page was left before the refusal: no window, a message that nothing was saved",
+          "fullName": "company-reasons.spec.ts guard: the page was left before the refusal: no window, a message that nothing was saved",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "an incomplete address: no window, the error takes focus, the empty fields are marked, and it can be fixed",
+          "fullName": "company-reasons.spec.ts an incomplete address: no window, the error takes focus, the empty fields are marked, and it can be fixed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: wrong",
+          "fullName": "company-reasons.spec.ts after saving: wrong",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: right",
+          "fullName": "company-reasons.spec.ts after saving: right",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: wrong, but only W-2s that are not known",
+          "fullName": "company-reasons.spec.ts after saving: wrong, but only W-2s that are not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: wrong, and some W-2s are not known",
+          "fullName": "company-reasons.spec.ts after saving: wrong, and some W-2s are not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: the same with an EIN typed wrong: everyone gets a corrected one",
+          "fullName": "company-reasons.spec.ts after saving: the same with an EIN typed wrong: everyone gets a corrected one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: an unreadable EIN, and wrong on W-2s that are not known",
+          "fullName": "company-reasons.spec.ts after saving: an unreadable EIN, and wrong on W-2s that are not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: no address on file, nobody's W-2 is known to be without one: no answer to repair",
+          "fullName": "company-reasons.spec.ts after saving: no address on file, nobody's W-2 is known to be without one: no answer to repair",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: wrong in two open years, only on W-2s that are not known",
+          "fullName": "company-reasons.spec.ts after saving: wrong in two open years, only on W-2s that are not known",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: wrong, with a filed year",
+          "fullName": "company-reasons.spec.ts after saving: wrong, with a filed year",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: right, with a filed year: nothing about it",
+          "fullName": "company-reasons.spec.ts after saving: right, with a filed year: nothing about it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: the EIN and the name were wrong, with a filed year: two messages, the second for both",
+          "fullName": "company-reasons.spec.ts after saving: the EIN and the name were wrong, with a filed year: two messages, the second for both",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: saved at once, every year is filed",
+          "fullName": "company-reasons.spec.ts after saving: saved at once, every year is filed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: saved at once, two filed years",
+          "fullName": "company-reasons.spec.ts after saving: saved at once, two filed years",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: guard: saved at once, a filed year, but neither the name nor the address changed",
+          "fullName": "company-reasons.spec.ts after saving: guard: saved at once, a filed year, but neither the name nor the address changed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "after saving: guard: saved at once, no W-2 given out",
+          "fullName": "company-reasons.spec.ts after saving: guard: saved at once, no W-2 given out",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no address on the W-2s: the message as for a wrong one, without how to repair an answer",
+          "fullName": "company-reasons.spec.ts no address on the W-2s: the message as for a wrong one, without how to repair an answer",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the line above the fields of the company profile",
+          "fullName": "company-reasons.spec.ts the line above the fields of the company profile",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no address on file: the country starts as US",
+          "fullName": "company-reasons.spec.ts no address on file: the country starts as US",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 x 568: two long messages at once can each be read and closed",
+          "fullName": "company-reasons.spec.ts 320 x 568: two long messages at once can each be read and closed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the same status text is read again after the next choice",
+          "fullName": "company-reasons.spec.ts the same status text is read again after the next choice",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px: 'I'm not sure' brings its own guidance into view, for each question",
+          "fullName": "company-reasons.spec.ts 320 px: 'I'm not sure' brings its own guidance into view, for each question",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a line between the questions and before the results; none in the window for the EIN alone",
+          "fullName": "company-reasons.spec.ts a line between the questions and before the results; none in the window for the EIN alone",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "keyboard: Tab goes from question to question without choosing, Space and the arrows choose, focus stays, Enter doesn't save",
+          "fullName": "company-reasons.spec.ts keyboard: Tab goes from question to question without choosing, Space and the arrows choose, focus stays, Enter doesn't save",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the help of a choice belongs to it: a tap on it chooses",
+          "fullName": "company-reasons.spec.ts the help of a choice belongs to it: a tap on it chooses",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "everything in the window can be read: a contrast of at least 4.5 to 1",
+          "fullName": "company-reasons.spec.ts everything in the window can be read: a contrast of at least 4.5 to 1",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px, three questions: title and buttons stay visible, nothing is cut off, rows and buttons are 44 px high",
+          "fullName": "company-reasons.spec.ts 320 px, three questions: title and buttons stay visible, nothing is cut off, rows and buttons are 44 px high",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px: the address error and the line above the fields fit the screen",
+          "fullName": "company-reasons.spec.ts 320 px: the address error and the line above the fields fit the screen",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "company-reasons.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "typed wrong: keyboard, the reason, the new mask, and focus back on Save",
+          "fullName": "ein-change.spec.ts typed wrong: keyboard, the reason, the new mask, and focus back on Save",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Escape keeps what was typed; Keep clears only the EIN",
+          "fullName": "ein-change.spec.ts Escape keeps what was typed; Keep clears only the EIN",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer: the error takes focus, and a retry that finds it saved says so",
+          "fullName": "ein-change.spec.ts no answer: the error takes focus, and a retry that finds it saved says so",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer, then Cancel: the page keeps the EIN and shows what is on file",
+          "fullName": "ein-change.spec.ts no answer, then Cancel: the page keeps the EIN and shows what is on file",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer, then a 400: the choices are off, and the refusal says we can't tell",
+          "fullName": "ein-change.spec.ts no answer, then a 400: the choices are off, and the refusal says we can't tell",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a 500, then a 403: the choices are off, and the refusal says we can't tell",
+          "fullName": "ein-change.spec.ts a 500, then a 403: the choices are off, and the refusal says we can't tell",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer, and the profile can't be read again: the note asks to reload the page",
+          "fullName": "ein-change.spec.ts no answer, and the profile can't be read again: the note asks to reload the page",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the page was left before the refusal: a message says that nothing was saved",
+          "fullName": "ein-change.spec.ts the page was left before the refusal: a message says that nothing was saved",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "an answer that is older than a newer save is dropped",
+          "fullName": "ein-change.spec.ts an answer that is older than a newer save is dropped",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Cancel: the help shows the EIN on file now, and the form is kept",
+          "fullName": "ein-change.spec.ts Cancel: the help shows the EIN on file now, and the form is kept",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Keep the current EIN: the help shows the EIN on file now, and the form is kept",
+          "fullName": "ein-change.spec.ts Keep the current EIN: the help shows the EIN on file now, and the form is kept",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "refused again with another EIN status: the dialog and the reason follow the new answer",
+          "fullName": "ein-change.spec.ts refused again with another EIN status: the dialog and the reason follow the new answer",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no answer, then refused again: nothing was saved, and the owner can choose again",
+          "fullName": "ein-change.spec.ts no answer, then refused again: nothing was saved, and the owner can choose again",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "375 px: nothing scrolls sideways, buttons stacked with Save on top",
+          "fullName": "ein-change.spec.ts 375 px: nothing scrolls sideways, buttons stacked with Save on top",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px: nothing scrolls sideways, buttons stacked with Save on top",
+          "fullName": "ein-change.spec.ts 320 px: nothing scrolls sideways, buttons stacked with Save on top",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "ein-change.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "bundlePath: relative, forward slashes, and never outside the bundle",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter bundlePath: relative, forward slashes, and never outside the bundle",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "readStillMeta: accepts a valid meta, rejects missing or malformed ones",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter readStillMeta: accepts a valid meta, rejects missing or malformed ones",
+          "status": "passed",
+          "durationMs": 1,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "collectSteps: one record per top-level step, with its own still",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter collectSteps: one record per top-level step, with its own still",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "collectSteps: a step with no still records null, never a neighbour's image",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter collectSteps: a step with no still records null, never a neighbour's image",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "collectSteps: a failed step is failed and keeps its still",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter collectSteps: a failed step is failed and keeps its still",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "findStill: a still with unreadable meta is dropped, not guessed",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter findStill: a still with unreadable meta is dropped, not guessed",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "findStill: a nested test.step's still belongs to the nested step",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter findStill: a nested test.step's still belongs to the nested step",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "findStill: a still path outside the bundle is dropped",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter findStill: a still path outside the bundle is dropped",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "journeyStatus: flaky is never a clean pass; interrupted is a failure",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter journeyStatus: flaky is never a clean pass; interrupted is a failure",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "JOURNEY_FILES: the spec 20 D4 journey set, utility specs excluded",
+          "fullName": "evidence-reporter.spec.ts harness · evidence reporter JOURNEY_FILES: the spec 20 D4 journey set, utility specs excluded",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "evidence-reporter.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "different: focus, keyboard, what a screen reader gets, and it is not shown again",
+          "fullName": "filed-ein-notice.spec.ts different: focus, keyboard, what a screen reader gets, and it is not shown again",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "missing, and the upload failed: the message says so, no toast, Escape closes it",
+          "fullName": "filed-ein-notice.spec.ts missing, and the upload failed: the message says so, no toast, Escape closes it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not recorded, and the page can't be read again (offline): the message still opens",
+          "fullName": "filed-ein-notice.spec.ts not recorded, and the page can't be read again (offline): the message still opens",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "not recorded, and the page can't be read again (no tax settings): the message still opens",
+          "fullName": "filed-ein-notice.spec.ts not recorded, and the page can't be read again (no tax settings): the message still opens",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "while it saves the window can't be closed; leaving with the browser shows the short messages",
+          "fullName": "filed-ein-notice.spec.ts while it saves the window can't be closed; leaving with the browser shows the short messages",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "no message when there is nothing to say, and for Forms 940 and 941: the toasts as before",
+          "fullName": "filed-ein-notice.spec.ts no message when there is nothing to say, and for Forms 940 and 941: the toasts as before",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px, same last four digits: no sideways scrolling, Close in view, the text scrolls by keyboard",
+          "fullName": "filed-ein-notice.spec.ts 320 px, same last four digits: no sideways scrolling, Close in view, the text scrolls by keyboard",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filed-ein-notice.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the refusal opens the questions, not an error; keyboard, names, and Continue with nothing chosen",
+          "fullName": "filing-questions.spec.ts the refusal opens the questions, not an error; keyboard, names, and Continue with nothing chosen",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "box 15 follows box b: its choices, what is cleared, and guidance with Close for not sure",
+          "fullName": "filing-questions.spec.ts box 15 follows box b: its choices, what is cleared, and guidance with Close for not sure",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "box b none: check both boxes, and the online warning follows the method in the form",
+          "fullName": "filing-questions.spec.ts box b none: check both boxes, and the online warning follows the method in the form",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "none: the check step, what is sent, the message with a note per state, nothing kept",
+          "fullName": "filing-questions.spec.ts none: the check step, what is sent, the message with a note per state, nothing kept",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "recorded after the EIN on file: the message says what was recorded",
+          "fullName": "filing-questions.spec.ts recorded after the EIN on file: the message says what was recorded",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "recorded after a different EIN: the message says what was recorded",
+          "fullName": "filing-questions.spec.ts recorded after a different EIN: the message says what was recorded",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Back keeps the answers; another filing date clears them and asks the server again",
+          "fullName": "filing-questions.spec.ts Back keeps the answers; another filing date clears them and asks the server again",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "refused from the check step: other questions, then none needed any more",
+          "fullName": "filing-questions.spec.ts refused from the check step: other questions, then none needed any more",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a W-2 that isn't ready, refused from the check step: back on the form with the reason",
+          "fullName": "filing-questions.spec.ts a W-2 that isn't ready, refused from the check step: back on the form with the reason",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "recorded meanwhile in another tab, reloaded before the window is gone: an error, and the page shows it as filed",
+          "fullName": "filing-questions.spec.ts recorded meanwhile in another tab, reloaded before the window is gone: an error, and the page shows it as filed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "recorded meanwhile in another tab, reloaded after the window is gone: an error, and the page shows it as filed",
+          "fullName": "filing-questions.spec.ts recorded meanwhile in another tab, reloaded after the window is gone: an error, and the page shows it as filed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the page was left while the answers were sent, and they are refused: not recorded, and what to do",
+          "fullName": "filing-questions.spec.ts the page was left while the answers were sent, and they are refused: not recorded, and what to do",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "while it sends the window stays; with no clear answer it says so, and only Close is left",
+          "fullName": "filing-questions.spec.ts while it sends the window stays; with no clear answer it says so, and only Close is left",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "closing without recording: a toast, focus on the button, the form kept and the answers gone",
+          "fullName": "filing-questions.spec.ts closing without recording: a toast, focus on the button, the form kept and the answers gone",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px: nothing scrolls sideways, whole rows can be tapped, the buttons stack and stay in view",
+          "fullName": "filing-questions.spec.ts 320 px: nothing scrolls sideways, whole rows can be tapped, the buttons stack and stay in view",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a filed year whose EIN isn't known: changed W-2s go to support, the others are compared first",
+          "fullName": "filing-questions.spec.ts a filed year whose EIN isn't known: changed W-2s go to support, the others are compared first",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "filing-questions.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a short page gives one untruncated still at the viewport height",
+          "fullName": "journey-stills.spec.ts harness · journey stills a short page gives one untruncated still at the viewport height",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "a tall page is captured in full below the cap",
+          "fullName": "journey-stills.spec.ts harness · journey stills a tall page is captured in full below the cap",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "a page over the cap is cut at the cap and flagged truncated",
+          "fullName": "journey-stills.spec.ts harness · journey stills a page over the cap is cut at the cap and flagged truncated",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "a large inner scroller refuses the still and says why",
+          "fullName": "journey-stills.spec.ts harness · journey stills a large inner scroller refuses the still and says why",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "a small inner scroller (a dropdown list) does not block the still",
+          "fullName": "journey-stills.spec.ts harness · journey stills a small inner scroller (a dropdown list) does not block the still",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "a failing step still gets its still, and its own error propagates",
+          "fullName": "journey-stills.spec.ts harness · journey stills a failing step still gets its still, and its own error propagates",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "each step in a test gets its own still file",
+          "fullName": "journey-stills.spec.ts harness · journey stills each step in a test gets its own still file",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "step returns the body's value",
+          "fullName": "journey-stills.spec.ts harness · journey stills step returns the body's value",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journey-stills.spec.ts",
+          "attempts": 1,
+          "skipReason": "stills are ephemeral-only (spec 20 D2)"
+        },
+        {
+          "name": "journey 1: invite onboarding wizard → backup codes → fresh login with TOTP",
+          "fullName": "journeys.spec.ts journey 1: invite onboarding wizard → backup codes → fresh login with TOTP",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 2: admin approves + issues payroll run; employee sees payslip + PDF",
+          "fullName": "journeys.spec.ts journey 2: admin approves + issues payroll run; employee sees payslip + PDF",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 3: address change request round-trip (employee → admin approve → applied)",
+          "fullName": "journeys.spec.ts journey 3: address change request round-trip (employee → admin approve → applied)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 4: session expiry mid-session redirects to login (PAY-6)",
+          "fullName": "journeys.spec.ts journey 4: session expiry mid-session redirects to login (PAY-6)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 5: back navigation preserves the list filter state (PAY-17)",
+          "fullName": "journeys.spec.ts journey 5: back navigation preserves the list filter state (PAY-17)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 6: admin user visiting /my/dashboard is redirected to /admin/dashboard",
+          "fullName": "journeys.spec.ts journey 6: admin user visiting /my/dashboard is redirected to /admin/dashboard",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 7: deposit detail view (PAY-36/PAY-37/PAY-38)",
+          "fullName": "journeys.spec.ts journey 7: deposit detail view (PAY-36/PAY-37/PAY-38)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "journey 8: a state that moved to quarterly shows payments already made (PAY-91)",
+          "fullName": "journeys.spec.ts journey 8: a state that moved to quarterly shows payments already made (PAY-91)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "journeys.spec.ts",
+          "attempts": 1,
+          "skipReason": "journeys are ephemeral-fixture only — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "login form keeps a gutter and never overflows horizontally at 375px",
+          "fullName": "mobile-login.spec.ts login form keeps a gutter and never overflows horizontally at 375px",
+          "status": "passed",
+          "durationMs": 180,
+          "file": "mobile-login.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J1: add a passkey from My settings; it is listed",
+          "fullName": "passkey.spec.ts J1: add a passkey from My settings; it is listed",
+          "status": "passed",
+          "durationMs": 1972,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "Active sessions: 'Signed in with' shows Password + code for this session",
+          "fullName": "passkey.spec.ts Active sessions: 'Signed in with' shows Password + code for this session",
+          "status": "passed",
+          "durationMs": 171,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J2: sign out, then sign in with the passkey button; no code prompt",
+          "fullName": "passkey.spec.ts J2: sign out, then sign in with the passkey button; no code prompt",
+          "status": "passed",
+          "durationMs": 947,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J4: user verification fails; the browser refuses, still signed out on /login",
+          "fullName": "passkey.spec.ts J4: user verification fails; the browser refuses, still signed out on /login",
+          "status": "passed",
+          "durationMs": 260,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J5: the email field offers passkey autofill; picking the passkey signs in",
+          "fullName": "passkey.spec.ts J5: the email field offers passkey autofill; picking the passkey signs in",
+          "status": "passed",
+          "durationMs": 274,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J3: rename the passkey, then remove it; the list is empty",
+          "fullName": "passkey.spec.ts J3: rename the passkey, then remove it; the list is empty",
+          "status": "passed",
+          "durationMs": 2723,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J3: the removed passkey no longer signs in",
+          "fullName": "passkey.spec.ts J3: the removed passkey no longer signs in",
+          "status": "passed",
+          "durationMs": 345,
+          "file": "passkey.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "J6: the prompt shows after a password + TOTP sign-in; \"Not now\" keeps it away next time",
+          "fullName": "passkey.spec.ts J6: the prompt shows after a password + TOTP sign-in; \"Not now\" keeps it away next time",
+          "status": "skipped",
+          "durationMs": 1,
+          "file": "passkey.spec.ts",
+          "attempts": 1,
+          "skipReason": "ephemeral only: the prompt choice persists 30 days on the shared QA account, and this test needs seeded users with no passkeys"
+        },
+        {
+          "name": "J7: Add a passkey from the prompt card, no dialog; the card goes",
+          "fullName": "passkey.spec.ts J7: Add a passkey from the prompt card, no dialog; the card goes",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "passkey.spec.ts",
+          "attempts": 1,
+          "skipReason": "ephemeral only: the prompt choice persists 30 days on the shared QA account, and this test needs seeded users with no passkeys"
+        },
+        {
+          "name": "Admin users table: \"Sign-in\" column reads Password + code for a TOTP user",
+          "fullName": "passkey.spec.ts Admin users table: \"Sign-in\" column reads Password + code for a TOTP user",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "passkey.spec.ts",
+          "attempts": 1,
+          "skipReason": "ephemeral only: the prompt choice persists 30 days on the shared QA account, and this test needs seeded users with no passkeys"
+        },
+        {
+          "name": "PAY-217 T-27 former employee: TOTP sign-in lands on the W-2 card only, downloads, cannot reach other screens; a closed window refuses sign-in; the admin sees and marks paper",
+          "fullName": "pay-217-former.spec.ts PAY-217 T-27 former employee: TOTP sign-in lands on the W-2 card only, downloads, cannot reach other screens; a closed window refuses sign-in; the admin sees and marks paper",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "pay-217-former.spec.ts",
+          "attempts": 1,
+          "skipReason": "relies on the ephemeral boot's synthetic former-employee personas (spec 14 §3)"
+        },
+        {
+          "name": "guard: the login rate-limit backoff fits inside the extended test budget",
+          "fullName": "qa-helpers.spec.ts guard: the login rate-limit backoff fits inside the extended test budget",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "qa-helpers.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "ephemeral boot: state.json carries the QA seed's covered year, history end, draft period and W-2 year (PAY-81)",
+          "fullName": "qa-seed-boot-state.spec.ts ephemeral boot: state.json carries the QA seed's covered year, history end, draft period and W-2 year (PAY-81)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "qa-seed-boot-state.spec.ts",
+          "attempts": 1,
+          "skipReason": "ephemeral boot only: state.json is written by e2e:serve"
+        },
+        {
+          "name": "login: password + TOTP (fixed seeded credentials in live QA)",
+          "fullName": "qa.spec.ts login: password + TOTP (fixed seeded credentials in live QA)",
+          "status": "passed",
+          "durationMs": 411,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "payslip PDF download round-trip (%PDF magic, non-trivial bytes)",
+          "fullName": "qa.spec.ts payslip PDF download round-trip (%PDF magic, non-trivial bytes)",
+          "status": "passed",
+          "durationMs": 1906,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "scheduler draft: seeded current-period run shows in admin approvals (read-only)",
+          "fullName": "qa.spec.ts scheduler draft: seeded current-period run shows in admin approvals (read-only)",
+          "status": "passed",
+          "durationMs": 797,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "contractor My Invoices: Dave sees approved+paid invoices, PDF round-trips (PAY-7)",
+          "fullName": "qa.spec.ts contractor My Invoices: Dave sees approved+paid invoices, PDF round-trips (PAY-7)",
+          "status": "passed",
+          "durationMs": 65860,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "PAY-8 scoped UI: contractor sees Invoices, not Payslips; /my/payslips redirects",
+          "fullName": "qa.spec.ts PAY-8 scoped UI: contractor sees Invoices, not Payslips; /my/payslips redirects",
+          "status": "passed",
+          "durationMs": 442,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "tax deposits: admin sees the computed schedule incl. last month (PAY-9)",
+          "fullName": "qa.spec.ts tax deposits: admin sees the computed schedule incl. last month (PAY-9)",
+          "status": "passed",
+          "durationMs": 511,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "W-2/W-3 filing detail: full headers, Documents column, W-3 action placement (PAY-23)",
+          "fullName": "qa.spec.ts W-2/W-3 filing detail: full headers, Documents column, W-3 action placement (PAY-23)",
+          "status": "passed",
+          "durationMs": 677,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "email capture: admin test email lands in Mailpit (via /api/qa/mailbox)",
+          "fullName": "qa.spec.ts email capture: admin test email lands in Mailpit (via /api/qa/mailbox)",
+          "status": "passed",
+          "durationMs": 228,
+          "file": "qa.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "ephemeral only: save a state account number and see only its mask",
+          "fullName": "state-ids.spec.ts ephemeral only: save a state account number and see only its mask",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "state-ids.spec.ts",
+          "attempts": 1,
+          "skipReason": "mutating — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "config page: State taxes tab renders",
+          "fullName": "state-taxes.spec.ts config page: State taxes tab renders",
+          "status": "passed",
+          "durationMs": 252,
+          "file": "state-taxes.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "employee detail: State tax tab renders work-state and election tables",
+          "fullName": "state-taxes.spec.ts employee detail: State tax tab renders work-state and election tables",
+          "status": "passed",
+          "durationMs": 722,
+          "file": "state-taxes.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "ephemeral only: assign a work state and see it in the history",
+          "fullName": "state-taxes.spec.ts ephemeral only: assign a work state and see it in the history",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "state-taxes.spec.ts",
+          "attempts": 1,
+          "skipReason": "mutating — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "ephemeral only: employee state election flows request → approval → payslip",
+          "fullName": "state-taxes.spec.ts ephemeral only: employee state election flows request → approval → payslip",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "state-taxes.spec.ts",
+          "attempts": 1,
+          "skipReason": "mutating — live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note above the list, a state line: the steps of an open year, then of a filed one",
+          "fullName": "w2-employer-not-known.spec.ts the note above the list, a state line: the steps of an open year, then of a filed one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note above the list, only California: the steps of an open year, then of a filed one",
+          "fullName": "w2-employer-not-known.spec.ts the note above the list, only California: the steps of an open year, then of a filed one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note above the list, no state line: the steps of an open year, then of a filed one",
+          "fullName": "w2-employer-not-known.spec.ts the note above the list, no state line: the steps of an open year, then of a filed one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note above the list, a state line on another W-2 of the year: the steps of an open year, then of a filed one",
+          "fullName": "w2-employer-not-known.spec.ts the note above the list, a state line on another W-2 of the year: the steps of an open year, then of a filed one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note above the list, California and one more state: the steps of an open year, then of a filed one",
+          "fullName": "w2-employer-not-known.spec.ts the note above the list, California and one more state: the steps of an open year, then of a filed one",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the note: once, between the heading and the table, not closable, and quiet for a screen reader",
+          "fullName": "w2-employer-not-known.spec.ts the note: once, between the heading and the table, not closable, and quiet for a screen reader",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the notes on this page can be read: a contrast of at least 4.5 to 1 for every text",
+          "fullName": "w2-employer-not-known.spec.ts the notes on this page can be read: a contrast of at least 4.5 to 1 for every text",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the tag: only on the rows with the flag, last under Checks, and read out with the print button",
+          "fullName": "w2-employer-not-known.spec.ts the tag: only on the rows with the flag, last under Checks, and read out with the print button",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the print button keeps the description it already had (PAY-304, the EIN not recorded)",
+          "fullName": "w2-employer-not-known.spec.ts the print button keeps the description it already had (PAY-304, the EIN not recorded)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the older note on corrected W-2s says what to do with a printed Copy A (ruling 34), and a name or address isn't called a figure (C1)",
+          "fullName": "w2-employer-not-known.spec.ts the older note on corrected W-2s says what to do with a printed Copy A (ruling 34), and a name or address isn't called a figure (C1)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a filed year with a corrected copy still owed on paper: its note alone above the list, and the row keeps its tag and buttons",
+          "fullName": "w2-employer-not-known.spec.ts a filed year with a corrected copy still owed on paper: its note alone above the list, and the row keeps its tag and buttons",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a filed year with a corrected copy still to be posted online: its note alone, and the row has no tag and no mark button; once posted, no note",
+          "fullName": "w2-employer-not-known.spec.ts a filed year with a corrected copy still to be posted online: its note alone, and the row has no tag and no mark button; once posted, no note",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "one owed on paper and one online: both notes, each with its own two paragraphs, and each row its own way",
+          "fullName": "w2-employer-not-known.spec.ts one owed on paper and one online: both notes, each with its own two paragraphs, and each row its own way",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the older banner counts only the other corrected copies that are due",
+          "fullName": "w2-employer-not-known.spec.ts the older banner counts only the other corrected copies that are due",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at 390 px",
+          "fullName": "w2-employer-not-known.spec.ts a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at 390 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at 1280 px",
+          "fullName": "w2-employer-not-known.spec.ts a filed year, one corrected copy the app can't make and one it can: a note and a row for each, at 1280 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "only copies the app can't make: their note alone, counted, also for someone who gets the W-2 online; none: no such note",
+          "fullName": "w2-employer-not-known.spec.ts only copies the app can't make: their note alone, counted, also for someone who gets the W-2 online; none: no such note",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "guard: blocked although no newer copy is due (ruling 83): the same tag, text and note, and no print or mark, on paper and online",
+          "fullName": "w2-employer-not-known.spec.ts guard: blocked although no newer copy is due (ruling 83): the same tag, text and note, and no print or mark, on paper and online",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the list of former employees: 'Contact support' in place of the button for a copy the app can't make",
+          "fullName": "w2-employer-not-known.spec.ts the list of former employees: 'Contact support' in place of the button for a copy the app can't make",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "guard: that note isn't there in an open year, for a copy owed for another reason, or when none is owed",
+          "fullName": "w2-employer-not-known.spec.ts guard: that note isn't there in an open year, for a copy owed for another reason, or when none is owed",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "guard: no flag: no note, no tag, no line under the W-3, in an open and a filed year",
+          "fullName": "w2-employer-not-known.spec.ts guard: no flag: no note, no tag, no line under the W-3, in an open and a filed year",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "the filing itself is not known: the line under the W-3 with the filing date, also without a flag on any W-2",
+          "fullName": "w2-employer-not-known.spec.ts the filing itself is not known: the line under the W-3 with the filing date, also without a flag on any W-2",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "Mark as filed: the second paragraph of the note is about the name and address, and the note is quiet; not on Form 941",
+          "fullName": "w2-employer-not-known.spec.ts Mark as filed: the second paragraph of the note is about the name and address, and the note is quiet; not on Form 941",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, the name: the note on the filing page, by the state lines, also at 320 px",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, the name: the note on the filing page, by the state lines, also at 320 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, the address: the note on the filing page, by the state lines, also at 320 px",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, the address: the note on the filing page, by the state lines, also at 320 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, both: the note on the filing page, by the state lines, also at 320 px",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, both: the note on the filing page, by the state lines, also at 320 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "nothing changed since the filing, or nobody can tell: no such note; not known shows its own line",
+          "fullName": "w2-employer-not-known.spec.ts nothing changed since the filing, or nobody can tell: no such note; not known shows its own line",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, the name: the window about the EIN says it too, and so does the page behind it",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, the name: the window about the EIN says it too, and so does the page behind it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, the address: the window about the EIN says it too, and so does the page behind it",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, the address: the window about the EIN says it too, and so does the page behind it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, both: the window about the EIN says it too, and so does the page behind it",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, both: the window about the EIN says it too, and so does the page behind it",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "changed since the filing, and the EIN is the same: no window, the note is on the page",
+          "fullName": "w2-employer-not-known.spec.ts changed since the filing, and the EIN is the same: no window, the note is on the page",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "/my/payslips: one line under the W-2 with the flag that can be downloaded, also at 320 px",
+          "fullName": "w2-employer-not-known.spec.ts /my/payslips: one line under the W-2 with the flag that can be downloaded, also at 320 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "/my/w2: one line under the W-2 with the flag that can be downloaded, also at 320 px",
+          "fullName": "w2-employer-not-known.spec.ts /my/w2: one line under the W-2 with the flag that can be downloaded, also at 320 px",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "320 px: the note, the line under the W-3 and the paragraph in Mark as filed fit the screen",
+          "fullName": "w2-employer-not-known.spec.ts 320 px: the note, the line under the W-3 and the paragraph in Mark as filed fit the screen",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-employer-not-known.spec.ts",
+          "attempts": 1,
+          "skipReason": "live QA is read-only (spec 14 §3)"
+        },
+        {
+          "name": "ephemeral only: the latest year with history: W-2/W-3 detail shows IL state lines, the IL tax check, the W-3 records note and the IL checklist line (Spec 24 PR-4)",
+          "fullName": "w2-state.spec.ts ephemeral only: the latest year with history: W-2/W-3 detail shows IL state lines, the IL tax check, the W-3 records note and the IL checklist line (Spec 24 PR-4)",
+          "status": "skipped",
+          "durationMs": 0,
+          "file": "w2-state.spec.ts",
+          "attempts": 1,
+          "skipReason": "relies on the ephemeral boot's w2Year W-2/W-3 row (spec 14 §3)"
+        },
+        {
+          "name": "at the click, the cursor is inside the ring and the caption names the target",
+          "fullName": "walkthrough-overlay.spec.ts harness · walkthrough overlay at the click, the cursor is inside the ring and the caption names the target",
+          "status": "passed",
+          "durationMs": 1116,
+          "file": "walkthrough-overlay.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a field being typed into keeps a dashed focus ring",
+          "fullName": "walkthrough-overlay.spec.ts harness · walkthrough overlay a field being typed into keeps a dashed focus ring",
+          "status": "passed",
+          "durationMs": 1315,
+          "file": "walkthrough-overlay.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "the caption is invisible to text locators: no strict-mode double match",
+          "fullName": "walkthrough-overlay.spec.ts harness · walkthrough overlay the caption is invisible to text locators: no strict-mode double match",
+          "status": "passed",
+          "durationMs": 2073,
+          "file": "walkthrough-overlay.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "an unregistered page never gets the overlay",
+          "fullName": "walkthrough-overlay.spec.ts harness · walkthrough overlay an unregistered page never gets the overlay",
+          "status": "passed",
+          "durationMs": 100,
+          "file": "walkthrough-overlay.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "pointing is not a screen change: no extra hold on the same screen",
+          "fullName": "walkthrough-overlay.spec.ts harness · walkthrough overlay pointing is not a screen change: no extra hold on the same screen",
+          "status": "passed",
+          "durationMs": 2089,
+          "file": "walkthrough-overlay.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a changed screen is held before the next action; an unchanged one is not",
+          "fullName": "walkthrough-pacing.spec.ts harness · walkthrough pacing a changed screen is held before the next action; an unchanged one is not",
+          "status": "passed",
+          "durationMs": 4571,
+          "file": "walkthrough-pacing.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "fill on a registered page types one character at a time",
+          "fullName": "walkthrough-pacing.spec.ts harness · walkthrough pacing fill on a registered page types one character at a time",
+          "status": "passed",
+          "durationMs": 1497,
+          "file": "walkthrough-pacing.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "an unregistered page is untouched: fill is one input, no hold",
+          "fullName": "walkthrough-pacing.spec.ts harness · walkthrough pacing an unregistered page is untouched: fill is one input, no hold",
+          "status": "passed",
+          "durationMs": 64,
+          "file": "walkthrough-pacing.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a page that is not being recorded is refused, never silently skipped",
+          "fullName": "walkthrough-pacing.spec.ts harness · walkthrough pacing a page that is not being recorded is refused, never silently skipped",
+          "status": "passed",
+          "durationMs": 60,
+          "file": "walkthrough-pacing.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "one page: title card, then the clip cut at its first step",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan one page: title card, then the clip cut at its first step",
+          "status": "passed",
+          "durationMs": 2,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "A → B → A follows the steps: each run cut to its stretch, a caption at every switch",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan A → B → A follows the steps: each run cut to its stretch, a caption at every switch",
+          "status": "passed",
+          "durationMs": 1,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "an exact recording start wins over the close-based estimate",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan an exact recording start wins over the close-based estimate",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a stamped start with no close time is still usable",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan a stamped start with no close time is still usable",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "videoTimeOf maps an action's instant into the joined video, or null when cut",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan videoTimeOf maps an action's instant into the joined video, or null when cut",
+          "status": "passed",
+          "durationMs": 1,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a clip that could not be measured gives no plan — never a wrong video",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan a clip that could not be measured gives no plan — never a wrong video",
+          "status": "passed",
+          "durationMs": 1,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "no steps, no plan",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan no steps, no plan",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a step that began before its clip's first frame is placed at the cut's start",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan a step that began before its clip's first frame is placed at the cut's start",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        },
+        {
+          "name": "a step outside its clip's recording gets no offset rather than a wrong one",
+          "fullName": "walkthrough-plan.spec.ts harness · walkthrough plan a step outside its clip's recording gets no offset rather than a wrong one",
+          "status": "passed",
+          "durationMs": 0,
+          "file": "walkthrough-plan.spec.ts",
+          "attempts": 1
+        }
+      ]
+    }
+  ]
+}
