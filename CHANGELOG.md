@@ -6,6 +6,61 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.42.0] - 2026-12-27
+
+**After you upgrade:** before January 1, check that your business name and
+address are right under Config → Company. From that day, the app can post 2026
+W-2s online for employees who agreed to that. If you change your business name
+or address after a W-2 has gone out, the app doesn't ask you why and doesn't
+make a corrected W-2 for that change. Upgrading changes no amounts and sends no
+emails.
+
+**Going back to an older version:** you can go back to 1.41.0, with one
+exception. Don't go back if you changed your business name or address, then
+recorded a W-2/W-3 filing dated before that change, and then gave out a W-2 for
+that year. The older version could mark that W-2 as corrected, or tell you to
+hand out a corrected copy, when the employee doesn't need one.
+
+### Added
+
+- **The app tells you which W-2s may show an old business name or address
+  (PAY-304)** — if your business name or address changed after you gave out a
+  W-2, and before you marked that year as filed, the W-2 is marked "Check
+  business name and address". Changing only capital letters or extra spaces
+  doesn't count. A note explains what to do if the old one was right when you
+  gave out the W-2, and what to do if it was wrong. Employees who can download a
+  marked W-2 in the app see a short line under it. It says the employer's name
+  or address may be different from an earlier copy.
+
+### Changed
+
+- **A filed year keeps your business name and address (PAY-304)** — once you've
+  marked your W-2s as filed, the W-3 and the W-2s for that year show the business
+  name and address that were in the app on your filing date. Before, they always
+  showed the ones on file today. One exception: you changed them after the filing
+  date and gave out a W-2 before you recorded the filing. That employee's W-2
+  keeps the name and address it was given with, unless you changed them again
+  before you recorded the filing. If the app can't tell which ones were there on
+  the filing date, it shows the ones on file now. Under the W-3, it tells you so.
+- **"Mark as filed" explains a changed name or address (PAY-304)** — you can
+  record the filing if only your business name or address is different from what
+  you sent. The window now says so, and which ones the app records.
+- **Clearer advice about a paper Copy A with old figures (PAY-304)** — check the
+  VOID box at the top of the form and don't send it, unless a correct W-2 is on
+  the same page. Then send the whole page. Before, the app told you to write
+  VOID on it.
+
+### Known limits
+
+- The app can't tell whether an old business name or address was a mistake or
+  was right at the time. If a W-2 is marked and the old one was a mistake, follow
+  the note on the W-2/W-3 page.
+- If you change your business name or address after you've marked a year as filed,
+  the app doesn't mark that year's W-2s or show the note. If the W-2s you filed
+  had a mistake in the name or address, employees need a Form W-2c.
+- The app doesn't make Forms W-2c (corrected W-2s for a year you've already
+  filed).
+
 ## [1.41.0] - 2026-12-25
 
 **After you upgrade:** there's nothing to do. This version changes no amounts.
