@@ -159,20 +159,6 @@ function expectListLeakFree(listBody: string): void {
   expectNoAmount(JSON.stringify(defectFields), "defect row");
 }
 
-/**
- * pino adds clock/host fields ("time" epoch ms, "responseTime" float, "pid",
- * "hostname") whose digits can contain "8000" by chance; drop only those.
- */
-function scrubLogLine(line: string): string {
-  const NOISE = new Set(["time", "responseTime", "pid", "hostname"]);
-  try {
-    const obj = JSON.parse(line) as Record<string, unknown>;
-    return JSON.stringify(Object.fromEntries(Object.entries(obj).filter(([k]) => !NOISE.has(k))));
-  } catch {
-    return line;
-  }
-}
-
 async function w2w3Row() {
   const rows = await t.db
     .select()
@@ -268,7 +254,7 @@ describe("T10 a forced defect for one employee is contained (fail first)", () =>
     for (const body of pdfBodies) expectNoAmount(body, "pdf body");
     // The log check must not be vacuous.
     expect(logLines.length).toBeGreaterThan(0);
-    for (const text of [...logLines.map(scrubLogLine), ...consoleLines]) {
+    for (const text of [...logLines, ...consoleLines]) {
       for (const a of AMOUNTS) expect(text, `log leaks ${a}`).not.toContain(a);
       expect(text).not.toContain('"x"');
       expect(text).not.toContain("not a money string");

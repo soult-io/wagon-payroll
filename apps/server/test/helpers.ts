@@ -23,6 +23,7 @@ import * as schema from "@payroll/db";
 import { loadConfig, type AppConfig } from "../src/config.js";
 import { buildApp, type BuiltApp } from "../src/app.js";
 import type { Db } from "../src/db.js";
+import { withoutClock } from "./log-lines.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -84,6 +85,7 @@ export interface TestContext extends BuiltApp {
 export async function createTestApp(
   overrides: Partial<AppConfig> = {},
   extra: {
+    /** Gets every log line, its clock fields set to 0 (withoutClock). */
     logStream?: { write(msg: string): void };
     /** Fixed wall clock for the issue-time pay-date check (Spec 26 (PAY-173) D9). */
     clock?: () => Date;
@@ -114,8 +116,9 @@ export async function createTestApp(
   });
 
   const db = drizzle(pglite, { schema }) as unknown as Db;
+  const { logStream } = extra;
   const built = await buildApp({
-    ...(extra.logStream ? { logStream: extra.logStream } : {}),
+    ...(logStream ? { logStream: { write: (m: string) => logStream.write(withoutClock(m)) } } : {}),
     ...(extra.clock ? { clock: extra.clock } : {}),
     ...(extra.coverageClock ? { coverageClock: extra.coverageClock } : {}),
     config,

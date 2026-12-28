@@ -442,9 +442,6 @@ it("guard: no other route has the field", async () => {
 });
 
 describe("masks only", () => {
-  // Clock values are left out: their digits can contain an EIN's zeros by chance.
-  const clean = (l: string) => l.replace(/"(?:time|responseTime)":[\d.e-]+/g, '"clock":0');
-
   /** Which secrets `texts` show, by name; never the value. */
   async function leaked(texts: readonly string[], before: string | null): Promise<string[]> {
     const cts = [before, await companyEin(env), ...(await storedEins(env)).map((r) => r.ct)].filter(
@@ -479,7 +476,7 @@ describe("masks only", () => {
       const printed = await consoleOf(async () => {
         text = (await postFile(env, id, day(9), undefined, sent)).body;
       });
-      const lines = [...logs.slice(from).map(clean), ...printed];
+      const lines = [...logs.slice(from), ...printed];
       expect(lines.length).toBeGreaterThan(0);
       expect(JSON.parse(text)).toMatchObject({ [FIELD]: { status } });
       expect({

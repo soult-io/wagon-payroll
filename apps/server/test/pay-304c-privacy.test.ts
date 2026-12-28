@@ -25,8 +25,6 @@ afterAll(async () => env.close());
 beforeEach(async () => reset304b(env));
 
 const NY = [run("2026-03", st("NY"))];
-// Clock values are left out: their digits can contain an EIN's zeros by chance.
-const clean = (l: string) => l.replace(/"(?:time|responseTime)":[\d.e-]+/g, '"clock":0');
 
 /** Which secrets `texts` show, by name; never the value. */
 async function leaked(texts: readonly string[]): Promise<string[]> {
@@ -50,7 +48,7 @@ async function heard(fn: () => Promise<unknown>): Promise<string[]> {
   const from = logs.length;
   const printed = await consoleOf(fn);
   expect(logs.length).toBeGreaterThan(from); // the log really is captured
-  return [...logs.slice(from).map(clean), ...printed];
+  return [...logs.slice(from), ...printed];
 }
 
 /** The paths of a JSON value whose string shows a mask. */
