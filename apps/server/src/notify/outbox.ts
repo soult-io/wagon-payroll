@@ -54,6 +54,8 @@ export interface DrainDeps {
   /** Resolve recipient email address from user id. */
   resolveRecipientEmail: (userId: string) => Promise<string | null>;
   log?: (msg: string) => void;
+  /** Aborted when the app stops: the mail being sent is finished, the rest stays pending. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -73,6 +75,7 @@ export async function drainOutbox(deps: DrainDeps): Promise<DrainResult> {
     .orderBy(asc(emailOutbox.id));
 
   for (const row of pending) {
+    if (deps.signal?.aborted) break;
     // Exponential backoff: not yet eligible.
     if (row.attempts > 0 && row.lastAttemptAt) {
       const eligibleAt = row.lastAttemptAt.getTime() + backoffMs(row.attempts);

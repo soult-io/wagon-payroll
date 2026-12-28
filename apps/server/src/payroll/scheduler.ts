@@ -348,6 +348,9 @@ export async function startScheduler(deps: {
     return rows[0]?.email ?? null;
   };
 
+  // PAY-312: the drain ends between two mails when the app stops. pg-boss aborts
+  // its own job signal only after the time it waits for the job.
+  const stopping = new AbortController();
   await boss.work(OUTBOX_QUEUE, async () => {
     const result = await drainOutbox({
       db,
@@ -355,6 +358,7 @@ export async function startScheduler(deps: {
       ...(transport ? { transport } : {}),
       resolveRecipientEmail,
       log: (msg) => console.log(msg),
+      signal: stopping.signal,
     });
     if (result.sent + result.failed + result.suppressed + result.logged > 0) {
       console.log(`[outbox] drain: ${JSON.stringify(result)}`);
@@ -402,6 +406,7 @@ export async function startScheduler(deps: {
     boss,
     syncSchedules,
     stop: async () => {
+      stopping.abort();
       await boss.stop({ graceful: true, timeout: 5000 });
     },
   };

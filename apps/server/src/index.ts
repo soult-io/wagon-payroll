@@ -19,6 +19,7 @@ import { startRecurringInvoiceScheduler } from "./contractors/scheduler.js";
 import { backfillFiledW2Figures } from "./filings/w2-filed.js";
 import { backfillW2Furnishings, sweepW2FurnishedFigures } from "./filings/w2-furnish.js";
 import { errorClass } from "./filings/shared.js";
+import { stopAll, stopOnSignals } from "./shutdown.js";
 
 // Scheduler is wired here (not in buildApp) so integration tests boot the app
 // without pg-boss, which needs a real Postgres.
@@ -30,7 +31,7 @@ const recurringSchedulerEnabled =
   process.env.RECURRING_SCHEDULER_ENABLED !== "false" && process.env.NODE_ENV !== "test";
 
 let onScheduleChange: (() => Promise<void>) | undefined;
-const { app, config, db } = await buildApp({
+const { app, config, db, database } = await buildApp({
   ...(schedulerEnabled
     ? {
         onScheduleChange: async () => {
@@ -39,6 +40,32 @@ const { app, config, db } = await buildApp({
       }
     : {}),
 });
+
+// PAY-312: requests and jobs under way are finished, all at the same time, so
+// that the limits fit. (An onClose hook would tell the schedulers to stop only
+// after the last request.) Before the server listens there is nothing to finish
+// but the jobs; the start work runs again at the next boot.
+const schedulerStops: (() => Promise<void>)[] = [];
+let closeServer: (() => Promise<void>) | undefined;
+stopOnSignals({
+  close: async () => {
+    const stops = [...schedulerStops, ...(closeServer ? [closeServer] : [])];
+    if (stops.length === 0) return;
+    await stopAll(stops);
+    await database.close();
+  },
+  log: (msg) => app.log.info(msg),
+});
+
+/** A connection that was busy stays open after its answer and would hold app.close(). */
+async function closeListening(): Promise<void> {
+  const idle = setInterval(() => app.server.closeIdleConnections(), 100);
+  try {
+    await app.close();
+  } finally {
+    clearInterval(idle);
+  }
+}
 
 const start = async () => {
   try {
@@ -81,9 +108,7 @@ const start = async () => {
     if (schedulerEnabled) {
       const scheduler = await startScheduler({ db, config, databaseUrl: databaseUrl(config) });
       onScheduleChange = scheduler.syncSchedules;
-      app.addHook("onClose", async () => {
-        await scheduler.stop();
-      });
+      schedulerStops.push(scheduler.stop);
       app.log.info("pg-boss scheduler started");
     }
     if (recurringSchedulerEnabled) {
@@ -92,12 +117,11 @@ const start = async () => {
         config,
         databaseUrl: databaseUrl(config),
       });
-      app.addHook("onClose", async () => {
-        await recurring.stop();
-      });
+      schedulerStops.push(recurring.stop);
       app.log.info("pg-boss contractor recurring-invoice scheduler started");
     }
     await app.listen({ port: config.port, host: config.host });
+    closeServer = closeListening;
   } catch (err) {
     app.log.error(err);
     process.exit(1);

@@ -39,7 +39,9 @@ export function createDb(config: AppConfig, url?: string): Database {
     dialect: new PostgresJSDialect({ postgres: authSql }),
     clients: { drizzle: sql, auth: authSql },
     close: async () => {
-      await Promise.all([sql.end(), authSql.end()]);
+      // Seconds. Without a limit, end() waits forever for a query that is
+      // trying to reconnect to a database that is down (PAY-312).
+      await Promise.all([sql.end({ timeout: 2 }), authSql.end({ timeout: 2 })]);
     },
   };
 }
