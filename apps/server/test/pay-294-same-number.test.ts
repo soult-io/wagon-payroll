@@ -113,10 +113,7 @@ async function save(typed: string, opts: SaveOpts = {}): Promise<boolean> {
   });
   if (!res) throw new Error("no answer");
   expect(res.statusCode, res.body).toBe(200);
-  // Clock values are left out: their digits can contain the EIN's zeros by chance.
-  const logged = logs
-    .slice(from)
-    .map((l) => l.replace(/"(?:time|responseTime)":[\d.e-]+/g, '"clock":0'));
+  const logged = logs.slice(from);
   expect(logged.length).toBeGreaterThan(0); // the log really is captured
   for (const text of [res.body, JSON.stringify(await audits()), ...logged, ...printed]) {
     expect(text).not.toContain(typed);

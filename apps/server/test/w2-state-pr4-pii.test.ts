@@ -245,8 +245,9 @@ function heldEverywhere(
   });
 
   it("captured logs: no SSN digits, no address text", () => {
-    const captured = f.lines.slice(mark).join("");
-    expect(SECRETS.filter((s) => captured.includes(s))).toEqual([]);
+    const logged = f.lines.slice(mark);
+    expect(logged.length).toBeGreaterThan(0); // the log really is captured
+    expect(logged.filter((l) => SECRETS.some((s) => l.includes(s)))).toEqual([]);
   });
 }
 
