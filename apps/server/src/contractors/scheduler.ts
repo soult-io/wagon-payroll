@@ -60,7 +60,7 @@ export async function startRecurringInvoiceScheduler(deps: {
   return {
     boss,
     stop: async () => {
-      await boss.stop({ graceful: true, timeout: 5000 });
+      await boss.stop({ graceful: true, timeout: 7000 });
     },
   };
 }

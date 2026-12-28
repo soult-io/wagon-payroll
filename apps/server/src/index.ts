@@ -19,6 +19,7 @@ import { startRecurringInvoiceScheduler } from "./contractors/scheduler.js";
 import { backfillFiledW2Figures } from "./filings/w2-filed.js";
 import { backfillW2Furnishings, sweepW2FurnishedFigures } from "./filings/w2-furnish.js";
 import { errorClass } from "./filings/shared.js";
+import { stopAll, stopOnSignals } from "./shutdown.js";
 
 // Scheduler is wired here (not in buildApp) so integration tests boot the app
 // without pg-boss, which needs a real Postgres.
@@ -30,15 +31,69 @@ const recurringSchedulerEnabled =
   process.env.RECURRING_SCHEDULER_ENABLED !== "false" && process.env.NODE_ENV !== "test";
 
 let onScheduleChange: (() => Promise<void>) | undefined;
-const { app, config, db } = await buildApp({
+let stopping = false;
+const { app, config, db, handlers } = await buildApp({
   ...(schedulerEnabled
     ? {
         onScheduleChange: async () => {
-          await onScheduleChange?.();
+          // While stopping, pg-boss may be closed; the next boot reads the schedule.
+          if (!stopping) await onScheduleChange?.();
         },
       }
     : {}),
 });
+
+// PAY-312: on a stop, the requests, the jobs and the mail under way are finished.
+// The database stays open until the process ends: closing it would refuse the
+// queries of work that is still running, and their errors name the parameters.
+const stops: (() => Promise<void>)[] = [];
+/** Schedulers and server on their way up. The work before it can be cut off: it runs again at the next boot. */
+let comingUp: Promise<void> | undefined;
+stopOnSignals({
+  close: async () => {
+    stopping = true;
+    await comingUp?.catch(() => {}); // logged by start()
+    // Together, so that the limits (7 seconds each) fit.
+    await stopAll(stops);
+  },
+  log: (msg) => app.log.info(msg),
+});
+
+async function closeServer(): Promise<void> {
+  // A connection that was busy stays open after its answer, one with half a
+  // request never ends: both would hold app.close().
+  const idle = setInterval(() => app.server.closeIdleConnections(), 100);
+  const cut = setTimeout(() => app.server.closeAllConnections(), 7000);
+  try {
+    await app.close();
+  } finally {
+    clearInterval(idle);
+    clearTimeout(cut);
+  }
+  await handlers.finished();
+}
+
+/** Ends early when a stop begins. */
+async function comeUp(): Promise<void> {
+  if (schedulerEnabled) {
+    const scheduler = await startScheduler({ db, config, databaseUrl: databaseUrl(config) });
+    stops.push(scheduler.stop);
+    onScheduleChange = scheduler.syncSchedules;
+    app.log.info("pg-boss scheduler started");
+  }
+  if (recurringSchedulerEnabled && !stopping) {
+    const recurring = await startRecurringInvoiceScheduler({
+      db,
+      config,
+      databaseUrl: databaseUrl(config),
+    });
+    stops.push(recurring.stop);
+    app.log.info("pg-boss contractor recurring-invoice scheduler started");
+  }
+  if (stopping) return;
+  await app.listen({ port: config.port, host: config.host });
+  stops.push(closeServer);
+}
 
 const start = async () => {
   try {
@@ -78,29 +133,12 @@ const start = async () => {
     } catch (err) {
       app.log.error(`W-2 filed figures backfill failed (${errorClass(err)})`);
     }
-    if (schedulerEnabled) {
-      const scheduler = await startScheduler({ db, config, databaseUrl: databaseUrl(config) });
-      onScheduleChange = scheduler.syncSchedules;
-      app.addHook("onClose", async () => {
-        await scheduler.stop();
-      });
-      app.log.info("pg-boss scheduler started");
-    }
-    if (recurringSchedulerEnabled) {
-      const recurring = await startRecurringInvoiceScheduler({
-        db,
-        config,
-        databaseUrl: databaseUrl(config),
-      });
-      app.addHook("onClose", async () => {
-        await recurring.stop();
-      });
-      app.log.info("pg-boss contractor recurring-invoice scheduler started");
-    }
-    await app.listen({ port: config.port, host: config.host });
+    if (stopping) return;
+    comingUp = comeUp();
+    await comingUp;
   } catch (err) {
     app.log.error(err);
-    process.exit(1);
+    if (!stopping) process.exit(1); // else the stop ends the process
   }
 };
 
