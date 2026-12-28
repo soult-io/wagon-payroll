@@ -9,6 +9,7 @@ import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadConfig, type AppConfig } from "./config.js";
+import { trackHandlers } from "./running-handlers.js";
 import { registerFieldKey } from "./crypto/field-encryption.js";
 import { registerAppTz } from "./payroll/run-dates.js";
 import { createDb, type Database } from "./db.js";
@@ -82,6 +83,7 @@ export async function buildApp(deps: BuildAppDeps = {}) {
     trustProxy: true,
   });
 
+  const handlers = trackHandlers(app); // before every route
   await app.register(rateLimit, { global: false });
   app.addHook("onRequest", csrfOriginCheck(config));
   app.addHook("onSend", securityHeaders);
@@ -164,7 +166,7 @@ export async function buildApp(deps: BuildAppDeps = {}) {
     return reply.code(404).send({ error: "not_found" });
   });
 
-  return { app, auth, db, database, config };
+  return { app, auth, db, database, config, handlers };
 }
 
 export type BuiltApp = Awaited<ReturnType<typeof buildApp>>;

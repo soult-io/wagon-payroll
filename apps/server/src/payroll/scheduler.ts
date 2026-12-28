@@ -407,7 +407,7 @@ export async function startScheduler(deps: {
     syncSchedules,
     stop: async () => {
       stopping.abort();
-      await boss.stop({ graceful: true, timeout: 5000 });
+      await boss.stop({ graceful: true, timeout: 7000 });
     },
   };
 }

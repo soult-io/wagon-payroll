@@ -1,5 +1,5 @@
 /**
- * PAY-312 — the payroll scheduler's stop() ends the outbox drain between two
+ * PAY-312 — the schedulers' stop(). The payroll scheduler's ends the outbox drain between two
  * mails. pg-boss needs a real Postgres, so an in-memory fake records the
  * workers; its stop() waits for the running handlers, as a graceful stop does.
  * The mail transport is a fake too; the SQL is real (PGlite). Synthetic data
@@ -61,6 +61,7 @@ vi.mock("nodemailer", () => ({
 }));
 
 const { startScheduler } = await import("../src/payroll/scheduler.js");
+const { startRecurringInvoiceScheduler } = await import("../src/contractors/scheduler.js");
 
 let t: TestContext;
 
@@ -136,7 +137,7 @@ describe("stop() of the payroll scheduler", () => {
     const stopped = scheduler.stop();
     release();
     await Promise.all([job, stopped]);
-    expect(boss.stops).toEqual([{ graceful: true, timeout: 5000 }]);
+    expect(boss.stops).toEqual([{ graceful: true, timeout: 7000 }]);
     expect(mail.started).toEqual(["mail-1"]);
     expect(mail.delivered).toEqual(["mail-1"]);
     const after = await rows();
@@ -165,5 +166,30 @@ describe("stop() of the payroll scheduler", () => {
     await runOutboxJob();
     expect(mail.delivered).toEqual(SUBJECTS);
     expect(boss.stops).toEqual([]);
+  });
+});
+
+describe("stop() of the contractor scheduler", () => {
+  it("waits for pg-boss, with the same limit", async () => {
+    const scheduler = await startRecurringInvoiceScheduler({
+      db: t.db,
+      config: t.config,
+      databaseUrl: "postgres://unused.test/unused",
+    });
+    let release!: () => void;
+    boss.running.add(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    let stopped = false;
+    const stopping = scheduler.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(boss.stops).toEqual([{ graceful: true, timeout: 7000 }]);
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
   });
 });
