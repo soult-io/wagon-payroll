@@ -6,6 +6,29 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.43.1] - 2026-12-29
+
+**After you upgrade:** there's nothing to do. Upgrading changes no amounts,
+corrects no W-2s and sends no emails.
+
+**Going back to an older version:** you can go back to 1.43.0 at any time. To go
+back further, read the same part under 1.43.0 first.
+
+### Fixed
+
+- **The app finishes its work before it stops (PAY-312)** — when the app was
+  restarted or upgraded, it was cut off after 10 seconds, even in the middle of
+  something. An email that had just gone out could then be sent a second time.
+  Now the app first finishes what it's doing, including the email it's sending.
+  Emails still waiting go out after the restart. This upgrade itself still stops
+  the older version the old way.
+
+### Known limits
+
+- Work that takes longer than about 7 seconds is still cut off when the app
+  stops. If that is an email, it can go out twice. Other scheduled work runs
+  again later.
+
 ## [1.43.0] - 2026-12-27
 
 **After you upgrade:** before January 1, check that your business name and
