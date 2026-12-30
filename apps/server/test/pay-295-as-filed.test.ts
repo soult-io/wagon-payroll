@@ -3,9 +3,11 @@
  * matches the filing, and it judges the W-2 that will be posted: the copy in
  * force when there is one, by its frozen figures. Federal SME ruling
  * 2026-12-30: box c is left out, and a state number only where the filing has
- * none; another EIN, an EIN that was not recorded, another number for a state
- * or a copy that fails its hash: nothing is sent. Whoever gets nothing must
- * not keep the year from being marked notified. payroll-calc-auditor, written
+ * none; another EIN, an EIN that was not recorded or another number for a
+ * state: nothing is sent, and that must not keep the year from being marked
+ * notified. A copy in force that fails its hash is a hold (PAY-222), so it
+ * does keep the year open. An earlier copy that is not in force and fails its
+ * hash does not stop the W-2 of now. payroll-calc-auditor, written
  * after the code (6cbbec4e); each test was seen red with its rule broken.
  * The implementer may not edit this file. Synthetic data only.
  *
@@ -275,13 +277,15 @@ describe("7c. a state's account number", () => {
   }
 
   it.each(YEARS)(
-    "7c: the stored print fails its hash, %s: nothing goes out, and the year is notified",
+    "7c: the print in force fails its hash, %s: the W-2 is on hold, so nothing goes out and the year's state stays",
     async (_y, notified) => {
       const { p } = await printedThenBlank(notified);
       await file(env, iso(12));
       await clearMail(env);
       await tamper();
-      await nothing(p, ["admin_print"]);
+      await dailyRuns();
+      expect(await got(env, p)).toEqual({ mails: [], rows: ["admin_print"] });
+      expect(await notifiedNow(env)).toEqual(notified ? [2026] : []);
     },
   );
 });
@@ -295,7 +299,7 @@ async function tamper(): Promise<void> {
 }
 
 it.each(YEARS)(
-  "7c: a print with a newer EIN than the filing that fails its hash, %s: nothing goes out",
+  "7c: an earlier print fails its hash and is not in force, %s: one w2_changed for the W-2 as filed, no w2_available",
   async (_y, notified) => {
     const p = await online([cleanRun()]);
     if (notified) await notifiedYear(env);
@@ -306,7 +310,19 @@ it.each(YEARS)(
     await file(env, iso(8));
     await clearMail(env);
     await tamper();
-    await nothing(p, ["admin_print"]);
+    const once = { mails: ["w2_changed"], rows: ["admin_print", "portal_notice"] };
+    await setClock(env, `${iso(20)}T11:00:00Z`);
+    await tickAt(env, iso(20));
+    expect(await got(env, p)).toEqual(once);
+    // The original EIN, as filed: no EIN mark in the hash.
+    expect((await copies(env, p.employeeId)).at(-1)).toEqual([
+      "portal_notice",
+      true,
+      einHash(p.employeeId, [cleanRun()], null),
+    ]);
+    await dailyRuns();
+    expect(await got(env, p)).toEqual(once);
+    expect(await notifiedNow(env)).toEqual([2026]);
   },
 );
 
