@@ -6,6 +6,59 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.43.2] - 2026-12-30
+
+**After you upgrade:** there's nothing to do. Upgrading changes no amounts. This
+version changes only emails about W-2s for 2026 and later, and the record of who
+got theirs online. The first of those emails can go out on January 1, 2027.
+
+**Going back to an older version:** you can go back to 1.43.1 at any time. To go
+back further, read the same part under 1.43.0 first.
+
+### Fixed
+
+- **The "your W-2 is ready" email also goes out when a W-2 is ready late
+  (PAY-295)** — once the app had finished sending a year's W-2 emails, it
+  usually didn't email an employee whose W-2 was ready only after that, for
+  example because you issued their only pay run of that year late. Now an
+  employee whose Delivery shows electronic gets the email within a day after
+  their W-2 is ready, up to October 15 of the year after the tax year, or the
+  next business day if that's on a weekend.
+- **After you mark the year as filed, the app checks the W-2 first (PAY-295)** —
+  if an employee's Delivery shows electronic, the app's daily check sends their
+  first W-2 email only if the amounts, EIN and state details on the W-2 match
+  what you marked as filed. It doesn't compare names, addresses, Social
+  Security numbers, or a state number that was blank when you filed. If you
+  printed the W-2 or they downloaded it earlier with other details, the email
+  says that the W-2 was corrected.
+
+### Changed
+
+- **Clearer steps when a W-2 is on hold (PAY-295)** — once the app had finished
+  sending a year's W-2 emails, the warning about W-2s on hold told you to tell
+  the employee yourself. Now it says who gets our email and whose W-2 you need
+  to print and hand out. If a hold clears only on the due date, print that W-2
+  and give it to the employee that day.
+
+### Known limits
+
+- This is about employees whose Delivery shows electronic. If their W-2 fails
+  the check described above, or the app doesn't know which EIN you filed with,
+  the daily check sends them no email, and the app doesn't tell you so. After
+  you mark the year as filed, look at the W-2/W-3 page:
+  - If it says "Not yet given", or "Printed" but you never handed it out, give
+    them a copy of the W-2 you sent to Social Security (SSA).
+  - "Online since" can also mean that they downloaded the W-2 but got no email
+    from us. If the W-2 in the app is different from the one you sent, give them
+    a copy of the one you sent.
+  - Use your own copy of what you sent. A W-2 you print from the app now may be
+    different.
+  - You must give or mail employees their 2026 W-2s by February 1, 2027. If
+    that date has passed, give them the copy right away.
+- If the W-2s you sent to SSA had a wrong EIN, or a wrong employee name, Social
+  Security number or amount, employees also need a Form W-2c (a corrected W-2).
+  The app doesn't make Forms W-2c.
+
 ## [1.43.1] - 2026-12-29
 
 **After you upgrade:** there's nothing to do. Upgrading changes no amounts,
