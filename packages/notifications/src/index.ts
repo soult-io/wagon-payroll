@@ -1252,6 +1252,20 @@ function w2HeldText(d: W2HoldWarningData): string {
   return parts.join(" ");
 }
 
+/** PAY-295: after the year notice, who we email once a hold clears and whose W-2 the owner prints. */
+function w2HoldClearsText(d: W2HoldWarningData): string {
+  const online = "if their Delivery shows electronic on the W-2/W-3 page";
+  const print = "We don't send the W-2 to anyone else, so print it and give or mail it";
+  if (d.daysLeft < 0) {
+    return `Fix the hold today. We then email that employee within a day ${online}. ${print} right away.`;
+  }
+  if (d.daysLeft === 0) {
+    return "When a hold clears, print the W-2 and give it to them today, even if their Delivery shows electronic on the W-2/W-3 page.";
+  }
+  const due = longIsoDate(d.dueDate);
+  return `When a hold clears, we email that employee within a day ${online}. ${print} by ${due}. If a hold clears only on ${due}, print the W-2 and give it to them that day, even if their Delivery shows electronic.`;
+}
+
 /** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */
 function w2HoldSteps(d: W2HoldWarningData): string[] {
   const year = d.taxYear;
@@ -1260,7 +1274,7 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   const steps: string[] = [];
   if (d.notified && d.yearReasons.length === 0) {
     steps.push(
-      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`,
+      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. ${w2HoldClearsText(d)}`,
     );
   }
   if (d.waitAll) {

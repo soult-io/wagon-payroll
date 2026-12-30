@@ -906,6 +906,20 @@ async function figuresAsFiled(
 }
 
 /**
+ * PAY-295: whether a W-2 handed out now matches the filing (matchesFiled).
+ * "differs" also when the filing holds no figures for the employee.
+ */
+export async function filedCopyCheck(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  current: W2HashFigures & { employeeId: number },
+): Promise<"not_filed" | "matches" | "differs"> {
+  if ((await employerOnW2s(db, taxYear)).history.filing === null) return "not_filed";
+  const filed = (await figuresAsFiled(db, taxYear)).get(current.employeeId);
+  return matchesFiled(current.employeeId, taxYear, current, filed) ? "matches" : "differs";
+}
+
+/**
  * What a filed year owes for box c (correctedForEmployer). "blocked": owed, or
  * called wrong too late (ruling 79), but a copy from the app may not match the
  * W-2 as filed (ruling 72).
