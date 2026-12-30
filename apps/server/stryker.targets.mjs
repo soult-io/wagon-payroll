@@ -96,6 +96,8 @@ export const TARGETS = {
       "test/pay-299*.test.ts",
       // PAY-304: the EIN and state numbers as filed.
       "test/pay-304*.test.ts",
+      // PAY-295: the legal notice of a W-2 that becomes ready after the year notice.
+      "test/pay-295-*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",
