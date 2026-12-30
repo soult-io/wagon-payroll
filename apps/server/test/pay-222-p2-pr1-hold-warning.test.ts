@@ -6,7 +6,7 @@
  *    per-employee now, because R3 reconciles the rest);
  *  - paragraph 6, not notified and not waitAll: "We've emailed everyone whose
  *    W-2 is ready. {name} gets the email once the hold is fixed."
- *    Paragraph 5 (notified year) unchanged.
+ *    Paragraph 5 (notified year): PAY-295 text.
  * payroll-calc-auditor, fail-first on 134da55. "guard" = unchanged behaviour.
  */
 
@@ -55,7 +55,7 @@ beforeEach(async () => {
 
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const NO_ONLINE = "We won't send the online notice while any W-2 is on hold";
-const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`;
+const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, we email that employee within a day if their Delivery shows electronic on the W-2/W-3 page. We don't send the W-2 to anyone else, so print it and give or mail it by February 1, 2027. If a hold clears only on February 1, 2027, print the W-2 and give it to them that day, even if their Delivery shows electronic.`;
 // Review round (copy change): the fixtures here have no login, so the held
 // employee is never emailed; the sentence says so.
 const emailed = (name: string) =>
@@ -139,7 +139,7 @@ describe("R6 paragraph 6 copy", () => {
     expect(text).not.toContain(WAIT_ALL);
   });
 
-  it("R6 guard: paragraph 5 for a notified year is unchanged", async () => {
+  it("R6 guard: paragraph 5 for a notified year (PAY-295 text)", async () => {
     await blockedEmployee(env, "Ann Held");
     await markNotified(env, [2026]);
     const text = await body();
