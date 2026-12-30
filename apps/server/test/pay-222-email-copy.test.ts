@@ -103,7 +103,19 @@ async function negativeAmount(name: string): Promise<number> {
 // ------------------------------------------------------------------ the spec's sentences
 
 const SUPPORT = "If a step above says to contact support, do it today.";
-const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above. When a hold clears, tell that employee yourself, because we don't always send another email.`;
+const TELL_THEM = `The "your W-2 is ready" email for 2026 already went out, so this affects only the employees named above.`;
+// PAY-295: what happens when a hold clears, by the day the email goes out.
+const TELL_THEM_BY = {
+  before: `${TELL_THEM} When a hold clears, we email that employee within a day if their Delivery shows electronic on the W-2/W-3 page. We don't send the W-2 to anyone else, so print it and give or mail it by DUE. If a hold clears only on DUE, print the W-2 and give it to them that day, even if their Delivery shows electronic.`,
+  dueDay: `${TELL_THEM} When a hold clears, print the W-2 and give it to them today, even if their Delivery shows electronic on the W-2/W-3 page.`,
+  late: `${TELL_THEM} Fix the hold today. We then email that employee within a day if their Delivery shows electronic on the W-2/W-3 page. We don't send the W-2 to anyone else, so print it and give or mail it right away.`,
+} as const;
+/** Which version of the notified-year paragraph a body has; false when it has none. */
+function tellThem(body: string): string | false {
+  const found = Object.entries(TELL_THEM_BY).filter(([, text]) => body.includes(text));
+  if (found.length === 0) return body.includes(TELL_THEM) ? "other text" : false;
+  return found.map(([when]) => when).join("+");
+}
 const WAIT_ALL = "We don't mail paper W-2s. Contact support before you hand out any 2026 W-2s.";
 const PRINT =
   "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
@@ -135,7 +147,7 @@ const AIM = "Aim for Friday, January 29, 2027: a few states word their deadline 
 /** Which of the optional paragraphs a body has (`names`: the held employees, as listed). */
 function parts(body: string, names = "Ann Held", plural = false) {
   return {
-    tellThem: body.includes(TELL_THEM),
+    tellThem: tellThem(body),
     waitAll: body.includes(WAIT_ALL),
     paperBefore: body.includes(PAPER_BEFORE(names, plural)),
     paperLate: body.includes(PAPER_LATE(names, plural)),
@@ -247,9 +259,9 @@ describe("what to do, per case (paragraphs 5, 6 and 7)", () => {
   });
 
   it.each([
-    ["2027-01-20", { tellThem: true, printOnly: true, aim: true, ...EXT }],
-    ["2027-02-01", { tellThem: true, printOnly: true, ...EXT }],
-    ["2027-02-02", { tellThem: true, printOnly: true }],
+    ["2027-01-20", { tellThem: "before", printOnly: true, aim: true, ...EXT }],
+    ["2027-02-01", { tellThem: "dueDay", printOnly: true, ...EXT }],
+    ["2027-02-02", { tellThem: "late", printOnly: true }],
   ])("year already notified, %s", async (today, expected) => {
     await blockedEmployee(env, "Ann Held");
     await markNotified(env, [2026]);
@@ -275,7 +287,7 @@ describe("what to do, per case (paragraphs 5, 6 and 7)", () => {
       expect(both((await emailOn("2027-02-02")).body)).toEqual({
         ...NONE,
         printOnly: true,
-        tellThem: true,
+        tellThem: "late",
       });
     },
   );

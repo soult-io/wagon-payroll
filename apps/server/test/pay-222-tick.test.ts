@@ -254,9 +254,9 @@ describe("guard: who gets the year notice does not change", () => {
   });
 });
 
-describe("guard: year already notified, the hold clears later (spec item 12)", () => {
+describe("year already notified, the hold clears later (spec item 12, PAY-295)", () => {
   it.each(["online", "paper"] as const)(
-    "an employee (%s) never notified or given the W-2 gets no email when the hold clears",
+    "an employee (%s) never notified or given the W-2: online gets one legal notice, paper gets no email",
     async (kind) => {
       const e = await (kind === "online" ? onlineEmployee : paperEmployee)("Held Worker");
       await insertRuns(env, e.employeeId, [run("2026-03", CA)]);
@@ -275,8 +275,19 @@ describe("guard: year already notified, the hold clears later (spec item 12)", (
         vi.setSystemTime(new Date(`2027-01-${day}T12:00:00Z`));
         await tickAnnual(env.deps);
       }
-      expect(await mails()).toEqual([]);
-      expect(await env.t.db.select().from(w2Furnishings)).toEqual([]);
+      expect((await mails()).map((m) => [m.eventType, m.subject])).toEqual(
+        kind === "online"
+          ? [
+              [
+                "w2_available",
+                "IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your 2026 W-2 from Example Corp",
+              ],
+            ]
+          : [],
+      );
+      expect(
+        (await env.t.db.select().from(w2Furnishings)).map((f) => [f.employeeId, f.method]),
+      ).toEqual(kind === "online" ? [[e.employeeId, "portal_notice"]] : []);
     },
   );
 });

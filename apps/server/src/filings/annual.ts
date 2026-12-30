@@ -48,6 +48,7 @@ import {
   EVENT_TYPE,
   type TemplateContext,
   w2Available as tplW2Available,
+  w2Changed as tplW2Changed,
 } from "@payroll/notifications";
 import {
   electronicW2AccessThrough,
@@ -88,14 +89,20 @@ import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import {
   copyHash,
+  countedRows,
   differsInEinOrBlanks,
   differsOnlyInEin,
   type EinMark,
+  type FurnishingRow,
+  filedCopyCheck,
   furnishCurrent,
   furnishingRows,
+  furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
+  hashVersionFor,
   type InForceCopy,
+  isCorrected,
   latestGivenCopies,
   type W2HashFigures,
   w2FiguresHash,
@@ -1993,6 +2000,107 @@ async function noticeContext(db: Db, config: AppConfig): Promise<NoticeContext> 
   return { ctx: await templateContext(db, config), contact, contactReady: ready };
 }
 
+/** How a year run (sendW2AvailableNotices) treats its recipients; null: a late consent (furnishAfterConsent). */
+interface YearRun {
+  today: string;
+  /** A year already notified: only recipients not yet given a W-2. */
+  onlyNew: boolean;
+  /** PAY-295: and of those only the ones on the electronic channel. */
+  electronicOnly: boolean;
+}
+
+/**
+ * The employee was given the year's W-2, so no first notice is due. PAY-295
+ * (federal SME B1): on the electronic channel only a posting with its notice
+ * or a paper copy handed over counts; an opened print packet, a download
+ * without a notice and a backfill row prove neither.
+ */
+function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: boolean): boolean {
+  if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
+  return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
+}
+
+/**
+ * PAY-295: which legal notice a year run owes an electronic recipient whose
+ * W-2 is ready. "ready": w2_available. An earlier copy with other figures
+ * makes it a corrected W-2: in an open year the daily reconcile sends that
+ * notice ("skipped"); in a filed year it sends only an owed box c correction,
+ * so the run sends this one ("changed"). Once the year is filed, a W-2 that
+ * differs from the filing goes to nobody ("skipped", not "held": it may never
+ * match again, so it must not keep the year un-notified; waitingOnline still
+ * looks at it daily). A late consent (`run` null) is always "ready".
+ */
+async function legalNoticeKind(
+  tx: Db,
+  year: number,
+  figures: ReadableW2Figures,
+  rows: readonly FurnishingRow[],
+  run: YearRun | null,
+): Promise<"ready" | "changed" | "skipped"> {
+  if (run === null || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
+  const filed = await filedCopyCheck(tx, year, figures);
+  if (filed === "differs") return "skipped";
+  const hash = copyHash(figures.employeeId, year, figures);
+  if (!isCorrected(countedRows(rows, figures), hash, hashVersionFor(year))) return "ready";
+  const owed =
+    filed === "matches" && !wasGiven(rows, year, true) && !pastLastNotice(year, run.today);
+  return owed ? "changed" : "skipped";
+}
+
+/** The year run leaves this recipient out, whatever their W-2 says; a late consent (`run` null) never does. */
+async function leftOut(
+  tx: Db,
+  recipient: NoticeRecipient,
+  year: number,
+  run: YearRun | null,
+  { consented, given }: { consented: boolean; given: boolean },
+): Promise<boolean> {
+  if (run === null) return false;
+  if (run.onlyNew && given) return true;
+  if (run.electronicOnly && !consented) return true;
+  // PAY-295 (B5): the notice names the last day online, so none goes out after it.
+  if (run.onlyNew && consented && pastLastNotice(year, run.today)) return true;
+  if (consented && !given) return false;
+  return yearNoticeQueued(tx, recipient.userId, year);
+}
+
+/** After the last day the year's W-2s are online (from W2_CONSENT_GATE_FROM_TAX_YEAR). */
+function pastLastNotice(year: number, today: string): boolean {
+  return year >= W2_CONSENT_GATE_FROM_TAX_YEAR && today > electronicW2AccessThrough(year);
+}
+
+/** The W-2 is not on hold: readable, no block, and any copy in force passes its check. */
+function canBeGiven(f: W2Figures): f is ReadableW2Figures {
+  return f.box1Cents !== null && !isW2Blocked(f) && !f.inForce?.unverified;
+}
+
+/** The "your W-2 is ready" mail: the legal notice, or the paper courtesy one. */
+function readyMail(
+  notice: NoticeContext,
+  year: number,
+  recipient: NoticeRecipient,
+  consented: boolean,
+) {
+  const { subject, html } = tplW2Available(notice.ctx, {
+    taxYear: year,
+    consented,
+    contact: notice.contact,
+    canSwitchOnline: recipient.status === "active" && notice.contactReady,
+  });
+  const bodyHtml = `${html}${yearNoticeMarker(year)}`;
+  return { eventType: EVENT_TYPE.w2Available, subject, bodyHtml };
+}
+
+/** The legal notice of a corrected W-2 posted online on `today`. */
+function changedMail(notice: NoticeContext, year: number, today?: string) {
+  const { subject, html } = tplW2Changed(notice.ctx, {
+    taxYear: year,
+    consented: true,
+    accessThrough: electronicW2AccessThrough(year, today),
+  });
+  return { eventType: EVENT_TYPE.w2Changed, subject, bodyHtml: html };
+}
+
 /**
  * One recipient's year notice, in its own transaction under the employee
  * lock. PAY-206 (R2) + PAY-208 (26 CFR 31.6051-1(j)(5)): a recipient whose
@@ -2006,50 +2114,39 @@ async function noticeContext(db: Db, config: AppConfig): Promise<NoticeContext> 
  * R2: so is a paper recipient whose year notice is already in the outbox.
  * PAY-222 part 2: the recipient's own W-2 is read with the render checks,
  * paper recipients too (R5); a blocked one is "held" — no furnishing row, no
- * mail (R1). In the year run (`yearRun`) any recipient whose year notice is
- * already queued is skipped, consented ones too, so a figure change after
- * that notice goes through the w2_changed path, not a second "ready" mail.
- * The exception: an electronic recipient with no furnishing row had only the
- * paper courtesy notice (they agreed while their W-2 was on hold), so the
- * legal notice is still due; its portal_notice row then stops a repeat.
- * `onlyNew` (a year already notified) also skips anyone already given a W-2.
+ * mail (R1). In a year run any recipient whose year notice is already queued
+ * is skipped, consented ones too, so a figure change after that notice goes
+ * through the w2_changed path, not a second "ready" mail. The exception: an
+ * electronic recipient not given the W-2 (wasGiven) had only the paper
+ * courtesy notice, so the legal notice is still due; its portal_notice row
+ * then stops a repeat.
  */
 async function sendOneW2AvailableNotice(
   db: Db,
   recipient: NoticeRecipient,
   year: number,
   notice: NoticeContext,
-  opts: { yearRun: boolean; onlyNew?: boolean },
+  run: YearRun | null,
 ): Promise<NoticeOutcome> {
   return db.transaction(async (tx) => {
     await lockEmployee(tx, recipient.employeeId);
     const consented = (await electronicW2Channel(tx, [recipient.employeeId], year)).has(
       recipient.employeeId,
     );
-    const given = (await furnishingRows(tx, recipient.employeeId, year)).length > 0;
-    if (opts.onlyNew && given) return "skipped";
-    const legalNoticeDue = consented && !given;
-    if (opts.yearRun && !legalNoticeDue && (await yearNoticeQueued(tx, recipient.userId, year))) {
-      return "skipped";
-    }
+    const rows = await furnishingRows(tx, recipient.employeeId, year);
+    const given = wasGiven(rows, year, consented);
+    if (await leftOut(tx, recipient, year, run, { consented, given })) return "skipped";
     const figures = await recipientFigures(tx, recipient.employeeId, year);
     if (figures === null) return "skipped";
-    if (figures.box1Cents === null || isW2Blocked(figures) || figures.inForce?.unverified) {
-      return "held";
-    }
+    if (!canBeGiven(figures)) return "held";
+    const kind = consented ? await legalNoticeKind(tx, year, figures, rows, run) : "ready";
+    if (kind === "skipped") return kind;
     if (!(await recordNotice(tx, recipient, year, figures, consented))) return "skipped";
-    const rendered = tplW2Available(notice.ctx, {
-      taxYear: year,
-      consented,
-      contact: notice.contact,
-      canSwitchOnline: recipient.status === "active" && notice.contactReady,
-    });
-    await tx.insert(emailOutbox).values({
-      userId: recipient.userId,
-      eventType: EVENT_TYPE.w2Available,
-      subject: rendered.subject,
-      bodyHtml: `${rendered.html}${yearNoticeMarker(year)}`,
-    });
+    const mail =
+      kind === "changed"
+        ? changedMail(notice, year, run?.today)
+        : readyMail(notice, year, recipient, consented);
+    await tx.insert(emailOutbox).values({ userId: recipient.userId, ...mail });
     return "sent";
   });
 }
@@ -2100,7 +2197,7 @@ async function recipientFigures(
 type NoticeOutcome = "sent" | "skipped" | "held";
 
 /**
- * The year notice to every recipient. PAY-206 review round D5/D6: one
+ * The year notice to each of `recipients`. PAY-206 review round D5/D6: one
  * failing recipient is rolled back, logged by class and skipped; the caller
  * then leaves the year un-notified so the next tick retries it (recipients
  * already notified are skipped then). PAY-222 part 2 (R4): a held recipient
@@ -2111,15 +2208,13 @@ async function sendYearNotices(
   db: Db,
   year: number,
   notice: NoticeContext,
-  onlyNew: boolean,
+  recipients: readonly NoticeRecipient[],
+  run: YearRun,
 ): Promise<{ sent: number; failed: number; held: number }> {
   const out = { sent: 0, failed: 0, held: 0 };
-  for (const recipient of await w2RecipientsForYear(db, year)) {
+  for (const recipient of recipients) {
     try {
-      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, {
-        yearRun: true,
-        onlyNew,
-      });
+      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, run);
       if (outcome === "sent") out.sent += 1;
       if (outcome === "held") out.held += 1;
     } catch (err) {
@@ -2168,9 +2263,7 @@ export async function furnishAfterConsent(
       if (!notified.includes(year) && !(await yearNoticeQueued(db, recipient.userId, year))) {
         continue;
       }
-      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, {
-        yearRun: false,
-      });
+      const outcome = await sendOneW2AvailableNotice(db, recipient, year, notice, null);
       if (outcome === "sent") sent += 1;
     } catch (err) {
       failed += 1;
@@ -2267,9 +2360,7 @@ export async function myW2FormCount(
   if (!hasTemplate(year, "fw2")) return null;
   try {
     const figures = await employeeW2Figures(db, employeeId, year);
-    const ready =
-      figures.box1Cents !== null && !isW2Blocked(figures) && !figures.inForce?.unverified;
-    return ready ? figures.formCount : null;
+    return canBeGiven(figures) ? figures.formCount : null;
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||
@@ -2283,6 +2374,42 @@ export async function myW2FormCount(
 }
 
 /**
+ * PAY-295: the recipients of a year already notified who were not given their
+ * W-2 and are on the electronic channel, while the notice may still go out.
+ * Their W-2 was on hold, or did not exist, when the year was notified. Reads
+ * no figures, so a day with nobody waiting stays cheap.
+ */
+async function waitingOnline(
+  db: Db,
+  year: number,
+  recipients: readonly NoticeRecipient[],
+  today: string,
+): Promise<NoticeRecipient[]> {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || pastLastNotice(year, today)) return [];
+  const ids = recipients.map((r) => r.employeeId);
+  const electronic = await electronicW2Channel(db, ids, year);
+  const rows = await furnishingRowsByEmployee(db, [...electronic], year);
+  return recipients.filter(
+    ({ employeeId: id }) => electronic.has(id) && !wasGiven(rows.get(id) ?? [], year, true),
+  );
+}
+
+/** Who a run of the year is for, and how it treats them; no recipients in a notified year: nothing to do. */
+async function yearRunOf(
+  db: Db,
+  year: number,
+  today: string,
+  onlyNew: boolean,
+): Promise<{ run: YearRun; recipients: NoticeRecipient[] }> {
+  const recipients = await w2RecipientsForYear(db, year);
+  const electronicOnly = onlyNew && (await statesEverReleased(db, year)).size === 0;
+  return {
+    run: { today, onlyNew, electronicOnly },
+    recipients: electronicOnly ? await waitingOnline(db, year, recipients, today) : recipients,
+  };
+}
+
+/**
  * Mail every W-2 employee when their W-2 for a tax year becomes available
  * (January of the following year). Fires at most once per year per employee:
  * notified years persist in app_settings. Content rules hold — the email
@@ -2291,9 +2418,10 @@ export async function myW2FormCount(
  * furnishing in the same transaction (sendOneW2AvailableNotice). PAY-208:
  * the consented notice carries the (j)(5)(i) IMPORTANT subject; everyone
  * else gets the paper courtesy notice. Always on (not a workflow toggle).
- * PAY-222 part 2: a notified year with a state-number release runs again, for
- * employees who have neither a W-2 nor the notice: theirs was on hold when the
- * year was notified, and they must still get the legal notice.
+ * PAY-222 part 2: a notified year with a state-number release runs again for
+ * employees not yet given a W-2 (wasGiven): theirs was on hold when the year
+ * was notified. PAY-295: without a release it runs again too, for electronic
+ * employees only, through the last day online (waitingOnline).
  */
 export async function sendW2AvailableNotices(
   deps: Deps,
@@ -2315,12 +2443,13 @@ export async function sendW2AvailableNotices(
   for (const { year } of years) {
     if (!isW2Available(year, today)) continue;
     const alreadyNotified = notified.includes(year);
-    if (alreadyNotified && (await statesEverReleased(db, year)).size === 0) continue;
+    const { run, recipients } = await yearRunOf(db, year, today, alreadyNotified);
+    if (alreadyNotified && recipients.length === 0) continue;
     // PAY-162 / PAY-222 part 2: a year-level reason holds everyone's notice
     // (before STATE_BOXES_FROM_YEAR, any blocked W-2 still does); otherwise
     // only a blocked employee waits (R1). A later tick sends once resolved.
     if (await yearNoticeHeld(db, year)) continue;
-    const out = await sendYearNotices(db, year, notice, alreadyNotified);
+    const out = await sendYearNotices(db, year, notice, recipients, run);
     sent += out.sent;
     if (alreadyNotified) continue;
     // R4: the year is notified once every W-2 of it went out — no failure,

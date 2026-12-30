@@ -293,7 +293,7 @@ describe("ruling 7: a copy with no EIN, and the other answers", () => {
 });
 
 describe("an employee first given a W-2 after the filing is recorded", () => {
-  it.each(PAIRS)(
+  it.each(PAIRS.filter(([ein]) => ein !== "other"))(
     "box b %s, box 15 %s: it shows what the year's forms show, and it stands, also after a later EIN",
     async (ein, box15) => {
       const c = await couple(NY);
@@ -308,6 +308,42 @@ describe("an employee first given a W-2 after the filing is recorded", () => {
       await noon(env, 14);
       await typo(env, EIN_B);
       await bothStand(c, shows(ein), printed({ NY: box15 }));
+    },
+  );
+
+  // PAY-295 (federal SME 2026-12-30; ruling 18: this owner is told not to give
+  // the app's forms to employees): the daily job sends nothing by itself.
+  it.each(PAIRS.filter(([ein]) => ein === "other"))(
+    "box b %s, box 15 %s: nothing is posted or mailed to the electronic employee; a copy marked as given on paper shows what the year's forms show, and it stands, also after a later EIN",
+    async (ein, box15) => {
+      const c = await couple(NY);
+      const ct = await firstEin(env);
+      await fileSent(env, { ein, box15: { NY: box15 } });
+      const mailOf = async (userId: string) =>
+        (await rowsOf(env, "email_outbox")).filter((m) => m.includes(userId));
+      const mailed = await mailOf(c.olga.userId);
+      const nothingToOlga = async () => {
+        expect(await copies(env, c.olga.employeeId)).toEqual([]);
+        expect(await mailOf(c.olga.userId)).toEqual(mailed);
+      };
+      await give(c);
+      await nothingToOlga();
+      const [, pat] = c.people;
+      const hash = einHash(pat.employeeId, NY, ct, { ids: { NY: { source: null } } });
+      const given = [["paper_handed", false, hash]];
+      expect(await copies(env, pat.employeeId)).toEqual(given);
+
+      await noon(env, 14);
+      await typo(env, EIN_B);
+      await dailyJob(env);
+      await dailyJob(env);
+      await nothingToOlga();
+      expect(await copies(env, pat.employeeId)).toEqual(given);
+      expect((await both(c))[1]).toEqual(STANDS);
+      expect(await form(env, packet(pat.employeeId))).toEqual(
+        packetOf(w2Pages(pat, shows(ein), printed({ NY: box15 }))),
+      );
+      expect((await both(c))[1]).toEqual(STANDS);
     },
   );
 });

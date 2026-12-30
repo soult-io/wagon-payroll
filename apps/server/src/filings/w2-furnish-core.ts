@@ -812,12 +812,25 @@ function matchesFiled(
   filed: FrozenFigures | undefined,
 ): boolean {
   if (filed === undefined) return false;
-  const blank = new Set(
-    current.stateLines.filter((l) => l.stateIdSource === null).map((l) => l.state),
-  );
+  return sameButEmployer(employeeId, taxYear, current, filed, blankStates(current));
+}
+
+/** The states whose box 15 number is blank on these figures. */
+function blankStates(f: W2HashFigures): Set<string> {
+  return new Set(f.stateLines.filter((l) => l.stateIdSource === null).map((l) => l.state));
+}
+
+/** The two are the same apart from box c and the numbers of `states`. */
+function sameButEmployer(
+  employeeId: number,
+  taxYear: number,
+  a: W2HashFigures,
+  b: W2HashFigures,
+  states: ReadonlySet<string>,
+): boolean {
   const hash = (f: W2HashFigures) =>
-    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, blank), employer: undefined });
-  return hash(current) === hash(filed);
+    w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, states), employer: undefined });
+  return hash(a) === hash(b);
 }
 
 /**
@@ -903,6 +916,36 @@ async function figuresAsFiled(
     if (figures !== null) out.set(r.employeeId, figures);
   }
   return out;
+}
+
+/**
+ * PAY-295 (federal SME 2026-12-30): whether the W-2 a year run would post
+ * matches the filing. That is the copy in force when there is one: a print
+ * alone doesn't prove that the employee has it, so another EIN on it is not
+ * excused here. Left out: box c, and a state number where the filing has none
+ * (state corrections don't go to SSA). "differs" also when nobody can tell: no
+ * figures on file for the employee, an EIN that wasn't recorded, or a copy that
+ * fails its hash.
+ */
+export async function filedCopyCheck(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  current: CopyFigures & { employeeId: number },
+): Promise<"not_filed" | "matches" | "differs"> {
+  if ((await employerOnW2s(db, taxYear)).history.filing === null) return "not_filed";
+  const { employeeId, inForce } = current;
+  const filed = (await figuresAsFiled(db, taxYear)).get(employeeId);
+  const posted = inForce
+    ? frozenOf(
+        taxYear,
+        { employeeId, boxesHash: inForce.boxesHash },
+        await frozenOfYear(db, taxYear, [employeeId]),
+      )
+    : current;
+  if (!filed || !posted || (await einNotRecorded(db, taxYear))) return "differs";
+  return sameButEmployer(employeeId, taxYear, posted, filed, blankStates(filed))
+    ? "matches"
+    : "differs";
 }
 
 /**
