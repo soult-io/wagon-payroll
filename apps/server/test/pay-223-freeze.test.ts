@@ -292,9 +292,9 @@ describe("T1 every furnishing write path freezes exactly one row per distinct (e
 
   it("re-run: repeating every furnishing (second download, second print, paper again, notice again, reconcile again, backfill again) and a second method with the same figures add no frozen row", async () => {
     const before = (await frozenRows(env)).length;
-    const furnBefore = (
-      await env.t.pglite.query<{ n: number }>("SELECT count(*)::int AS n FROM w2_furnishings")
-    ).rows[0]!.n;
+    const lastBefore = (
+      await env.t.pglite.query<{ id: number }>("SELECT max(id)::int AS id FROM w2_furnishings")
+    ).rows[0]!.id;
     const { reconcileW2Furnishings, backfillW2Furnishings } = await furnishModule();
     await myPdf(env, e.dl!, 2026);
     await adminCall(env, "GET", `/api/admin/annual-forms/w2/${e.print!.id}/print-packet?year=2026`);
@@ -308,22 +308,32 @@ describe("T1 every furnishing write path freezes exactly one row per distinct (e
     await reconcileW2Furnishings(deps(env), { today: TODAY });
     await backfillW2Furnishings(deps(env), { today: TODAY });
     // A different method with the same figures: a new w2_furnishings row, no new frozen row.
+    // PAY-295: so is the notice of the employee who had only downloaded theirs.
     const printDl = await adminCall(
       env,
       "GET",
       `/api/admin/annual-forms/w2/${e.dl!.id}/print-packet?year=2026`,
     );
-    const furnAfter = (
-      await env.t.pglite.query<{ n: number }>("SELECT count(*)::int AS n FROM w2_furnishings")
-    ).rows[0]!.n;
+    const added = await env.t.pglite.query<{ employee_id: number; method: string }>(
+      "SELECT employee_id, method FROM w2_furnishings WHERE id > $1 ORDER BY id",
+      [lastBefore],
+    );
     const all = await frozenRows(env);
     const keys = all.map((r) => `${r.employee_id}:${keyOf(r)}`);
     expect({
       printDl: printDl.statusCode,
-      newFurnishingRows: furnAfter - furnBefore,
+      newFurnishingRows: added.rows.map((r) => [r.employee_id, r.method]),
       newFrozenRows: all.length - before,
       duplicates: keys.length - new Set(keys).size,
-    }).toEqual({ printDl: 200, newFurnishingRows: 1, newFrozenRows: 0, duplicates: 0 });
+    }).toEqual({
+      printDl: 200,
+      newFurnishingRows: [
+        [e.dl!.id, "portal_notice"],
+        [e.dl!.id, "admin_print"],
+      ],
+      newFrozenRows: 0,
+      duplicates: 0,
+    });
   });
 
   it("invariant: every employee's distinct furnishing keys equal its frozen keys (one frozen row each, none extra)", async () => {
