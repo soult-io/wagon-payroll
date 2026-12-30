@@ -2027,7 +2027,8 @@ function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: bool
  * makes it a corrected W-2: in an open year the daily reconcile sends that
  * notice ("skipped"), but in a filed year it does not, so the run sends it
  * ("changed"). Once the year is filed, a W-2 that differs from the filing
- * goes to nobody ("held"). A late consent (`run` null) is always "ready".
+ * goes to nobody ("skipped", not "held": it may never match again, so it must
+ * not keep the year un-notified; waitingOnline still looks at it daily). A late consent (`run` null) is always "ready".
  */
 async function legalNoticeKind(
   tx: Db,
@@ -2035,10 +2036,10 @@ async function legalNoticeKind(
   figures: ReadableW2Figures,
   rows: readonly FurnishingRow[],
   run: YearRun | null,
-): Promise<"ready" | "changed" | "skipped" | "held"> {
+): Promise<"ready" | "changed" | "skipped"> {
   if (run === null || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
   const filed = await filedCopyCheck(tx, year, figures);
-  if (filed === "differs") return "held";
+  if (filed === "differs") return "skipped";
   const hash = copyHash(figures.employeeId, year, figures);
   if (!isCorrected(countedRows(rows, figures), hash, hashVersionFor(year))) return "ready";
   const owed =
@@ -2139,7 +2140,7 @@ async function sendOneW2AvailableNotice(
     if (figures === null) return "skipped";
     if (!canBeGiven(figures)) return "held";
     const kind = consented ? await legalNoticeKind(tx, year, figures, rows, run) : "ready";
-    if (kind === "held" || kind === "skipped") return kind;
+    if (kind === "skipped") return kind;
     if (!(await recordNotice(tx, recipient, year, figures, consented))) return "skipped";
     const mail =
       kind === "changed"

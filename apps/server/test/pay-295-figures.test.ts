@@ -302,6 +302,8 @@ describe("7b. a filed year, and only an earlier version was printed, downloaded 
     await tickAt(env, "2027-01-07");
     await threeMore(env, MORE);
     expect(await got(env, a)).toEqual({ mails: [], rows: ["admin_print"] });
+    // It may never match the filing again, so it must not keep the year open.
+    expect(await notifiedNow(env)).toEqual([2026]);
   });
 
   it("7b guard: the W-2 as filed was also handed over on paper: nothing", async () => {
