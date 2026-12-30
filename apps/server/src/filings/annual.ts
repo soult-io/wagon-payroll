@@ -93,7 +93,6 @@ import {
   differsInEinOrBlanks,
   differsOnlyInEin,
   type EinMark,
-  electronicW2AccessThrough as onlineThrough,
   type FurnishingRow,
   filedCopyCheck,
   furnishCurrent,
@@ -2025,10 +2024,11 @@ function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: bool
  * PAY-295: which legal notice a year run owes an electronic recipient whose
  * W-2 is ready. "ready": w2_available. An earlier copy with other figures
  * makes it a corrected W-2: in an open year the daily reconcile sends that
- * notice ("skipped"), but in a filed year it does not, so the run sends it
- * ("changed"). Once the year is filed, a W-2 that differs from the filing
- * goes to nobody ("skipped", not "held": it may never match again, so it must
- * not keep the year un-notified; waitingOnline still looks at it daily). A late consent (`run` null) is always "ready".
+ * notice ("skipped"); in a filed year it sends only an owed box c correction,
+ * so the run sends this one ("changed"). Once the year is filed, a W-2 that
+ * differs from the filing goes to nobody ("skipped", not "held": it may never
+ * match again, so it must not keep the year un-notified; waitingOnline still
+ * looks at it daily). A late consent (`run` null) is always "ready".
  */
 async function legalNoticeKind(
   tx: Db,
@@ -2066,7 +2066,7 @@ async function leftOut(
 
 /** After the last day the year's W-2s are online (from W2_CONSENT_GATE_FROM_TAX_YEAR). */
 function pastLastNotice(year: number, today: string): boolean {
-  return year >= W2_CONSENT_GATE_FROM_TAX_YEAR && today > onlineThrough(year);
+  return year >= W2_CONSENT_GATE_FROM_TAX_YEAR && today > electronicW2AccessThrough(year);
 }
 
 /** The W-2 is not on hold: readable, no block, and any copy in force passes its check. */
@@ -2096,7 +2096,7 @@ function changedMail(notice: NoticeContext, year: number, today?: string) {
   const { subject, html } = tplW2Changed(notice.ctx, {
     taxYear: year,
     consented: true,
-    accessThrough: onlineThrough(year, today),
+    accessThrough: electronicW2AccessThrough(year, today),
   });
   return { eventType: EVENT_TYPE.w2Changed, subject, bodyHtml: html };
 }
@@ -2360,9 +2360,7 @@ export async function myW2FormCount(
   if (!hasTemplate(year, "fw2")) return null;
   try {
     const figures = await employeeW2Figures(db, employeeId, year);
-    const ready =
-      figures.box1Cents !== null && !isW2Blocked(figures) && !figures.inForce?.unverified;
-    return ready ? figures.formCount : null;
+    return canBeGiven(figures) ? figures.formCount : null;
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||
@@ -2420,11 +2418,10 @@ async function yearRunOf(
  * furnishing in the same transaction (sendOneW2AvailableNotice). PAY-208:
  * the consented notice carries the (j)(5)(i) IMPORTANT subject; everyone
  * else gets the paper courtesy notice. Always on (not a workflow toggle).
- * PAY-222 part 2: a notified year with a state-number release runs again, for
- * employees who have neither a W-2 nor the notice: theirs was on hold when the
- * year was notified, and they must still get the legal notice. PAY-295:
- * without a release it runs again too, for electronic employees only
- * (waitingOnline).
+ * PAY-222 part 2: a notified year with a state-number release runs again for
+ * employees not yet given a W-2 (wasGiven): theirs was on hold when the year
+ * was notified. PAY-295: without a release it runs again too, for electronic
+ * employees only, through the last day online (waitingOnline).
  */
 export async function sendW2AvailableNotices(
   deps: Deps,
