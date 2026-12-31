@@ -36,7 +36,9 @@ import {
   apart,
   button,
   buttons,
+  copiesAgree,
   described,
+  desktop,
   differs,
   docs,
   gone,
@@ -55,7 +57,6 @@ import {
   showsOnly,
   times,
   titleOf,
-  underName,
   unsent,
   urls,
   type World,
@@ -84,8 +85,11 @@ const ON_HOLD = "On hold – see above";
 const PAPER_W2C =
   "If the name, SSN, EIN, an amount, or a code or checkbox on what you sent was wrong, they also need a Form W-2c (a corrected W-2), which this app doesn't make. Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.";
 const ORDINARY = /Print packet|Print corrected W-2|Corrected copy needed/;
-const open = (list: List, over: Partial<World> = {}): Promise<Page> =>
-  show(pages, world(list, over));
+async function open(list: List, over: Partial<World> = {}): Promise<Page> {
+  const p = await show(pages, world(list, over));
+  copiesAgree(p);
+  return p;
+}
 /** Every copy of a button has this name and description. */
 function named(p: Page, cell: El, label: string, name: string, help: string): void {
   const found = buttons(cell, label);
@@ -140,18 +144,6 @@ describe("a W-2 that can be printed as it was filed", () => {
     },
   );
 
-  it("on a phone the same is under the name, and Copy D isn't", async () => {
-    const p = await open(onPaper(PAT, print()).list);
-    const cell = underName(p, PAT);
-    inOrder(cell, [PAT, T.T5, T.T1, T.T3]);
-    named(p, cell, T.T1, T.T2(PAT), T.T5);
-    named(p, cell, T.T3, T.T4(PAT), "");
-    expect(seen(cell)).not.toContain(COPY_D);
-    expect(seen(cell)).not.toContain(T.T6);
-    const ids = all(p.root, (e) => e.props.id !== undefined).map((e) => String(e.props.id));
-    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
-  });
-
   it.each([
     ["on paper", false],
     ["electronic", true],
@@ -165,7 +157,6 @@ describe("a W-2 that can be printed as it was filed", () => {
     showsOnly(docs(p, LEE), [ON_HOLD, T.T7, T.T1]);
     inOrder(docs(p, LEE), [ON_HOLD, T.T7, T.T1]);
     named(p, docs(p, LEE), T.T1, T.T2(LEE), T.T7);
-    inOrder(underName(p, LEE), [LEE, T.T7, T.T1]);
     expect(seen(p.root)).not.toContain(T.T5);
   });
 
@@ -174,7 +165,6 @@ describe("a W-2 that can be printed as it was filed", () => {
     const quinn = row("Quinn Matches");
     const p = await open({ ...list, w2s: [r, quinn] });
     expect(seen(docs(p, "Quinn Matches"))).toBe(`${COPY_D} Print packet`);
-    expect(seen(underName(p, "Quinn Matches"))).toBe("Quinn Matches");
   });
 
   it("the wide column", async () => {
@@ -204,7 +194,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
       const wanted = T.refusal(reason, PAT, state);
       showsOnly(docs(p, PAT), [wanted, PAPER_W2C, COPY_D, ROW.D]);
       inOrder(docs(p, PAT), [wanted, COPY_D, ROW.D]);
-      expect(seen(underName(p, PAT))).toContain(wanted);
       expect(buttons(p.root, T.T1)).toEqual([]);
     });
 
@@ -223,7 +212,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
       const wanted = T.refusal(reason, ANN, state);
       expect(times(noteOf(p), wanted)).toBe(1);
       expect(seen(docs(p, ANN))).toBe(`${COPY_D} ${ROW.D} ${ROW.link}`);
-      expect(seen(underName(p, ANN))).toBe(ANN);
     });
 
     it("no W-2 now: the reason in the message below the note's place", async () => {
@@ -237,7 +225,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
     showsOnly(docs(p, PAT), [T.T9, PAPER_W2C, T.T3, COPY_D, T.T6]);
     inOrder(docs(p, PAT), [T.T9, T.T3]);
     named(p, docs(p, PAT), T.T3, T.T4(PAT), T.T9);
-    inOrder(underName(p, PAT), [PAT, T.T9, T.T3]);
     expect(seen(cells(p, PAT).Delivery)).toBe(`paper ${T.T8("15 Jan 2027")}`);
   });
 
@@ -269,7 +256,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
     const over = { reason: "w2_employer_not_known", ordinary: true };
     const p = await open(listWith([r], { asFiled: [offer(r, over)] }));
     expect(seen(docs(p, PAT))).toBe(`${COPY_D} Print packet`);
-    expect(seen(underName(p, PAT))).toBe(PAT);
     expect(seen(cells(p, PAT).Checks)).toBe("No problems found");
   });
 
@@ -297,7 +283,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
       const p = await open(make({ ordinary: true }));
       expect(seen(docs(p, PAT))).toBe(`${COMPARE} ${COPY_D} Print packet`);
       expect(described(p, button(docs(p, PAT), "Print packet"))).toBe(COMPARE);
-      expect(seen(underName(p, PAT))).toBe(PAT);
       expect(seen(p.root)).not.toContain("We won't guess.");
     });
 
@@ -310,7 +295,6 @@ describe("a W-2 that can't be printed as it was filed", () => {
         const list = make({});
         const p = await open({ ...list, w2s: list.w2s.map((r) => ({ ...r, ...rowOver })) });
         showsOnly(docs(p, PAT), [T.refusal(reason, PAT), COPY_D, ROW.D]);
-        expect(seen(underName(p, PAT))).toContain(T.refusal(reason, PAT));
         for (const cell of Object.values(cells(p, PAT))) {
           expect(seen(cell)).not.toMatch(ORDINARY);
           expect(buttons(cell, T.T3)).toEqual([]);
@@ -359,7 +343,6 @@ describe("the correction of the business name is blocked, and nobody gave them a
         const again = "print" in over ? [T.T3] : [];
         showsOnly(cell, [T.T88, PAPER_W2C, T.T5, T.T1, ...again, COPY_D, T.T6]);
         named(p, cell, T.T1, T.T2(PAT), T.T5);
-        inOrder(underName(p, PAT), [PAT, T.T5, T.T1, ...again]);
         expect(seen(cells(p, PAT).Delivery)).toBe(delivery);
         for (const c of Object.values(cells(p, PAT))) {
           expect(seen(c)).not.toMatch(ORDINARY);
@@ -398,7 +381,7 @@ describe("the correction of the business name is blocked, and nobody gave them a
     it("can't be printed again, but there is a print: it can be marked", async () => {
       const reason = "w2_changed_after_filing";
       const p = await open(onPaper(PAT, { reason, ...print() }, flags).list);
-      for (const c of [docs(p, PAT), underName(p, PAT)]) named(p, c, T.T3, T.T4(PAT), "");
+      named(p, docs(p, PAT), T.T3, T.T4(PAT), "");
       expect(seen(docs(p, PAT))).toContain(FLAG);
       expect(seen(p.root)).not.toContain(T.refusal(reason, PAT));
       expect(seen(docs(p, PAT))).not.toMatch(ORDINARY);
@@ -569,10 +552,9 @@ describe("the note", () => {
     );
     for (const name of [ANN, LEE, PAT]) {
       expect(buttons(docs(p, name), T.T1).map(nameOf)).toEqual([T.T2(name)]);
-      expect(buttons(underName(p, name), T.T1).map(nameOf)).toEqual([T.T2(name)]);
     }
-    expect(buttons(p.root, T.T1).filter((b) => nameOf(b) === T.T2(SAM))).toHaveLength(1);
-    expect(buttons(p.root, T.T1)).toHaveLength(7);
+    expect(buttons(desktop(p), T.T1).filter((b) => nameOf(b) === T.T2(SAM))).toHaveLength(1);
+    expect(buttons(desktop(p), T.T1)).toHaveLength(4);
   });
 });
 
@@ -659,7 +641,6 @@ describe("a W-2 as filed that was recorded as given", () => {
     inOrder(docs(p, PAT), [T.T71, COPY_D, T.T106(PAT), T.T72]);
     named(p, docs(p, PAT), T.T72, T.T72_NAME(PAT), T.T106(PAT));
     expect(hrefOf(docs(p, PAT), T.T72)).toBe(urls.packet(r));
-    inOrder(underName(p, PAT), [PAT, T.T71]);
   });
 
   it("the W-2 here matches: no warning, and the same copy again", async () => {
@@ -671,7 +652,6 @@ describe("a W-2 as filed that was recorded as given", () => {
   it("our record of the filing changed: nothing more to print", async () => {
     const p = await open(given({ recordChanged: true }).list);
     showsOnly(docs(p, PAT), [T.T74, COPY_D]);
-    expect(seen(underName(p, PAT))).toContain(T.T74);
     expect(buttons(p.root, T.T72)).toEqual([]);
   });
 
@@ -723,7 +703,6 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
     expect(tags(c.Checks)).toEqual([[T.T73, "warn"]]);
     expect(seen(c.Checks)).toBe(T.T73);
     expect(seen(c.Delivery)).toBe(delivery);
-    expect(seen(c.Employee).replace(T.T107(PAT), "").trim()).toBe(PAT);
     showsOnly(docs(p, PAT), [T.T107(PAT), COPY_D, ROW.D]);
     inOrder(docs(p, PAT), [T.T107(PAT), COPY_D]);
     expect(described(p, button(docs(p, PAT), COPY_D))).toContain(T.T107(PAT));
@@ -734,7 +713,6 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
     const p = await open(make("different_before").list);
     showsOnly(docs(p, PAT), [T.T108(PAT, phase), COPY_D, ROW.D]);
     expect(tags(cells(p, PAT).Delivery)).toContainEqual([T.T114, "warn"]);
-    expect(seen(underName(p, PAT))).toContain(T.T108(PAT, phase));
   });
 
   it("nobody can tell: compare, and no tag", async () => {
@@ -762,7 +740,6 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
         expect(hrefOf(docs(p, PAT), T.T72)).toBe(urls.packet(r));
         named(p, docs(p, PAT), T.T72, T.T72_NAME(PAT), T.T107(PAT));
         if (lost) named(p, docs(p, PAT), T.T72, T.T72_NAME(PAT), T.T106(PAT));
-        expect(buttons(underName(p, PAT), T.T72).length).toBeGreaterThan(0);
       },
     );
   });
@@ -796,6 +773,17 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
         failedOn
       ];
       if (long) expect(times(p.root, T.T115([`${PAT} (email failed ${long})`], when))).toBe(1);
+    });
+
+    it("the ordinary print is open for them: still the W-2 that was filed, not today's text", async () => {
+      const list = bounced(null, "2027-01-13");
+      const [notice] = list.undeliveredNotices;
+      const p = await open({ ...list, undeliveredNotices: [{ ...notice, canPrint: true }] });
+      const when = T.WHEN.by("February 1, 2027");
+      const who = [`${PAT} (email failed January 13, 2027)`];
+      expect(times(p.root, T.T115(who, when))).toBe(1);
+      expect(seen(p.root)).not.toContain("Give them a paper copy within 30 days.");
+      showsOnly(docs(p, PAT), [T.T112(PAT, when), COPY_D, ROW.D]);
     });
 
     it("they also have an older W-2 with other details: CORRECTED", async () => {
@@ -967,6 +955,22 @@ describe("former employees who can still get the W-2 online", () => {
     expect(intro).not.toContain(T.T117_BEFORE);
   });
 
+  it("the ordinary mark is open for them: the text all the same", async () => {
+    const ann = row(ANN, {
+      filedMismatch: "differs",
+      furnished: "online",
+      furnishedOn: "2027-01-08",
+    });
+    const p = await open(
+      listWith([ann], {
+        givenDiffers: [differs(ann, "different_before", { canReprint: true })],
+        formerEmployeeAccess: [former(ann, { canMarkPaper: true })],
+      }),
+    );
+    expect(seen(item(p, ANN))).toContain(T.T116);
+    expect(buttons(p.root, "Mark handed on paper")).toEqual([]);
+  });
+
   it.each([
     ["2026, not filed", 2026, false],
     ["2025, filed", 2025, true],
@@ -1132,7 +1136,6 @@ describe("other years and an older list", () => {
     expect(seen(docs(p, PAT))).toBe(`${COPY_D} Print packet`);
     expect(seen(docs(p, ANN))).toBe(`${COPY_D} Print packet`);
     expect(seen(docs(p, LEE))).toBe(`${COPY_D} Print corrected W-2 ${T.T3}`);
-    expect(seen(underName(p, PAT))).toBe(PAT);
     expect(seen(p.root)).toContain(T.T94_BEFORE);
     expect(seen(byTestId(p.root, "w2-reconsent-banner"))).toBe(T.T95_BEFORE(1, year));
     if (year >= 2026) expect(seen(byTestId(p.root, "w2-contact-missing"))).toBe(T.T96_BEFORE);

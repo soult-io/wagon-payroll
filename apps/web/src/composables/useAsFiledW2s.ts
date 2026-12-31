@@ -132,6 +132,7 @@ export function useAsFiledW2s(page: PageState) {
   });
 
   function open(kind: AsFiledTask["kind"], entry: AsFiledEntry, place: AsFiledPlace): void {
+    if (task.value !== null) return;
     const { employeeId } = entry;
     task.value = {
       kind,
@@ -156,6 +157,8 @@ export function useAsFiledW2s(page: PageState) {
     if (outcome === "given") notify.success(givenToast(entry.legalName, year.value));
     await page.reload();
     await nextTick();
+    // Another window opened meanwhile, and has the focus.
+    if (task.value !== null) return;
     const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
     focusFirst([
       ...(outcome === "given" ? [] : [button("given"), button("print")]),
@@ -175,6 +178,10 @@ export function useAsFiledW2s(page: PageState) {
     actions,
     given,
     givenAsFiled,
+    /** Whoever has a W-2 while the one here differs, also with a text of their own. */
+    differingIds: computed(
+      () => new Set((lists.value.givenDiffers ?? []).map((e) => e.employeeId)),
+    ),
     anyDiffering: computed(() => differing.value.length > 0),
     isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>
       differing.value.some((c) => c.employeeId === row.employeeId),

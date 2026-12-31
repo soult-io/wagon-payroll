@@ -97,6 +97,11 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load);
+/** Its button goes, so the title takes the focus. */
+function retry(): void {
+  void load();
+  frame.value?.focusTitle();
+}
 /** The answer can be there before the window has opened. */
 function onEntered(): void {
   if (failure.value) messageBox.value?.focus();
@@ -209,7 +214,7 @@ const onHidden = (): void =>
           :key="q.id"
           :question="q"
           :answer="answers[q.id]"
-          :is-missed="missed.includes(q.id)"
+          :is-missed="!isStopped && missed.includes(q.id)"
           :disabled="busy"
           @update:answer="(value) => answer(q.id, value)"
         />
@@ -253,7 +258,7 @@ const onHidden = (): void =>
           v-else-if="!details && failure?.kind === 'retry'"
           label="Try again"
           icon="pi pi-refresh"
-          @click="load"
+          @click="retry"
         />
     </template>
   </W2AsFiledWindow>

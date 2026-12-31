@@ -5,9 +5,10 @@
  * Synthetic data only. pay-317-page-live.test.ts shows the page with the real
  * server.
  *
- * Both copies of a button (Documents, and under the name for phones) are in
- * the page here, because no style sheet is loaded. The browser spec checks
- * that one of them shows at each width.
+ * No style sheet is loaded here, so what a phone shows under each name can be in
+ * the page next to the columns Documents and Delivery. The tests look at the
+ * columns; `desktop` leaves the names' cells out, and `copiesAgree` compares the
+ * two. The browser spec checks what shows at each width.
  */
 
 import { expect } from "vitest";
@@ -244,10 +245,21 @@ export interface Sent {
 /** What the server says now; a test changes it as it goes. */
 export interface World extends Omit<FilingOpts, "list"> {
   list: List | null;
-  details: Answer;
+  /** A function: another answer for each employee, by the path of the request. */
+  details: Answer | ((path: string) => Answer);
   prints: Answer;
   given: Answer;
   sent: Sent[];
+  /** The next answers with the list, in the order they are asked for; then `list` again. */
+  slow: { list: List; until: Promise<void> }[];
+}
+/** Something that the test lets happen when it wants. */
+export function gate(): { until: Promise<void>; open(): void } {
+  let open = () => {};
+  const until = new Promise<void>((done) => {
+    open = done;
+  });
+  return { until, open: () => open() };
 }
 export const world = (list: List, over: Partial<World> = {}): World => ({
   list,
@@ -255,26 +267,37 @@ export const world = (list: List, over: Partial<World> = {}): World => ({
   prints: { status: 201, body: { printId: PRINT, corrected: false } },
   given: ok({ furnished: "paper", corrected: false }),
   sent: [],
+  slow: [],
   ...over,
 });
 /** The id of the print that the server answers with. */
 export const PRINT = 4711;
+const isList = (method: string, path: string): boolean =>
+  method === "GET" && path.startsWith("/api/admin/annual-forms/w2?");
+/** The answer to one request; the list may have to wait for its turn. */
+async function answerTo(
+  w: World,
+  method: string,
+  path: string,
+  init: { body?: string },
+): Promise<Answer> {
+  const next = isList(method, path) ? w.slow.shift() : undefined;
+  if (next) {
+    await next.until;
+    return filingServer({ ...w, list: next.list })(path, { method, ...init });
+  }
+  if (/\/as-filed\/prints\?/.test(path)) return w.prints;
+  if (/\/as-filed\/given-on-paper\?/.test(path)) return w.given;
+  if (/\/as-filed\?/.test(path))
+    return typeof w.details === "function" ? w.details(path) : w.details;
+  return filingServer(w)(path, { method, ...init });
+}
 export const show = (pages: Pages, w: World): Promise<Page> =>
   pages.show(FILING_PAGE, {
     params: { id: "7" },
-    fetch: async (path, init) => {
-      w.sent.push({
-        method: init.method,
-        path,
-        body: init.body === undefined ? undefined : JSON.parse(init.body),
-      });
-      const answer = /\/as-filed\/prints\?/.test(path)
-        ? w.prints
-        : /\/as-filed\/given-on-paper\?/.test(path)
-          ? w.given
-          : /\/as-filed\?/.test(path)
-            ? w.details
-            : filingServer(w)(path, init);
+    fetch: async (path, { method, body }) => {
+      w.sent.push({ method, path, body: body === undefined ? undefined : JSON.parse(body) });
+      const answer = await answerTo(w, method, path, body === undefined ? {} : { body });
       if (answer === "network") throw new TypeError("Failed to fetch");
       return answer;
     },
@@ -294,8 +317,7 @@ export function isPrintLink(href: string, r: { employeeId: number }, print = PRI
 }
 export const posts = (w: World): Sent[] => w.sent.filter((s) => s.method === "POST");
 export const listLoads = (w: World): number =>
-  w.sent.filter((s) => s.method === "GET" && s.path.startsWith("/api/admin/annual-forms/w2?"))
-    .length;
+  w.sent.filter((s) => isList(s.method, s.path)).length;
 
 // ------------------------------------------------------------------ the data
 
@@ -422,8 +444,37 @@ export function gone(people: readonly { name: string; over?: Over; named?: boole
 // ------------------------------------------------------------------ where things are
 
 export const docs = (p: Page, name: string): El => cells(p, name).Documents as El;
-/** The copy for phones is under the name. */
-export const underName = (p: Page, name: string): El => cells(p, name).Employee as El;
+/** The rows of the W-2 list, as cells: Employee, Checks, Delivery, Documents and the boxes. */
+const listRows = (p: Page): El[][] =>
+  byTag(p.root, "table")
+    .filter((t) => seen(t).startsWith("Employee Checks Delivery"))
+    .flatMap((t) => byTag(t, "tr").map((tr) => byTag(tr, "td")))
+    .filter((row) => row.length > 1);
+/** The page without the names' cells of the W-2 list: each button is there once. */
+export function desktop(p: Page): El {
+  const names = new Set(listRows(p).map(([name]) => name));
+  const copy = (e: El): El => {
+    const out = new El(e.tag, e.value);
+    Object.assign(out, { props: e.props, style: e.style });
+    out.children = e.children.filter((c) => !names.has(c)).map(copy);
+    return out;
+  };
+  return copy(p.root);
+}
+/** P7: what stands under a name says all that Documents and Delivery say; and no id is there twice. */
+export function copiesAgree(p: Page): void {
+  for (const [name, , delivery, documents] of listRows(p)) {
+    if (name === undefined || all(name, (e) => /^(a|button)$/.test(e.tag)).length === 0) continue;
+    for (const cell of [delivery, documents])
+      for (const e of cell ? all(cell, (x) => x.tag === "#text" && x.value.trim() !== "") : [])
+        expect(text(name), "under the name").toContain(e.value.replace(/\s+/g, " ").trim());
+  }
+  const ids = all(p.root, (e) => e.props.id !== undefined).map((e) => String(e.props.id));
+  expect(
+    ids.filter((id, i) => ids.indexOf(id) !== i),
+    "ids used twice",
+  ).toEqual([]);
+}
 /** The message of the people who are in neither the list nor the note (T102). */
 export function apart(p: Page): El | undefined {
   const h3 = byTag(p.root, "h3").find((e) => seen(e) === T.T102);

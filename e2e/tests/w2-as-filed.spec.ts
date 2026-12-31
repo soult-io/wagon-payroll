@@ -69,6 +69,7 @@ const offer = (who: Who, more: object = {}) => ({
 const DIFFERS = { filedMismatch: "differs" };
 /** Pat is on paper, Ann is named in the note, Sam has no W-2 now. */
 const lists = () => ({
+  einNotRecorded: false,
   w2s: [row(PAT, DIFFERS), row(ANN, { ...DIFFERS, consented: true })],
   notSent: [{ ...ANN, reason: "differs", noW2Now: false }],
   asFiled: [offer(ANN), offer(PAT), offer(SAM, { now: "no_w2_now" })] as object[],
@@ -130,7 +131,6 @@ async function openFiling(browser: Browser, width: number): Promise<{ page: Page
         notified: true,
         stateChecks: [],
         stateNumberGiven: [],
-        einNotRecorded: false,
         reconsentNeeded: 0,
         contactReady: true,
         undeliveredNotices: [],
@@ -193,6 +193,8 @@ const box = async (el: Locator) => {
   if (!found) throw new Error("not shown");
   return found;
 };
+/** What can be seen of this text; the page may hold a second copy for the other widths. */
+const shown = (page: Page, text: string) => page.getByText(text).filter({ visible: true });
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name });
 const printButton = (page: Page, who: Who) =>
   page.getByRole("button", { name: `${PRINT_BUTTON}: ${who.legalName}` });
@@ -227,7 +229,7 @@ for (const width of [1280, 375]) {
       for (const who of [PAT, ANN, SAM]) await expect(printButton(page, who)).toHaveCount(1);
       await expect(printButton(page, PAT)).toHaveAccessibleDescription(PRINTS_FILED);
       const cell = page.locator("td").filter({ has: printButton(page, PAT) });
-      await expect(cell.getByText("Download Copy D")).toHaveCount(phone ? 0 : 1);
+      await expect(cell.getByText("Download Copy D")).toHaveCount(1);
       await expect(cell.getByText(PRINTS_FILED)).toBeVisible();
 
       await printButton(page, PAT).click();
@@ -284,8 +286,8 @@ for (const width of [1280, 375]) {
       await expect(markButton(page, PAT)).toHaveCount(1);
       await expect(markButton(page, PAT)).toBeFocused();
       await expect(
-        page.getByText("Printed as filed 25 Jan 2027. Not marked as given yet"),
-      ).toBeVisible();
+        shown(page, "Printed as filed 25 Jan 2027. Not marked as given yet"),
+      ).toHaveCount(1);
 
       await page.keyboard.press("Enter");
       const mark = dialog(page, "Mark Pat Paper's 2026 W-2 as given?");
@@ -328,7 +330,7 @@ for (const width of [1280, 375]) {
       await expect(mark).toHaveCount(0);
       await expect(page.getByText("Pat Paper's 2026 W-2 is marked as given.")).toBeVisible();
       await expect(page.getByRole("heading", { name: "Employee W-2s" })).toBeFocused();
-      await expect(page.getByText("Given on paper 20 Jan 2027, as filed")).toBeVisible();
+      await expect(shown(page, "Given on paper 20 Jan 2027, as filed")).toHaveCount(1);
       await expect(printButton(page, PAT)).toHaveCount(0);
       const again = page.getByRole("link", { name: "Print this copy again: Pat Paper" });
       await expect(again).toHaveCount(1);
@@ -393,6 +395,110 @@ for (const width of [1280, 375]) {
       await page.keyboard.press("Escape");
       await expect(d).toHaveCount(0);
       await expect(printButton(page, SAM)).toBeFocused();
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+// ------------------------------------------------------------------ the rows at each width
+
+const QUINN = { employeeId: 4, legalName: "Quinn Ordinary" };
+const LEE = { employeeId: 5, legalName: "Lee Refused" };
+const MAY_NOT_MATCH =
+  "The W-2 here may not match the one you filed, so don't give it out. Give them the one from Print W-2 as filed instead.";
+const COMPARE =
+  "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b or any amount is different, don't give it out. Contact support.";
+const NOT_RECORDED = (name: string) =>
+  `We didn't record the name, Social Security number or EIN that was on ${name}'s W-2 when you filed it. We won't guess. Give ${name} copies B, C and 2 of the W-2 you filed instead. If you don't have your own copy, contact support.`;
+
+/** Seen once, and all of it is on the screen without scrolling sideways. */
+async function within(el: Locator, width: number): Promise<void> {
+  await expect(el).toHaveCount(1);
+  await el.scrollIntoViewIfNeeded();
+  const { x, width: wide } = await box(el);
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + wide).toBeLessThanOrEqual(width);
+}
+/** The W-2 list wasn't scrolled sideways to show it. */
+const sideways = (page: Page): Promise<number> =>
+  page.evaluate(() =>
+    Math.max(...Array.from(document.querySelectorAll("*")).map((e) => e.scrollLeft)),
+  );
+const packet = (page: Page, who: Who) =>
+  page
+    .getByRole("row", { name: new RegExp(`^${who.legalName}`) })
+    .getByRole("link", { name: "Print packet" });
+
+for (const width of [375, 575, 576, 1280]) {
+  const phone = width < 576;
+
+  test(`what a row says and offers is there once, ${phone ? "under the name" : "in its columns"}, at ${width} px`, async ({
+    browser,
+  }) => {
+    const { page, w } = await openFiling(browser, width);
+    const columns = async () => {
+      for (const name of ["Delivery", "Documents"])
+        await expect(page.getByRole("columnheader", { name, exact: true })).toHaveCount(
+          phone ? 0 : 1,
+        );
+      const ids = await page.locator("[id]").evaluateAll((els) => els.map((e) => e.id));
+      expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    };
+    try {
+      // An ordinary W-2 on paper, and one that differs from the filing.
+      w.list = {
+        ...lists(),
+        w2s: [row(QUINN), row(PAT, DIFFERS)],
+        notSent: [],
+        asFiled: [offer(PAT)],
+      };
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "Employee W-2s" })).toBeVisible();
+      await columns();
+      await expect(packet(page, QUINN)).toHaveCount(1);
+      await expect(packet(page, PAT)).toHaveCount(0);
+      await expect(printButton(page, PAT)).toHaveCount(1);
+      await expect(shown(page, MAY_NOT_MATCH)).toHaveCount(1);
+      await expect(shown(page, "Not yet given")).toHaveCount(2);
+      if (phone) {
+        for (const el of [packet(page, QUINN), shown(page, MAY_NOT_MATCH), printButton(page, PAT)])
+          await within(el, width);
+        await within(shown(page, "Not yet given").first(), width);
+        expect(await sideways(page)).toBe(0);
+        // Under the name, in the same cell.
+        const cell = page
+          .getByRole("cell")
+          .filter({ hasText: QUINN.legalName })
+          .getByRole("link", { name: "Print packet" });
+        await expect(cell).toHaveCount(1);
+      }
+
+      // The EIN as filed isn't recorded: the filed amounts, and other amounts.
+      const reason = "w2_identity_not_recorded";
+      const refused = { canPrint: false, reason, corrected: undefined, ask: undefined };
+      const einNotRecorded = { filedMismatch: "ein_not_recorded" };
+      w.list = {
+        ...lists(),
+        einNotRecorded: true,
+        w2s: [row(QUINN, einNotRecorded), row(LEE, einNotRecorded)],
+        notSent: [],
+        asFiled: [offer(LEE, refused), offer(QUINN, { ...refused, ordinary: true })],
+      };
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "Employee W-2s" })).toBeVisible();
+      await columns();
+      await expect(packet(page, QUINN)).toHaveCount(1);
+      await expect(packet(page, QUINN)).toHaveAccessibleDescription(COMPARE);
+      await expect(packet(page, LEE)).toHaveCount(0);
+      for (const text of [COMPARE, NOT_RECORDED(LEE.legalName)]) {
+        await expect(shown(page, text)).toHaveCount(1);
+        if (phone) await within(shown(page, text), width);
+      }
+      if (phone) {
+        await within(packet(page, QUINN), width);
+        expect(await sideways(page)).toBe(0);
+      }
     } finally {
       await page.close();
     }

@@ -262,13 +262,22 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
 
 /**
  * The employees whose "your W-2 is ready" email failed. In a filed year (from
- * 2026) those whose W-2 can't be printed here have their own paragraph.
+ * 2026) those whose W-2 can't be printed here have their own paragraph, and so
+ * have the `differing`: their packet could be a copy other than the filed one.
  */
 export function undeliveredTexts(
   notices: readonly UndeliveredNotice[],
-  { year, filed, dueDate, today }: DueContext & { year: number; filed: boolean },
+  {
+    year,
+    filed,
+    differing,
+    dueDate,
+    today,
+  }: DueContext & { year: number; filed: boolean; differing: ReadonlySet<number> },
 ): string[] {
-  const refused = filed ? notices.filter((u) => u.canPrint === false) : [];
+  const refused = filed
+    ? notices.filter((u) => u.canPrint === false || differing.has(u.employeeId))
+    : [];
   const others = undeliveredNoticesText(
     failedNames(notices.filter((u) => !refused.includes(u))),
     year,

@@ -45,7 +45,8 @@ const buttonId = (action: "print" | "given") =>
       :aria-describedby="helpId"
       icon="pi pi-print"
       size="small"
-      outlined
+      :outlined="!actions.canMark"
+      :text="actions.canMark"
       @click="emit('open', 'print', entry, place)"
     />
     <Button

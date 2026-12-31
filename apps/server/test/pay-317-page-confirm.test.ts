@@ -374,6 +374,21 @@ describe('"No" and "I\'m not sure" send nothing and say what to do', () => {
     expect(buttons(docs(p, PAT), T.T1).length).toBeGreaterThan(0);
   });
 
+  it.each([T.T23, T.T24])(
+    "%s after an open question was marked: no question asks for an answer any more",
+    async (answer) => {
+      const { p } = await open(FULL);
+      await pressIn(p, T.T47);
+      expect(times(windowOf(p), T.T49)).toBeGreaterThan(0);
+      await choose(p, T.T20, answer);
+      expect(times(windowOf(p), T.T49)).toBe(0);
+      for (const q of questions(p)) {
+        expect(String(question(p, q).props["aria-invalid"] ?? false), q).toBe("false");
+        expect(described(p, question(p, q))).not.toContain(T.T49);
+      }
+    },
+  );
+
   it("two answers that aren't yes: each has its guidance, the ways out show once", async () => {
     const { p } = await open();
     await choose(p, T.T20, T.T23);
@@ -575,6 +590,7 @@ describe("while it works, and when it fails", () => {
     expect(seen(p.focused() ?? undefined)).toContain(message);
     w.details = ok(details(PAT));
     await pressIn(p, T.TRY_AGAIN);
+    expect(hasFocus(p, titleEl(p)), "the focus on the title").toBe(true);
     expect(seen(windowOf(p))).not.toContain(message);
     expect(questions(p)).toEqual([T.T20, T.T25]);
   });

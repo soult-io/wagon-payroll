@@ -87,6 +87,8 @@ defineExpose({ focusTitle: () => title.value?.focus() });
   justify-content: flex-end;
   gap: 0.5rem;
   width: 100%;
+  padding-top: 1rem;
+  border-top: 1px solid var(--p-content-border-color);
 }
 .only-spoken {
   position: absolute;
