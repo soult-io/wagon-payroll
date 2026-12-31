@@ -59,6 +59,24 @@ function masks(v: unknown, path = ""): string[] {
 }
 const NONE = { leaked: [], masks: [] };
 
+const NOT_RECORDED = '"reason":"w2_identity_not_recorded"';
+/**
+ * PAY-317: the list also says why the W-2 as filed can't be printed: a code, and
+ * the state of a number that isn't stored. Only with box b "other" does the W-2
+ * differ from the filing.
+ */
+function asFiledOf(ein: string, box15: string): unknown[] {
+  if (ein !== "other") return [];
+  const why =
+    box15 === "other"
+      ? { reason: "w2_state_number_not_stored", state: "NY" }
+      : { reason: "w2_identity_not_recorded" };
+  const employeeId = expect.any(Number) as unknown;
+  return [
+    { employeeId, legalName: "Fil Ed", now: "differs", revision: 1, canPrint: false, ...why },
+  ];
+}
+
 it.each(PAIRS)(
   "asked, refused, answered (box b %s, box 15 %s): nothing in answers, logs, audit events or mails; the mask only where it is meant to be",
   async (ein, box15) => {
@@ -111,7 +129,14 @@ it.each(PAIRS)(
       const reason = '"filedMismatch":"ein_not_recorded"';
       const isGiven = ein === "other" && url.includes("annual-forms");
       expect([url, res.body.split(reason).length - 1]).toEqual([url, isGiven ? 1 : 0]);
-      const rest = res.body.replace(reason, "");
+      if (url.includes("annual-forms")) {
+        expect((res.json() as { asFiled: unknown }).asFiled).toEqual(asFiledOf(ein, box15));
+      }
+      // Each code is taken out once, so a second one, or the old field, still fails.
+      const rest = [reason, ...(isGiven ? [NOT_RECORDED] : [])].reduce(
+        (body, code) => body.replace(code, ""),
+        res.body,
+      );
       expect([url, /ein_?status|not_recorded|w2OwnerAnswers/i.test(rest)]).toEqual([url, false]);
     }
   },

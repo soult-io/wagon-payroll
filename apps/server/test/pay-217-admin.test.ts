@@ -8,7 +8,7 @@
  *  - GET /api/admin/annual-forms/w2?year=Y + formerEmployeeAccess: Array<{
  *      employeeId, legalName, terminationDate, accessThrough,
  *      signIn: "can_sign_in" | "locked" | "setting_up" | "no_sign_in",
- *      paperHandedOn: string | null }> — terminated employees with Y
+ *      paperHandedOn: string | null, canMarkPaper: boolean (PAY-317) }> — terminated employees with Y
  *    furnished online and open today; signIn from the user row (not banned
  *    -> can_sign_in; lockout -> locked; pending_enrollment -> setting_up;
  *    any other ban or no user -> no_sign_in); paperHandedOn = company-local
@@ -43,6 +43,7 @@ const JAN_4_2027 = "2027-01-04T16:00:00Z";
 const FEB_1_2027 = "2027-02-01T16:00:00Z";
 const KEYS = [
   "accessThrough",
+  "canMarkPaper",
   "employeeId",
   "legalName",
   "paperHandedOn",
@@ -57,6 +58,7 @@ interface FormerRow {
   accessThrough: string;
   signIn: string;
   paperHandedOn: string | null;
+  canMarkPaper: boolean;
 }
 
 async function formerList(env: Env, year: number): Promise<FormerRow[] | null> {
@@ -118,6 +120,8 @@ describe("PAY-217 admin: former-employee W-2 access list and employee detail", (
       accessThrough: "2027-10-15",
       signIn,
       paperHandedOn,
+      // PAY-317: 2026 isn't filed and nobody is on hold, so each can be handed the W-2.
+      canMarkPaper: true,
     });
     expect({
       rows,
