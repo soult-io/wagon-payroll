@@ -264,7 +264,7 @@ describe("a W-2 that can't be printed as it was filed", () => {
     },
   );
 
-  it("the ordinary print is open, electronic: the row keeps its usual text and buttons", async () => {
+  it("guard: the ordinary print is open, electronic: the row keeps its usual text and buttons", async () => {
     const r = row(PAT, { consented: true });
     const over = { reason: "w2_employer_not_known", ordinary: true };
     const p = await open(listWith([r], { asFiled: [offer(r, over)] }));
@@ -327,6 +327,85 @@ describe("a W-2 that can't be printed as it was filed", () => {
       asFiled: [offer(r, { now: "on_hold", reason })],
     });
     showsOnly(docs(await open(list), PAT), [ON_HOLD, T.refusal(reason, PAT)]);
+  });
+});
+
+/** P6: on paper, no W-2 given yet, and a correction of the business name that the app can't make. */
+describe("the correction of the business name is blocked, and nobody gave them a W-2 yet", () => {
+  const FLAG = "Don't print a new copy. Contact support.";
+  const TAG = "W-2 changed: contact support";
+  const OWED = { corrected: true, correctionToFurnish: true, employerCorrectionOwed: true };
+  const FLAGS: [string, Over][] = [
+    ["the flag alone", { employerCorrectionBlocked: true }],
+    ["also marked as owed", { ...OWED, employerCorrectionBlocked: true }],
+  ];
+  const BANNERS = [
+    "w2-paper-correction-banner",
+    "w2-filed-correction-owed",
+    "w2-filed-correction-online",
+    "w2-filed-correction-blocked",
+  ];
+  const blockedBanner = (p: Page): string => seen(byTestId(p.root, "w2-filed-correction-blocked"));
+
+  describe.each(FLAGS)("%s", (_n, flags) => {
+    it.each([
+      ["nothing printed yet", {}, "paper Not yet given"],
+      ["printed as filed", print(), `paper ${T.T8("15 Jan 2027")}`],
+    ])(
+      "can be printed as filed, %s: that action and its texts only",
+      async (_m, over, delivery) => {
+        const p = await open(onPaper(PAT, over, flags).list);
+        const cell = docs(p, PAT);
+        const again = "print" in over ? [T.T3] : [];
+        showsOnly(cell, [T.T88, PAPER_W2C, T.T5, T.T1, ...again, COPY_D, T.T6]);
+        named(p, cell, T.T1, T.T2(PAT), T.T5);
+        inOrder(underName(p, PAT), [PAT, T.T5, T.T1, ...again]);
+        expect(seen(cells(p, PAT).Delivery)).toBe(delivery);
+        for (const c of Object.values(cells(p, PAT))) {
+          expect(seen(c)).not.toMatch(ORDINARY);
+          expect(seen(c)).not.toMatch(/contact support/i);
+          // Only the button of the print as filed, never the ordinary one.
+          for (const b of buttons(c, T.T3)) expect(nameOf(b)).toBe(T.T4(PAT));
+        }
+        expect(BANNERS.filter((id) => byTestId(p.root, id))).toEqual([]);
+      },
+    );
+
+    it("can be printed as filed: the message for support counts the others only", async () => {
+      const { r, list } = onPaper(PAT, {}, flags);
+      const lee = row(LEE, {
+        ...OWED,
+        employerCorrectionBlocked: true,
+        filedMismatch: "differs",
+        furnished: "paper",
+        furnishedOn: "2027-01-08",
+      });
+      const p = await open({ ...list, w2s: [r, lee] });
+      expect(blockedBanner(p)).toMatch(/^1 employee still needs a corrected 2026 W-2/);
+      expect(seen(docs(p, LEE))).toContain(FLAG);
+      expect(seen(docs(p, PAT))).not.toContain(FLAG);
+    });
+
+    it("can't be printed as filed: the text of the flag, and no second reason", async () => {
+      const reason = "w2_changed_after_filing";
+      const p = await open(onPaper(PAT, { reason }, flags).list);
+      expect(seen(docs(p, PAT))).toBe(`${COPY_D} ${FLAG}`);
+      expect(seen(p.root)).not.toContain(T.refusal(reason, PAT));
+      expect(tags(cells(p, PAT).Delivery)).toContainEqual([TAG, "warn"]);
+      expect(blockedBanner(p)).toMatch(/^1 employee still needs a corrected 2026 W-2/);
+    });
+
+    it("can't be printed again, but there is a print: it can be marked", async () => {
+      const reason = "w2_changed_after_filing";
+      const p = await open(onPaper(PAT, { reason, ...print() }, flags).list);
+      for (const c of [docs(p, PAT), underName(p, PAT)]) named(p, c, T.T3, T.T4(PAT), "");
+      expect(seen(docs(p, PAT))).toContain(FLAG);
+      expect(seen(p.root)).not.toContain(T.refusal(reason, PAT));
+      expect(seen(docs(p, PAT))).not.toMatch(ORDINARY);
+      expect(buttons(docs(p, PAT), T.T1)).toEqual([]);
+      await press(p, docs(p, PAT), T.T3);
+      expect(titleOf(p)).toBe(T.T56(PAT));
+    });
   });
 });
 
