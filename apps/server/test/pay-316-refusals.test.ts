@@ -21,7 +21,7 @@ import {
   insertRawFurnishing,
 } from "./pay-223-harness.js";
 import { EIN_A, EIN_B, shown } from "./pay-299-harness.js";
-import { beforeTransaction, typo } from "./pay-299b-harness.js";
+import { beforeTransaction, filedEin, savedByOldImage, typo } from "./pay-299b-harness.js";
 import { clearMail, got, legalNotice, notifiedYear } from "./pay-295-harness.js";
 import { allRows } from "./pay-304g-harness.js";
 import {
@@ -32,6 +32,7 @@ import {
   boot316,
   build,
   CASES,
+  dailyRun,
   damageFiledRow,
   download,
   electronic,
@@ -53,6 +54,7 @@ import {
   reset316,
   TODAY,
   twoRuns,
+  voidPay,
   withdraw,
 } from "./pay-316-harness.js";
 import { consentViaApi } from "./w2-consent-fixture.js";
@@ -72,9 +74,13 @@ const run2025 = (month: string): FxRun =>
 
 type Res = Awaited<ReturnType<typeof print>>;
 /** Refused with this answer, and no row of any table changes. */
-async function refused(fn: () => Promise<Res>, error: string): Promise<void> {
+async function refused(fn: () => Promise<Res>, error: string, status = 409): Promise<void> {
   const before = await allRows(env);
-  expect(answer(await fn())).toEqual([409, error]);
+  const res = await fn();
+  expect([res.statusCode, res.statusCode === 200 ? "PDF" : res.json()]).toEqual([
+    status,
+    { error },
+  ]);
   expect(await allRows(env)).toEqual(before);
 }
 const rows = async (p: Person, year = 2026) => (await got(env, p, year)).rows;
@@ -220,6 +226,33 @@ describe("D. a paper employee agrees after the year was notified and filed", () 
   });
 
   it.each([
+    ["handed over with the EIN of before", "paper_handed", 8],
+    ["handed over with the new EIN", "paper_handed", 9],
+    ["downloaded with the new EIN", "employee_download", 9],
+  ] as [string, Give, number][])(
+    "V7: %s, and the EIN as filed is not recorded: nothing is posted or mailed",
+    async (_n, how, on) => {
+      const pat = await (how === "employee_download" ? electronic : onPaper)(env, "Pat Paper");
+      await notifiedYear(env);
+      if (on === 8) await give(env, pat, how, 8);
+      await goTo(env, 9);
+      await savedByOldImage(env, EIN_B);
+      if (on === 9) await give(env, pat, how, 9);
+      if (how === "employee_download") await withdraw(env, pat);
+      const id = await fileIt(env, 8);
+      expect((await filedEin(env, id)).map((r) => r.status)).toEqual(["not_recorded"]);
+      await goTo(env, 14);
+      await clearMail(env);
+      await agrees(pat);
+      expect(await got(env, pat)).toEqual({ mails: [], rows: [how] });
+      const isNamed = how === "employee_download";
+      expect(await notSent(env)).toEqual(isNamed ? [named(pat, "ein_not_recorded")] : []);
+      await twoRuns(env);
+      expect(await got(env, pat)).toEqual({ mails: [], rows: [how] });
+    },
+  );
+
+  it.each([
     ["a year that is not filed, and the amount changed", false],
     ["a filed year in which the W-2 matches", true],
   ])("guard: %s: posted with one notice", async (_n, filed) => {
@@ -314,7 +347,9 @@ describe("E. an employee who holds a copy gets that version, not today's figures
       await goTo(env, 14);
       await addRuns(env, ann, [JUNE]);
       expect(await mine(env, ann)).toEqual(READY);
+      const before = await allRows(env);
       const res = await download(env, ann);
+      expect(await allRows(env), "V10: no row").toEqual(before);
       expect(await amounts(res)).toEqual([AS_FILED]);
       expect((await shown(res.rawPayload)).corrected).toBe(false);
       expect(await hashes(ann)).toEqual(new Set([expHash(ann.employeeId, [MARCH], 2026)]));
@@ -336,8 +371,42 @@ describe("E. an employee who holds a copy gets that version, not today's figures
     await goTo(env, 14);
     await addRuns(env, ann, [run("2026-08", st("TX", "none"), 0, { grossCents: 200_000 })]);
     expect(await mine(env, ann)).toEqual(READY);
+    const before = await allRows(env);
     expect(await amounts(await download(env, ann))).toEqual([TODAY]);
+    expect(await allRows(env), "V10: no row").toEqual(before);
     expect(await hashes(ann)).toEqual(new Set([hash]));
+  });
+
+  const AUGUST = run("2026-08", st("TX", "none"), 0, { grossCents: 200_000 });
+  it("V5: posted as CORRECTED before the filing, then the amount changes: that copy, CORRECTED", async () => {
+    const ann = await electronic(env, "Ann Online");
+    await give(env, ann, "portal_notice");
+    await addRuns(env, ann, [JUNE]);
+    await dailyRun(env, 9);
+    expect(await rows(ann)).toEqual(["portal_notice", "portal_notice"]);
+    await fileIt(env);
+    await goTo(env, 14);
+    await addRuns(env, ann, [AUGUST]);
+    const res = await download(env, ann);
+    expect(await amounts(res)).toEqual([TODAY]);
+    expect((await shown(res.rawPayload)).corrected).toBe(true);
+  });
+
+  it("V5: first posted unmarked, then another one, then posted again as CORRECTED: the mark of the last time", async () => {
+    const ann = await electronic(env, "Ann Online");
+    await give(env, ann, "portal_notice");
+    await addRuns(env, ann, [JUNE]);
+    await dailyRun(env, 9);
+    await voidPay(env, ann, JUNE);
+    await dailyRun(env, 10);
+    const given = (await furnRows(env as never, ann.employeeId, 2026)).map((r) => r.corrected);
+    expect(given).toEqual([false, true, true]);
+    await fileIt(env);
+    await goTo(env, 14);
+    await addRuns(env, ann, [AUGUST]);
+    const res = await download(env, ann);
+    expect(await amounts(res)).toEqual([AS_FILED]);
+    expect((await shown(res.rawPayload)).corrected).toBe(true);
   });
 
   it("guard: she was posted the copy with the EIN corrected after the filing date: she keeps it", async () => {
@@ -353,7 +422,61 @@ describe("E. an employee who holds a copy gets that version, not today's figures
   });
 });
 
+describe("V4: a former employee keeps the checks of PAY-217", () => {
+  async function leaves(p: Person): Promise<void> {
+    await env.t.pglite.query(
+      "UPDATE employees SET status = 'terminated', termination_date = '2027-01-13' WHERE id = $1",
+      [p.employeeId],
+    );
+  }
+
+  // Without any W-2 online there is no window, so the sign-in guard answers first (guards.ts).
+  it.each([
+    ["portal_notice", 409, "w2_not_available"],
+    ["employee_download", 409, "w2_not_available"],
+    ["paper_handed", 403, "account_disabled"],
+    ["admin_print", 403, "account_disabled"],
+  ] as [Give, number, string][])(
+    "guard: %s before the filing, then the amount changes: %i %s, nothing recorded",
+    async (how, status, error) => {
+      const ann = await electronic(env, "Ann Online");
+      await give(env, ann, how);
+      await fileIt(env);
+      await goTo(env, 14);
+      await addRuns(env, ann, [JUNE]);
+      await leaves(ann);
+      await refused(() => download(env, ann), error, status);
+    },
+  );
+
+  it("guard: posted, and it matches the filing: downloaded; after October 15, 2027 refused", async () => {
+    const ann = await electronic(env, "Ann Online");
+    await give(env, ann, "portal_notice");
+    await fileIt(env);
+    await leaves(ann);
+    await goTo(env, "2027-10-15");
+    expect(await amounts(await download(env, ann))).toEqual([AS_FILED]);
+    await goTo(env, "2027-10-16");
+    await refused(() => download(env, ann), "account_disabled", 403);
+  });
+});
+
 // ------------------------------------------------------------------ F
+
+describe("V8: all her runs were voided, so there is no W-2 now", () => {
+  it.each(table(CASES.filter((c) => c.noW2Now)))(
+    "%s: print and mark answer not_found, the download w2_not_ready; nothing recorded",
+    async (_n, c) => {
+      const { ann } = await build(env, c);
+      const before = await allRows(env);
+      expect(answer(await print(env, ann))).toEqual([404, "not_found"]);
+      expect(answer(await mark(env, ann))).toEqual([404, "not_found"]);
+      expect(answer(await download(env, ann))).toEqual([409, "w2_not_ready"]);
+      expect(await allRows(env)).toEqual(before);
+      expect(await mine(env, ann)).toBeUndefined();
+    },
+  );
+});
 
 describe("F. Mark given on paper and the print packet, for a not-sent employee", () => {
   it.each(table())("Mark given on paper; %s: refused, nothing recorded", async (_n, c) => {

@@ -107,10 +107,12 @@ it.each(PAIRS)(
     ]) {
       const res = await env.t.app.inject({ method: "GET", url, headers: env.admin });
       expect([url, res.statusCode, await leaked([res.body])]).toEqual([url, 200, []]);
-      expect([url, /ein_?status|not_recorded|w2OwnerAnswers/i.test(res.body)]).toEqual([
-        url,
-        false,
-      ]);
+      // PAY-316 V3, rule C: the W-2 list gives this one reason, a code; it still says nothing else.
+      const reason = '"filedMismatch":"ein_not_recorded"';
+      const isGiven = ein === "other" && url.includes("annual-forms");
+      expect([url, res.body.split(reason).length - 1]).toEqual([url, isGiven ? 1 : 0]);
+      const rest = res.body.replace(reason, "");
+      expect([url, /ein_?status|not_recorded|w2OwnerAnswers/i.test(rest)]).toEqual([url, false]);
     }
   },
 );

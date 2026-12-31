@@ -197,7 +197,7 @@ interface Way {
 const WAYS: Way[] = [
   { who: "online, downloaded", i: 0, give: "download" },
   { who: "on paper, marked as given", i: 1, give: "marked" },
-  { who: "on paper, posted after late consent", i: 1, give: "consent" },
+  { who: "on paper, late consent", i: 1, give: "consent" },
   { who: "a former employee, marked as given on paper", i: 0, former: true, give: "marked" },
 ];
 /** The copy of now is given to `p`, or refused when both other events came first. */
@@ -232,10 +232,11 @@ describe("ruling 83: A was filed; then in this order", () => {
 
   async function blockedInEveryWay(p: Person, order: Event[], way: Way): Promise<void> {
     expect(await flags(p)).toEqual([p.name, true, true]);
-    const gotNew = order.join() === "amount,given,wrong";
-    // They hold the W-2 of now, so no newer copy is due; a download is no delivery.
-    const holdsNew = gotNew && way.give !== "download";
-    expect((await row(p)).owed).toBe(!holdsNew);
+    // PAY-316 V1 and V2: after the amount changed, a download is the copy they have
+    // and a late consent posts nothing, so only a copy handed over is the new one.
+    const gotNew = order.join() === "amount,given,wrong" && way.give === "marked";
+    // They hold the W-2 of now, so no newer copy is due.
+    expect((await row(p)).owed).toBe(!gotNew);
     await refused(p);
     const before = await record(p);
     await daily(env);

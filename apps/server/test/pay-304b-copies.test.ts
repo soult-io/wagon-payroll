@@ -10,7 +10,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Env222, hold, holdMail, run, visible } from "./pay-222-harness.js";
-import { caRun, mails, online, packet, paper, release } from "./pay-222-p2-pr2-harness.js";
+import { caRun, mails, online, packet, paper, pdf, release } from "./pay-222-p2-pr2-harness.js";
 import {
   copies,
   digits,
@@ -141,7 +141,7 @@ describe("copies given with the EIN in box b and as the New York number", () => 
 
 describe("copies given after the year is filed", () => {
   it.each(BOX_B)(
-    "box b %s: they show what was filed, online, on paper and as a stored version; two more daily jobs add nothing",
+    "box b %s: they show what was filed, online (box b other: refused), on paper and as a stored version; two more daily jobs add nothing",
     async (ein) => {
       const c = await couple(NY);
       const ct = await firstEin(env);
@@ -150,9 +150,18 @@ describe("copies given after the year is filed", () => {
       await givePaper(env, c.pat.employeeId);
       const [olga, pat] = c.people;
       const filed = (p: Named) => w2Pages(p, shows(ein), { NY: null });
-      expect(await form(env, myW2(), c.olga.session)).toEqual(packetOf(filed(olga)));
+      // PAY-316 V3: nobody can say which EIN was filed, so no first copy online.
+      const refused = ein === "other";
+      if (refused) {
+        const res = await pdf(env, myW2(), c.olga.session);
+        expect([res.statusCode, res.json()]).toEqual([409, { error: "w2_not_ready" }]);
+        expect(await copies(env, olga.employeeId)).toEqual([]);
+      } else {
+        expect(await form(env, myW2(), c.olga.session)).toEqual(packetOf(filed(olga)));
+      }
+      const withCopy = refused ? [pat] : c.people;
       expect(await form(env, packet(pat.employeeId))).toEqual(packetOf(filed(pat)));
-      for (const p of c.people) {
+      for (const p of withCopy) {
         const digest = ein === "none" ? null : ct;
         expect((await copies(env, p.employeeId)).map((r) => r.slice(1))).toContainEqual([
           false,
@@ -169,7 +178,7 @@ describe("copies given after the year is filed", () => {
       await noon(env, 14);
       await typo(env, EIN_B);
       await dailyJob(env);
-      for (const p of c.people) {
+      for (const p of withCopy) {
         expect(await form(env, versionD(p.employeeId, 1))).toEqual(plain(filed(p)));
       }
       expect((await rowsOf(env, "w2_furnishings")).length).toBe(before[0]?.length);

@@ -8,7 +8,12 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Deps, Env222 } from "./pay-222-harness.js";
+import {
+  type Deps,
+  type Env222,
+  withoutFederalConfig,
+  withUnreadableFigures,
+} from "./pay-222-harness.js";
 import { got, notifiedYear, oneNotice } from "./pay-295-harness.js";
 import {
   addRuns,
@@ -28,6 +33,7 @@ import {
   reset316,
   wanted,
 } from "./pay-316-harness.js";
+import { list } from "./w2-state-harness.js";
 
 let env: Env222;
 beforeAll(async () => {
@@ -35,6 +41,8 @@ beforeAll(async () => {
 }, 180_000);
 afterAll(async () => env.close());
 beforeEach(async () => reset316(env));
+
+const withoutConfig = (e: Env222, fn: () => Promise<void>) => withoutFederalConfig(e, 2026, fn);
 
 /** Loaded inside each test: a missing module fails the test, not the collection. */
 async function fromFunction(year = 2026): Promise<Named[]> {
@@ -96,3 +104,21 @@ it("nobody in a year that is not filed, and nobody in 2025", async () => {
   await addRuns(env, ann, [JUNE]);
   expect([await fromFunction(2026), await fromFunction(2025)]).toEqual([[], []]);
 });
+
+it.each([
+  ["the federal tax settings are missing", "missing_tax_config", withoutConfig],
+  ["the figures can't be read", "w2_not_ready", withUnreadableFigures],
+] as const)(
+  "V9: %s, so the whole year is on hold: nobody; named again once they are back",
+  async (_n, error, during) => {
+    const ann = await electronic(env, "Ann Online");
+    await fileIt(env);
+    await addRuns(env, ann, [JUNE]);
+    await during(env, async () => {
+      expect(await fromFunction()).toEqual([]);
+      const { status, json } = await list(env, 2026);
+      expect([status, json]).toMatchObject([409, { error }]);
+    });
+    expect(await fromFunction()).toEqual([named(ann, "differs")]);
+  },
+);

@@ -18,6 +18,7 @@ import {
   damagedPrintInForce,
   dailyRun,
   electronic,
+  fileEinNotRecorded,
   fileIt,
   goTo,
   JUNE,
@@ -72,6 +73,21 @@ describe("1 and 10. each reason, and which one wins", () => {
   });
 });
 
+it("V11: by name, then by employee number", async () => {
+  const zoe = await electronic(env, "Zoe Last");
+  const same = await electronic(env, "Mia Middle");
+  const again = await electronic(env, "Mia Middle");
+  const ann = await electronic(env, "Ann Online");
+  await fileEinNotRecorded(env);
+  await voidPay(env, same);
+  expect((await theList(env)).notSent).toEqual([
+    named(ann, "ein_not_recorded"),
+    named(same, "ein_not_recorded", true),
+    named(again, "ein_not_recorded"),
+    named(zoe, "ein_not_recorded"),
+  ]);
+});
+
 describe("nobody is named", () => {
   it("1. a print in force that fails its hash is on hold: not named, no reason on the row, nothing sent", async () => {
     const ann = await damagedPrintInForce(env);
@@ -102,6 +118,7 @@ describe("nobody is named", () => {
     await yearMismatch(env);
     expect((await theList(env)).yearIssues).toHaveLength(1);
     expect(await notSent(env)).toEqual([]);
+    expect(await mismatch(env, ann), "V9").toBe("absent");
   });
 
   it("every W-2 matches: nobody, and no reason on any row", async () => {

@@ -8,9 +8,19 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type Env222, setPii, UNREADABLE } from "./pay-222-harness.js";
-import { caRun, noLogin, openFiling, typeNumber, yearMismatch } from "./pay-222-p2-pr2-harness.js";
+import { type Env222, run, setPii, UNREADABLE } from "./pay-222-harness.js";
+import {
+  caRun,
+  noLogin,
+  openFiling,
+  packet,
+  pdf,
+  typeNumber,
+  yearMismatch,
+} from "./pay-222-p2-pr2-harness.js";
 import { previewHash } from "./pay-236-harness.js";
+import { EIN_B, givePaper } from "./pay-299-harness.js";
+import { typo } from "./pay-299b-harness.js";
 import {
   addRuns,
   boot316,
@@ -18,16 +28,19 @@ import {
   electronic,
   fileEinNotRecorded,
   fileIt,
+  type Give,
   goTo,
   JUNE,
   loseFiledRows,
   MARCH,
+  mismatch,
   onPaper,
   type Person,
   reset316,
   theList,
   voidPay,
 } from "./pay-316-harness.js";
+import { st } from "./w2-state-oracle.js";
 
 let env: Env222;
 beforeAll(async () => {
@@ -113,4 +126,45 @@ describe("7. recomputeSafe", () => {
     await addRuns(env, ann, [MARCH]);
     expect(await safe()).toBe(false);
   });
+
+  it("V6 false: nobody is missing and every W-2 matches", async () => {
+    await filed();
+    expect(await safe()).toBe(false);
+  });
+
+  it("V6 false: the year is not filed", async () => {
+    const { ann } = await filed(async () => 0);
+    await addRuns(env, ann, [MARCH]);
+    expect(await safe()).toBe(false);
+  });
+
+  it("V6 false: 2025, filed, and somebody is missing", async () => {
+    const old = run("2025-03", st("TX", "none"), 0);
+    const ann = await electronic(env, "Ann Online", []);
+    await electronic(env, "Bob Matches", [old]);
+    await fileIt(env, 12, 2025);
+    await addRuns(env, ann, [old]);
+    expect((await theList(env, 2025)).recomputeSafe).toBe(false);
+  });
+
+  it.each(["admin_print", "paper_handed"] as Give[])(
+    "V6 false: somebody is missing, and a copy in force (%s) has a newer EIN than the filing",
+    async (how) => {
+      const { ann, bob } = await filed(async (e) => {
+        await goTo(e, 9);
+        await typo(e, EIN_B);
+        const [{ id }] = (
+          await e.t.pglite.query<{ id: number }>(
+            "SELECT id FROM employees WHERE legal_name = 'Bob Matches'",
+          )
+        ).rows as [{ id: number }];
+        if (how === "admin_print") expect((await pdf(e, packet(id))).statusCode).toBe(200);
+        else await givePaper(e, id);
+        return fileIt(e, 8);
+      });
+      await addRuns(env, ann, [MARCH]);
+      expect(await mismatch(env, bob)).toBe("differs");
+      expect(await safe()).toBe(false);
+    },
+  );
 });
