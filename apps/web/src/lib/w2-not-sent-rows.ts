@@ -23,6 +23,9 @@ export function notSentStatus(furnished: W2FiguresRow["furnished"], on: string):
   return "Not recorded as given";
 }
 
+/** Under Copy D of a W-2 that isn't the one that was filed. */
+export const ONLY_TO_COMPARE = "Only for comparing. Don't print it or give it out.";
+
 /** What a named row's documents are for, and whether its print packet is offered. */
 export interface NotSentDocuments {
   help: string;
@@ -36,8 +39,7 @@ export function notSentDocuments(
   row: Pick<W2FiguresRow, "filedMismatch" | "corrected" | "employerCorrectionBlocked">,
 ): NotSentDocuments {
   if (row.filedMismatch !== "not_in_filing") {
-    const help = "Only for comparing. Don't print it or give it out.";
-    return { help, helpFirst: false, canPrint: false };
+    return { help: ONLY_TO_COMPARE, helpFirst: false, canPrint: false };
   }
   return row.corrected || row.employerCorrectionBlocked
     ? { help: "Don't print this W-2. Contact support.", helpFirst: true, canPrint: false }
@@ -57,10 +59,14 @@ export const needsCheckBeforeGiving = (
 /** The warning above the buttons of a W-2 that can be printed, as paragraphs; []: none. */
 export function printWarning(
   row: Pick<W2FiguresRow, "filedMismatch" | "consented">,
-  { year, einNotRecorded }: { year: number; einNotRecorded: boolean },
+  {
+    year,
+    einNotRecorded,
+    asFiled,
+  }: { year: number; einNotRecorded: boolean; asFiled?: "print" | "refused" | "unknown" },
 ): string[] {
   const mismatch =
-    row.filedMismatch && !row.consented ? paperMismatchText(row.filedMismatch) : null;
+    row.filedMismatch && !row.consented ? paperMismatchText(row.filedMismatch, asFiled) : null;
   return mismatch ?? (einNotRecorded ? [compareBeforeGivingText(year)] : []);
 }
 
@@ -68,5 +74,5 @@ export function printWarning(
 export const W2_NOT_AS_FILED = "w2_not_as_filed";
 export const NOT_AS_FILED_TITLE = "Could not mark the W-2 as given";
 export function notAsFiledText(name: string, year: number): string {
-  return `${name}'s ${year} W-2 here may not match the one you filed, so marking it could record the wrong figures. Reload the page and follow the note at the top.`;
+  return `${name}'s ${year} W-2 here may not match the one you filed, so marking it could record the wrong figures. Reload the page. Then follow the note at the top, or the text next to their name.`;
 }

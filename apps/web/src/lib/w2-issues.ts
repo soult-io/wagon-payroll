@@ -151,6 +151,10 @@ function notToldText(year: number): string {
     : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
 }
 
+/** PAY-317: a hold on the whole year doesn't touch the W-2s that were filed. */
+const AS_FILED_EXCEPTION =
+  "One exception: if Print W-2 as filed shows for someone below, you can give them that W-2 now. It uses the figures we recorded as filed, not today's.";
+
 /**
  * Banner when any W-2 of the year is blocked (the W-3, filing and notices are
  * held). Spec 24 (PAY-116) PR-4 (I4): the last sentence depends on whether
@@ -168,18 +172,19 @@ export function w2BlockedText(
   yearOnlyStates?: string,
   opts?: { filed?: boolean; dueDate: string; today: string; waitAll: boolean },
 ): string {
+  const exception = hasFiledTexts(year, opts?.filed ?? false) ? ` ${AS_FILED_EXCEPTION}` : "";
   if (yearOnlyStates !== undefined) {
-    const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet. You'll find the details under "W-2s that need attention" below.`;
+    const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet.${exception} You'll find the details under "W-2s that need attention" below.`;
     const notice = notified
       ? `Employees already got the "your W-2 is ready" email for ${year} and can still download their W-2s, so contact support soon.`
       : notToldText(year);
     return `${body} ${notice}`;
   }
   if (opts && !opts.waitAll && hasFiledTexts(year, opts.filed ?? false)) {
-    return `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Before you print any other ${year} W-2, compare it with what you sent to Social Security (SSA). If it doesn't match, don't give it out. A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, give them ${GIVE_COPIES}.`;
+    return `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Before you print any other ${year} W-2, compare it with what you sent to Social Security (SSA). If it doesn't match, don't give it out. A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, look for Print W-2 as filed next to their name. If it isn't there, follow the text next to their name. If there is none, give them ${GIVE_COPIES}.`;
   }
   const held = `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing`;
-  let next = `. Don't file yet, and contact support before you hand out any ${year} W-2s.`;
+  let next = `. Don't file yet, and contact support before you hand out any ${year} W-2s.${exception}`;
   if (opts && !opts.waitAll) {
     const due = opts.today > opts.dueDate ? "They were due" : "They're due";
     next = `, so don't file yet. You can still print and hand out any ${year} W-2 that isn't on hold. ${due} to employees by ${longIsoDate(opts.dueDate)}.`;

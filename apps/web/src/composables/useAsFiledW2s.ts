@@ -1,0 +1,192 @@
+/**
+ * PAY-317: the state behind "Print W-2 as filed" and "Mark given on paper" on
+ * the W-2/W-3 page: what each row and message shows, which window is open, and
+ * where the focus goes when it closes. Texts: lib/w2-as-filed-rows.ts.
+ */
+
+import {
+  type AsFiledEntry,
+  daysUntil,
+  type DuePhase,
+  duePhase,
+  type GivenAsFiledEntry,
+  type GivenDiffersEntry,
+} from "@payroll/shared";
+import { computed, nextTick, type Ref, ref } from "vue";
+import type { UndeliveredNotice, W2FiguresRow, W2NotSentRow } from "../lib/api";
+import { givenToast } from "../lib/w2-as-filed-given";
+import {
+  type AsFiledActions,
+  asFiledActions,
+  asFiledButtonId,
+  type AsFiledPlace,
+  type GivenCopy,
+  givenAsFiledCopy,
+  givenDiffersCopy,
+  NOT_IN_LIST_ID,
+} from "../lib/w2-as-filed-rows";
+import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
+import { useDates } from "./useDates";
+import { useNotify } from "./useNotify";
+
+export interface AsFiledTask {
+  kind: "print" | "given";
+  entry: AsFiledEntry;
+  place: AsFiledPlace;
+  hasRow: boolean;
+  /** The note at the top names them. */
+  isNamed: boolean;
+}
+/** "reload": the list may be out of date. */
+export type AsFiledOutcome = "cancelled" | "reload" | "given";
+
+interface PageState {
+  filing: Ref<{ year: number; dueDate: string } | null>;
+  rows: Ref<W2FiguresRow[]>;
+  notSent: Ref<W2NotSentRow[]>;
+  undelivered: Ref<UndeliveredNotice[]>;
+  /** The row says "Contact support" already. */
+  isForSupport: (row: W2FiguresRow) => boolean;
+  reload: () => Promise<void>;
+}
+
+interface Lists {
+  asFiled?: AsFiledEntry[];
+  givenAsFiled?: GivenAsFiledEntry[];
+  givenDiffers?: GivenDiffersEntry[];
+}
+
+/** The first of these elements that is on the page gets the focus. */
+function focusFirst(ids: readonly string[]): void {
+  const found = ids.find((id) => document.getElementById(id));
+  if (found !== undefined) document.getElementById(found)?.focus();
+}
+
+export function useAsFiledW2s(page: PageState) {
+  const { toIso } = useDates();
+  const notify = useNotify();
+  const lists = ref<Lists>({});
+  const task = ref<AsFiledTask | null>(null);
+
+  const year = computed(() => page.filing.value?.year ?? 0);
+  const today = computed(() => toIso(new Date()) ?? page.filing.value?.dueDate ?? "");
+  /** What the texts say about the due date. */
+  const due = computed(() => {
+    const dueDate = page.filing.value?.dueDate ?? "";
+    const phase: DuePhase = duePhase(daysUntil(dueDate, today.value));
+    return { year: year.value, dueDate, today: today.value, phase };
+  });
+
+  const rowsById = computed(() => new Map(page.rows.value.map((r) => [r.employeeId, r])));
+  const namedIds = computed(() => new Set(page.notSent.value.map((e) => e.employeeId)));
+
+  /** Its text about the EIN covers the refusal. */
+  function saysEinNotRecorded(entry: AsFiledEntry): boolean {
+    const row = rowsById.value.get(entry.employeeId);
+    return (
+      entry.reason === "w2_identity_not_recorded" &&
+      row?.filedMismatch === "ein_not_recorded" &&
+      !row.blocked
+    );
+  }
+
+  const actions = computed(() => {
+    const out = new Map<number, AsFiledActions>();
+    for (const entry of lists.value.asFiled ?? []) {
+      const named = namedIds.value.has(entry.employeeId) || saysEinNotRecorded(entry);
+      const shown = asFiledActions(entry, { named, year: year.value });
+      if (shown) out.set(entry.employeeId, shown);
+    }
+    return out;
+  });
+
+  /** Those with a W-2 other than the filed one, which may not be replaced from here. */
+  const differing = computed(() => {
+    const { dueDate, today: day } = due.value;
+    return (lists.value.givenDiffers ?? []).flatMap((entry): GivenCopy[] => {
+      const row = rowsById.value.get(entry.employeeId);
+      if (!row || page.isForSupport(row)) return [];
+      const notice = page.undelivered.value.find((u) => u.employeeId === entry.employeeId);
+      return [givenDiffersCopy(entry, row, { dueDate, today: day, failedOn: notice?.failedOn })];
+    });
+  });
+  const givenAsFiled = computed(
+    () => new Map((lists.value.givenAsFiled ?? []).map((e) => [e.employeeId, e])),
+  );
+  const given = computed(
+    () =>
+      new Map(
+        [...[...givenAsFiled.value.values()].map(givenAsFiledCopy), ...differing.value].map(
+          (copy) => [copy.employeeId, copy],
+        ),
+      ),
+  );
+
+  /** In the filing, without a W-2 now, and not named by the note. */
+  const notInList = computed(() =>
+    [...actions.value.values()].filter(
+      ({ entry }) => !rowsById.value.has(entry.employeeId) && !namedIds.value.has(entry.employeeId),
+    ),
+  );
+  /** The note's employees, each with what the server says about their print. */
+  const notSentEmployees = computed(() => {
+    const entries = new Map((lists.value.asFiled ?? []).map((e) => [e.employeeId, e]));
+    return page.notSent.value.map((e) => {
+      const asFiled = entries.get(e.employeeId);
+      return asFiled ? { ...e, asFiled } : e;
+    });
+  });
+
+  function open(kind: AsFiledTask["kind"], entry: AsFiledEntry, place: AsFiledPlace): void {
+    const { employeeId } = entry;
+    task.value = {
+      kind,
+      entry,
+      place,
+      hasRow: rowsById.value.has(employeeId),
+      isNamed: namedIds.value.has(employeeId),
+    };
+  }
+
+  async function onClosed(outcome: AsFiledOutcome): Promise<void> {
+    const closed = task.value;
+    task.value = null;
+    if (closed === null) return;
+    const { kind, entry, place, hasRow, isNamed } = closed;
+    const button = (action: AsFiledTask["kind"]) =>
+      asFiledButtonId(action, place, entry.employeeId);
+    if (outcome === "cancelled") {
+      focusFirst([button(kind)]);
+      return;
+    }
+    if (outcome === "given") notify.success(givenToast(entry.legalName, year.value));
+    await page.reload();
+    await nextTick();
+    const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
+    focusFirst([
+      ...(outcome === "given" ? [] : [button("given"), button("print")]),
+      ...(hasRow ? ["w2-employees"] : messages),
+      "filing-filed",
+    ]);
+  }
+
+  return {
+    /** null: no list, so nothing to offer. */
+    apply: (list: Lists | null) => {
+      lists.value = list ?? {};
+    },
+    task,
+    today,
+    due,
+    actions,
+    given,
+    givenAsFiled,
+    anyDiffering: computed(() => differing.value.length > 0),
+    isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>
+      differing.value.some((c) => c.employeeId === row.employeeId),
+    notInList,
+    notSentEmployees,
+    open,
+    onClosed,
+  };
+}

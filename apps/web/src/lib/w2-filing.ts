@@ -82,7 +82,7 @@ export function box15MissingIdState(rows: readonly RowLines[]): string | null {
 export function box15MissingIdText(state: string, kept = false): string {
   const name = stateName(state);
   const stay = kept ? ` ${KEPT_W2S_STAY}` : "";
-  return `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file.${stay} That's fine if ${name} never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.`;
+  return `Your W-2s and W-3 show ${name} in box 15 with no ${name} account number, because we don't have one on file.${stay} Some states require the number on the W-2. If ${name} gave you one, add it under Config → Company → State tax account numbers before you file. If you don't have one, ask ${name} whether you need it.`;
 }
 
 /** Some W-2 already given still shows a number for `state`, and nothing else on it changed. */
@@ -312,11 +312,26 @@ export function unrecordedPayText(year: number): string | null {
   return `This app doesn't record overtime pay, tips, or employer contributions to a Trump account for an employee or an employee's dependent. If you paid any of these in ${year} outside this app, they must be reported on the W-2, and this app can't add them. Get help from a tax professional before you give out your ${year} W-2s.`;
 }
 
+/**
+ * How a paper W-2 is printed. "as_filed" (PAY-317): the year is filed, so each
+ * employee has the button that fits; "wait": as_filed, and the whole year is on hold.
+ */
+export type PaperPrint = "packet" | "as_filed" | "wait";
+
 /** S8: employees on earlier online-W-2 terms (paper for `year` until they agree again). */
-export function reconsentBannerText(n: number, year: number): string | null {
+export function reconsentBannerText(
+  n: number,
+  year: number,
+  print: PaperPrint = "packet",
+): string | null {
   if (n <= 0) return null;
   const who = n === 1 ? "1 employee needs" : `${n} employees need`;
-  return `${who} to agree to the new online-W-2 terms. Until they do, give them a paper ${year} W-2 with "Print packet". They'll see a prompt on their Payslips page.`;
+  const paper = {
+    packet: ` Until they do, give them a paper ${year} W-2 with "Print packet".`,
+    as_filed: ` Until they do, give them a paper ${year} W-2 with the print button next to their name: "Print W-2 as filed" or "Print packet". If there is none, follow the text there.`,
+    wait: "",
+  }[print];
+  return `${who} to agree to the new online-W-2 terms.${paper} They'll see a prompt on their Payslips page.`;
 }
 
 /** 26 CFR 31.6051-1(j)(5)(ii): consented notices of `year` that did not arrive. */
@@ -324,6 +339,23 @@ export function undeliveredNoticesText(names: readonly string[], year: number): 
   if (names.length === 0) return null;
   const who = names.length === 1 ? "1 employee" : `${names.length} employees`;
   return `${who} didn't get the email that their ${year} W-2 is ready: ${names.join(", ")}. Give them a paper copy within 30 days.`;
+}
+
+/** PAY-317: the same once the year is filed. */
+export function contactMissingText(print: PaperPrint): string {
+  if (print === "packet") return W2_CONTACT_MISSING_ADMIN_TEXT;
+  const paper =
+    print === "wait"
+      ? ""
+      : ' Until then, every employee gets a paper W-2: use "Print W-2 as filed" or "Print packet", whichever shows next to their name. If neither shows, follow the text there.';
+  return `Online W-2s are off until you add a W-2 contact.${paper} Add it under Config → Company → W-2 contact.`;
+}
+
+/** Under the W-2 list. */
+export function paperDeliveryText(print: PaperPrint): string {
+  return print === "packet"
+    ? "Print the packet (Copies B/C/2 + instructions) for employees on paper delivery; employees who get W-2s online download their own."
+    : "For employees on paper delivery, use the button next to their name: Print W-2 as filed, or Print packet (Copies B, C and 2, and instructions). If there's no print button, follow the text there. Employees who get W-2s online download their own once it's been sent or given to them.";
 }
 
 /** S12: no W-2 contact — online W-2s are off (A6). */
