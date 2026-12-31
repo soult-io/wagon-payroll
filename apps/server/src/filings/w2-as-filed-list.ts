@@ -24,13 +24,17 @@ import {
 import {
   type AsFiledLink,
   earliestDay,
-  filedRowsOf,
   linksInForce,
   type PrintEvent,
   printEventsOf,
 } from "./w2-as-filed-link.js";
 import { markFor, mayPrint, questionsFor } from "./w2-as-filed-policy.js";
-import { type FiledYear, filedMismatches, recordChanged } from "./w2-furnish-core.js";
+import {
+  type FiledYear,
+  filedMismatches,
+  yearFiledRows,
+  recordChanged,
+} from "./w2-furnish-core.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -50,7 +54,7 @@ function byNameThenId(a: Named, b: Named): number {
 
 /** Everybody who was ever in the year's filing, with their name of today: only they can have a print. */
 async function everFiled(db: ReadDb, year: number): Promise<Map<number, string>> {
-  const ids = [...new Set((await filedRowsOf(db, null, year)).map((r) => r.employeeId))];
+  const ids = [...new Set((await yearFiledRows(db, null, year)).map((r) => r.employeeId))];
   if (ids.length === 0) return new Map();
   const people = await db
     .select({ id: employees.id, legalName: employees.legalName })
@@ -119,7 +123,7 @@ async function stillSame(
   given: ReadonlyMap<number, AsFiledLink>,
   figures: readonly W2Figures[],
 ): Promise<Set<number>> {
-  const rows = await filedRowsOf(db, [...given.keys()], filed.taxYear);
+  const rows = await yearFiledRows(db, [...given.keys()], filed.taxYear);
   // As if the revision each was given were the one on file.
   const asGiven = new Map(
     [...given.values()].flatMap(({ employeeId, revision }) => {

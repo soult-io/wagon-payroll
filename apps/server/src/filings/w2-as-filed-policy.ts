@@ -8,8 +8,6 @@
 
 import { type AsFiledRefusal, blankNumberQuestion, type HeldW2 } from "@payroll/shared";
 
-export type { AsFiledRefusal } from "@payroll/shared";
-
 /** A refusal that carries its code (and, for a state number, the state). Fixed message. */
 export class W2AsFiledError extends Error {
   constructor(

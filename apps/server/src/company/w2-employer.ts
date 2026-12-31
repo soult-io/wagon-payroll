@@ -93,7 +93,7 @@ export function samePart(part: Part, a: Employer, b: Employer): boolean {
 }
 
 /** The same box c, apart from formatting; an unreadable one is never the same. */
-function sameEmployer(a: Employer | null, b: Employer | null): boolean {
+export function sameEmployer(a: Employer | null, b: Employer | null): boolean {
   return a !== null && b !== null && PARTS.every((p) => samePart(p, a, b));
 }
 

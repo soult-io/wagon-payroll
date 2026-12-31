@@ -17,9 +17,11 @@ import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { type Box15Resolver, type W2Identity, w2InputFromFigures } from "./annual.js";
 import { errorClass } from "./shared.js";
-import { type AsFiledLink, type FiledRow, filedRowsOf, linksOf } from "./w2-as-filed-link.js";
+import { type AsFiledLink, linksOf } from "./w2-as-filed-link.js";
 import { W2BlockedError } from "./w2-boxes.js";
 import {
+  type FiledRow,
+  yearFiledRows,
   type FrozenFigures,
   frozenFigures,
   furnishingRows,
@@ -248,7 +250,7 @@ async function linkedInput(
   verified: VerifiedVersion,
 ): Promise<W2Input> {
   const { employeeId, taxYear, revision, addressAsOf, printedAt, employerShown } = link;
-  const rows = await filedRowsOf(deps.db, [employeeId], taxYear);
+  const rows = await yearFiledRows(deps.db, [employeeId], taxYear);
   const row = rows.find((r) => r.revision === revision);
   const address = { addressAsOf, addressKnownAt: printedAt ?? undefined };
   const identity = identityAsFiled(row, address);

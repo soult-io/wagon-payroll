@@ -25,6 +25,7 @@ import {
   annualBlockBody,
   employeeW2Figures,
   FormNotAvailableError,
+  inW2Snapshot,
   isW2Available,
   type W2Figures,
   W2BlockedError,
@@ -37,8 +38,6 @@ import {
   type AsFiledLink,
   AsFiledWriteError,
   earliestDay,
-  type FiledRow,
-  filedRowsOf,
   GIVEN_AS_FILED,
   linksOf,
   PRINTED_AS_FILED,
@@ -63,10 +62,7 @@ import {
   VersionUnreadableError,
   w2InputAsFiled,
 } from "./w2-frozen.js";
-import { furnishingRows, isDelivered } from "./w2-furnish-core.js";
-
-export { asFiledView } from "./w2-as-filed-list.js";
-export { W2AsFiledError } from "./w2-as-filed-policy.js";
+import { type FiledRow, yearFiledRows, furnishingRows, isDelivered } from "./w2-furnish-core.js";
 
 /** The PDF link of a print works for the admin who made it, on that day, while the filing stands. */
 export class W2PrintEndedError extends Error {
@@ -97,8 +93,6 @@ interface TxDeps {
   db: ReadDb;
   config: AppConfig;
 }
-
-const SNAPSHOT = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
 
 // ---------------------------------------------------------------------------
 // What would print
@@ -182,13 +176,10 @@ export async function asFiledDetails(
 ): Promise<AsFiledDetails> {
   const { config } = deps;
   const today = assertAvailable(year, config);
-  return deps.db.transaction(async (tx) => {
-    const printable = await printableOf(tx, employeeId, year);
-    return detailsOf(
-      printable,
-      await assemble({ db: tx, config }, printable, { addressAsOf: today }),
-    );
-  }, SNAPSHOT);
+  return inW2Snapshot(deps.db, async (db) => {
+    const printable = await printableOf(db, employeeId, year);
+    return detailsOf(printable, await assemble({ db, config }, printable, { addressAsOf: today }));
+  });
 }
 
 function masked(plain: string, shown = 4): string {
@@ -355,7 +346,7 @@ async function standingRow(
   year: number,
   revision: number,
 ): Promise<FiledRow | undefined> {
-  const rows = await filedRowsOf(db, null, year);
+  const rows = await yearFiledRows(db, null, year);
   const own = (r: FiledRow) => r.employeeId === employeeId;
   const printed = rows.find((r) => own(r) && r.revision === revision);
   const latest = rows.find((r) => own(r) && r.revision === rows[0]?.revision);
@@ -398,11 +389,11 @@ export async function renderAsFiledPrint(
   const { config } = deps;
   const today = assertAvailable(year, config);
   const target = { employeeId, year, printId, actorId, today };
-  const { input, corrected } = await deps.db
-    .transaction((tx) => openPrint({ db: tx, config }, target), SNAPSHOT)
-    .catch((err: unknown) => {
-      throw isCopyProblem(err) ? printEnded(err) : err;
-    });
+  const { input, corrected } = await inW2Snapshot(deps.db, (db) =>
+    openPrint({ db, config }, target),
+  ).catch((err: unknown) => {
+    throw isCopyProblem(err) ? printEnded(err) : err;
+  });
   try {
     return await renderW2EmployeePacket(input, { corrected });
   } catch (err) {
@@ -507,7 +498,7 @@ export async function recordGivenAsFiled(
     const link = (await linksOf(tx, [employeeId], year)).get(employeeId);
     if (link && isRepeat(link, body)) return { corrected: link.corrected };
     const { revision, corrected } = print;
-    const row = (await filedRowsOf(tx, [employeeId], year)).find((r) => r.revision === revision);
+    const row = (await yearFiledRows(tx, [employeeId], year)).find((r) => r.revision === revision);
     const refusal = mayRecord({
       delivered: link !== undefined || isDelivered(await furnishingRows(tx, employeeId, year)),
       printedRowReadable: verifiedRow(row) !== null,

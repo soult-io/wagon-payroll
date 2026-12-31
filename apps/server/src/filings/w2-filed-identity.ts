@@ -94,8 +94,7 @@ const CHANGED_BY = {
 
 /**
  * The changes since `from`, from the audit log (direct edits, employees created
- * since) and the approved change requests. Values written past the app (an
- * import, direct SQL) leave no event and are not noticed here.
+ * since) and the approved change requests.
  */
 export async function identityChanges(
   tx: Pick<Db, "select">,
@@ -156,7 +155,7 @@ interface ChangedSince {
 /**
  * What changed after the filing date (identityChanges). A change on the filing
  * date itself counts as made before filing: the usual order is to fix the value,
- * then file. That is an accepted limit; the day is all we know.
+ * then file.
  */
 async function changedSince(
   tx: Tx,

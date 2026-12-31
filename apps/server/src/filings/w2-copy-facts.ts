@@ -4,13 +4,7 @@
  * amount, name, number or hash leaves here, and nothing is logged.
  */
 
-import {
-  type Employer,
-  employerOfCopy,
-  PARTS,
-  samePart,
-  type YearEmployer,
-} from "../company/w2-employer.js";
+import { employerOfCopy, sameEmployer, type YearEmployer } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import type { CopyFacts } from "./w2-as-filed-policy.js";
@@ -99,8 +93,6 @@ function comparedFigures(
     ? "ein"
     : "different";
 }
-
-const sameEmployer = (a: Employer, b: Employer): boolean => PARTS.every((p) => samePart(p, a, b));
 
 function comparedEmployer(
   ctx: CopyContext,

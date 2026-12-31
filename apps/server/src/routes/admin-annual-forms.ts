@@ -274,13 +274,9 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const flags = await employerFlags(db, ids, q.data.year, employer);
     // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
     const compared = { figures, yearIssues };
-    const asFiled = await filedYearView({ db, config }, q.data.year, compared);
+    const filedView = await filedYearView({ db, config }, q.data.year, compared);
     // PAY-317: who may need the W-2 as it was filed, and who was given it.
-    const { givenAsFiled, asFiled: needsAsFiled } = await asFiledView(
-      { db, config },
-      q.data.year,
-      figures,
-    );
+    const { asFiled, givenAsFiled } = await asFiledView({ db, config }, q.data.year, figures);
     const linked = new Set(givenAsFiled.map((g) => g.employeeId));
     // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
     const given = await givenW2View(db, q.data.year, figures);
@@ -306,11 +302,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
           flags.get(f.employeeId),
-          linked.has(f.employeeId) ? undefined : asFiled.mismatches.get(f.employeeId),
+          linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
         ),
       ),
-      notSent: asFiled.notSent,
-      recomputeSafe: asFiled.recomputeSafe,
+      notSent: filedView.notSent,
+      recomputeSafe: filedView.recomputeSafe,
       yearIssues,
       notified: (await notifiedYears(db)).includes(q.data.year),
       stateChecks,
@@ -334,7 +330,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
         canMarkPaper: given.canMarkPaper(f.employeeId),
       })),
       givenDiffers: given.givenDiffers,
-      asFiled: needsAsFiled,
+      asFiled,
       givenAsFiled,
     };
   });

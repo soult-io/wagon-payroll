@@ -910,24 +910,33 @@ async function figuresAsFiled(
   return (await filedRevision(db, year)).figures;
 }
 
-async function filedRevision(db: Pick<Db, "select">, year: number): Promise<FiledRevision> {
+export type FiledRow = typeof w2FiledFigures.$inferSelect;
+
+/** Every row of these employees (null: of everybody) in the year's filing, newest revision first. */
+export async function yearFiledRows(
+  db: Pick<Db, "select">,
+  employeeIds: readonly number[] | null,
+  taxYear: number,
+): Promise<FiledRow[]> {
+  if (employeeIds?.length === 0) return [];
   const rows = await db
-    .select({
-      revision: w2FiledFigures.revision,
-      employeeId: w2FiledFigures.employeeId,
-      boxesHash: w2FiledFigures.boxesHash,
-      figures: w2FiledFigures.figures,
-    })
+    .select({ row: w2FiledFigures })
     .from(w2FiledFigures)
     .innerJoin(taxFilings, eq(w2FiledFigures.filingId, taxFilings.id))
     .where(
       and(
         eq(taxFilings.formType, "w2_w3"),
         eq(taxFilings.status, "filed"),
-        eq(taxFilings.year, year),
+        eq(taxFilings.year, taxYear),
+        ...(employeeIds ? [inArray(w2FiledFigures.employeeId, [...employeeIds])] : []),
       ),
     )
     .orderBy(desc(w2FiledFigures.revision));
+  return rows.map((r) => r.row);
+}
+
+async function filedRevision(db: Pick<Db, "select">, year: number): Promise<FiledRevision> {
+  const rows = await yearFiledRows(db, null, year);
   const out: FiledRevision = {
     number: rows[0]?.revision ?? 0,
     employeeIds: new Set(),

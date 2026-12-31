@@ -9,12 +9,12 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { emailOutbox } from "@payroll/db";
 import { EVENT_TYPE, w2NotSent as tplW2NotSent } from "@payroll/notifications";
-import { daysUntil } from "@payroll/shared";
+import { type AsFiledEntry, daysUntil } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { queueAdminEmail } from "../notify/admins.js";
 import { templateContext } from "../notify/outbox.js";
-import { annualDueDate, w2FiguresWithYearIssues } from "./annual.js";
+import { annualDueDate, type W2Figures } from "./annual.js";
 import { asFiledView } from "./w2-as-filed-list.js";
 import { LAST_DAY_LATE } from "./w2-hold-warning.js";
 import { currentFiledYearView, type NotSentEmployee } from "./w2-not-sent.js";
@@ -55,13 +55,19 @@ async function mailedStages(
   return out;
 }
 
-/** Each with whether their W-2 can be printed as it was filed, or why not. */
+/** An employee the email names. */
+interface NamedEmployee extends NotSentEmployee {
+  /** PAY-317: whether their W-2 can be printed as it was filed, or why not. */
+  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state">;
+}
+
+/** Each with `asFiled`; `figures`: the W-2s that `notSent` comes from. */
 async function withAsFiled(
   deps: { db: Db; config: AppConfig },
   year: number,
   notSent: readonly NotSentEmployee[],
-): Promise<NotSentEmployee[]> {
-  const { figures } = await w2FiguresWithYearIssues(deps.db, year);
+  figures: readonly W2Figures[],
+): Promise<NamedEmployee[]> {
   const { asFiled } = await asFiledView(deps, year, figures);
   const entries = new Map(asFiled.map((e) => [e.employeeId, e]));
   return notSent.map((employee) => {
@@ -84,8 +90,8 @@ export async function sendW2NotSentNotices(
   const year = Number(opts.today.slice(0, 4)) - 1;
   const view = await currentFiledYearView(deps, year);
   if (view.notSent.length === 0) return { sent: 0 };
-  const { recomputeSafe } = view;
-  const notSent = await withAsFiled(deps, year, view.notSent);
+  const { recomputeSafe, figures } = view;
+  const notSent = await withAsFiled(deps, year, view.notSent, figures);
   const dueDate = annualDueDate(year);
   const daysLeft = daysUntil(dueDate, opts.today);
   const stage = stageOf(daysLeft);

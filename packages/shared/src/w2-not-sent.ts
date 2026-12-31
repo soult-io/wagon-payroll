@@ -9,7 +9,6 @@
  */
 
 import { joinLabels } from "./ui-labels.js";
-import type { AsFiledEntry } from "./w2-as-filed.js";
 import { longIsoDate, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-access.js";
 
 /**
@@ -43,8 +42,6 @@ export interface W2NotSentEmployee {
   reason: FiledMismatch;
   /** In the filing, but the app has no W-2 for them now. */
   noW2Now: boolean;
-  /** PAY-317: whether the W-2 can be printed as it was filed, or why not. */
-  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state">;
 }
 
 export interface W2NotSent {

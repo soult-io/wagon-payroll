@@ -12,16 +12,17 @@
  * and an error class only.
  */
 
-import { and, desc, eq, inArray } from "drizzle-orm";
-import { auditEvents, taxFilings, w2FiledFigures } from "@payroll/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { auditEvents } from "@payroll/db";
 import { W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { asAddress, type Employer } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { isIsoDate, localDate } from "../payroll/run-dates.js";
 import { errorClass } from "./shared.js";
 import {
+  type FiledRow,
+  yearFiledRows,
   type FurnishingRow,
-  furnishingRows,
   furnishingRowsByEmployee,
   isInHand,
   latestRow,
@@ -158,31 +159,6 @@ function givenRecordOf(after: unknown) {
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
-
-export type FiledRow = typeof w2FiledFigures.$inferSelect;
-
-/** Every row of these employees (null: of everybody) in the year's filing, newest revision first. */
-export async function filedRowsOf(
-  db: ReadDb,
-  employeeIds: readonly number[] | null,
-  taxYear: number,
-): Promise<FiledRow[]> {
-  if (employeeIds?.length === 0) return [];
-  const rows = await db
-    .select({ row: w2FiledFigures })
-    .from(w2FiledFigures)
-    .innerJoin(taxFilings, eq(w2FiledFigures.filingId, taxFilings.id))
-    .where(
-      and(
-        eq(taxFilings.formType, "w2_w3"),
-        eq(taxFilings.status, "filed"),
-        eq(taxFilings.year, taxYear),
-        ...(employeeIds ? [inArray(w2FiledFigures.employeeId, [...employeeIds])] : []),
-      ),
-    )
-    .orderBy(desc(w2FiledFigures.revision));
-  return rows.map((r) => r.row);
-}
 
 export interface PrintEvent extends PrintRecord {
   id: number;
@@ -331,7 +307,7 @@ export async function linksOf(
   const ids = [...new Set(events.map((e) => Number(e.entityId)))];
   const furnished = await furnishingRowsByEmployee(db, ids, taxYear);
   const prints = await printEventsOf(db, ids, taxYear);
-  const filed = await filedRowsOf(db, ids, taxYear);
+  const filed = await yearFiledRows(db, ids, taxYear);
   for (const e of events) {
     const employeeId = Number(e.entityId);
     if (out.get(employeeId)?.unverified) continue;
@@ -364,14 +340,22 @@ export function linksInForce(
   );
 }
 
+/** linksInForce with the rows on record. */
+export async function linksInForceOf(
+  db: ReadDb,
+  employeeIds: readonly number[],
+  taxYear: number,
+): Promise<Map<number, AsFiledLink>> {
+  const links = await linksOf(db, employeeIds, taxYear);
+  if (links.size === 0) return links;
+  return linksInForce(links, await furnishingRowsByEmployee(db, [...links.keys()], taxYear));
+}
+
 /** The link in force of one employee, or null. */
 export async function linkInForce(
   db: ReadDb,
   employeeId: number,
   taxYear: number,
 ): Promise<AsFiledLink | null> {
-  const links = await linksOf(db, [employeeId], taxYear);
-  if (links.size === 0) return null;
-  const rows = new Map([[employeeId, await furnishingRows(db, employeeId, taxYear)]]);
-  return linksInForce(links, rows).get(employeeId) ?? null;
+  return (await linksInForceOf(db, [employeeId], taxYear)).get(employeeId) ?? null;
 }

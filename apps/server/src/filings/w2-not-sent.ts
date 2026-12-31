@@ -50,8 +50,9 @@ export interface FiledYearView {
   /**
    * "Recompute worksheet" would add the employees who are not in the filing and
    * change nobody else's figures as filed, also not those of an employee who was
-   * given the W-2 as filed. False when nobody is missing, and when one of them is on paper or was given a W-2: the owner's note and email
-   * don't name them, so nobody asked whether SSA has their W-2.
+   * given the W-2 as filed. False when nobody is missing, and when one of them is
+   * on paper or was given a W-2: the owner's note and email don't name them, so
+   * nobody asked whether SSA has their W-2.
    */
   recomputeSafe: boolean;
 }
@@ -126,16 +127,21 @@ function byNameThenId(a: NotSentEmployee, b: NotSentEmployee): number {
   return a.employeeId - b.employeeId;
 }
 
-/** filedYearView with the year's own figures. */
-export async function currentFiledYearView(deps: Deps, year: number): Promise<FiledYearView> {
+/** filedYearView with the year's own figures, and those figures; [] with nothing to compare. */
+export async function currentFiledYearView(
+  deps: Deps,
+  year: number,
+): Promise<FiledYearView & { figures: W2Figures[] }> {
+  const nothing = { ...NOTHING, figures: [] };
   // Most days the year isn't filed: then the figures needn't be computed.
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || !(await w2w3Filed(deps.db, year))) return NOTHING;
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || !(await w2w3Filed(deps.db, year))) return nothing;
   try {
-    return await filedYearView(deps, year, await w2FiguresWithYearIssues(deps.db, year));
+    const current = await w2FiguresWithYearIssues(deps.db, year);
+    return { ...(await filedYearView(deps, year, current)), figures: current.figures };
   } catch (err) {
     // The whole year is on hold: the hold warning says so.
     if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) {
-      return NOTHING;
+      return nothing;
     }
     throw err;
   }

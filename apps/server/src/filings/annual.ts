@@ -103,7 +103,6 @@ import {
   filedYearOf,
   furnishCurrent,
   furnishingRows,
-  furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
   hasCopyWithNewEin,
@@ -117,7 +116,7 @@ import {
   wasGiven,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
-import { linksInForce, linksOf } from "./w2-as-filed-link.js";
+import { linksInForceOf } from "./w2-as-filed-link.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
 import {
   type Deps,
@@ -921,10 +920,7 @@ async function copiesAsFiled(
   employer: YearEmployer,
 ): Promise<Map<number, InForceCopy>> {
   if (employer.history.filing === null) return new Map();
-  const links = await linksOf(db, ids, year);
-  if (links.size === 0) return new Map();
-  const rows = await furnishingRowsByEmployee(db, [...links.keys()], year);
-  const inForce = linksInForce(links, rows);
+  const inForce = await linksInForceOf(db, ids, year);
   const proven = await provenCopies(db, year, [...inForce.values()]);
   return new Map(
     [...inForce].map(([employeeId, { boxesHash, corrected, unverified }]) => [

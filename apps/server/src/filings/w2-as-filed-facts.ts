@@ -11,13 +11,15 @@ import { employerForPrint, employerOnW2s, type YearEmployer } from "../company/w
 import type { Db } from "../db.js";
 import { canBeGiven, type W2Figures } from "./annual.js";
 import { errorClass } from "./shared.js";
-import { type AsFiledLink, type FiledRow, filedRowsOf, linksOf } from "./w2-as-filed-link.js";
+import { type AsFiledLink, linksOf } from "./w2-as-filed-link.js";
 import { type AsFiledFacts, judgeCopy } from "./w2-as-filed-policy.js";
 import { type CopyContext, copyContext, copyFactsOf } from "./w2-copy-facts.js";
 import { type VerifiedVersion, verifyFrozen } from "./w2-frozen.js";
 import {
+  type FiledRow,
   type FiledYear,
   filedMismatches,
+  yearFiledRows,
   filedYearOf,
   type FurnishingRow,
   furnishingRowsByEmployee,
@@ -170,7 +172,7 @@ export async function asFiledYear(
     links,
     furnished,
     answers: await ownerAnswers(db, employer),
-    filedRows: await filedRowsOf(db, employeeIds, year),
+    filedRows: await yearFiledRows(db, employeeIds, year),
     figures: new Map(figures.map((f) => [f.employeeId, f])),
     mismatches: await filedMismatches(db, filed, ready),
     copies: await copyContext(db, year, employer, filing.filedOn, downloads),
