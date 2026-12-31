@@ -525,20 +525,34 @@ describe("F. Mark given on paper and the print packet, for a not-sent employee",
   });
 });
 
-describe("F. everyone else, as before", () => {
-  /** Both work, with the amount of now. */
-  async function bothWork(p: Person, year = 2026, first: string[] = []): Promise<void> {
-    expect(await amounts(await print(env, p, year))).toEqual([TODAY]);
-    expect((await mark(env, p, year)).statusCode).toBe(200);
-    expect(await rows(p, year)).toEqual([...first, "admin_print", "paper_handed"]);
-  }
-
-  it("guard: a paper employee whose W-2 differs", async () => {
+// PAY-317: today's figures go to nobody while they differ from the filing (its rulings L8 and F6).
+describe("F. PAY-317: nor for anybody else whose W-2 differs", () => {
+  it("a paper employee", async () => {
     const pat = await onPaper(env, "Pat Paper");
     await fileIt(env);
     await addRuns(env, pat, [JUNE]);
-    await bothWork(pat);
+    for (const act of [print, mark]) await refused(() => act(env, pat), "w2_not_as_filed");
+    expect(await rows(pat)).toEqual([]);
   });
+
+  it("an electronic employee who was given a W-2 before the amount changed", async () => {
+    const ann = await electronic(env, "Ann Online");
+    await give(env, ann, "portal_notice");
+    await fileIt(env);
+    await goTo(env, 14);
+    await addRuns(env, ann, [JUNE]);
+    for (const act of [print, mark]) await refused(() => act(env, ann), "w2_not_as_filed");
+    expect(await rows(ann)).toEqual(["portal_notice"]);
+  });
+});
+
+describe("F. everyone else, as before", () => {
+  /** Both work, with the amount of now. */
+  async function bothWork(p: Person, year = 2026): Promise<void> {
+    expect(await amounts(await print(env, p, year))).toEqual([TODAY]);
+    expect((await mark(env, p, year)).statusCode).toBe(200);
+    expect(await rows(p, year)).toEqual(["admin_print", "paper_handed"]);
+  }
 
   it("guard: a paper employee who is not in the filing", async () => {
     const pat = await onPaper(env, "Pat Paper", []);
@@ -552,15 +566,6 @@ describe("F. everyone else, as before", () => {
     const pat = await onPaper(env, "Pat Paper", [MARCH, JUNE]);
     await fileEinNotRecorded(env);
     await bothWork(pat);
-  });
-
-  it("guard: an electronic employee who was given a W-2 before the amount changed (ruling 73)", async () => {
-    const ann = await electronic(env, "Ann Online");
-    await give(env, ann, "portal_notice");
-    await fileIt(env);
-    await goTo(env, 14);
-    await addRuns(env, ann, [JUNE]);
-    await bothWork(ann, 2026, ["portal_notice"]);
   });
 
   it("guard: an electronic employee whose W-2 matches the filing", async () => {

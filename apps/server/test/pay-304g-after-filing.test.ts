@@ -278,19 +278,21 @@ describe.each(CASES)("ruling 79: %s", (_c, { asFiled, steps }) => {
   });
 });
 
-describe("ruling 73: after the filing date a new name, not a mistake, then an amount changes", () => {
-  it("guard: as before: no flag; on paper the current figures as CORRECTED, online the copy they have", async () => {
+// PAY-317, ruling F6: ruling 73's print of the current figures ended.
+describe("after the filing date a new name, not a mistake, then an amount changes", () => {
+  it("nothing owed, no flag; nothing is printed or marked; online the copy they have", async () => {
     const people = await haveA();
-    const [olga, pia] = people;
+    const [olga] = people;
     await goTo(env, day(10));
     await savePage(env, "N", { name: "changed" });
     await goTo(env, day(12));
     await file(9);
     await amountsChange(people);
     await daily(env);
-    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, AMOUNT]);
-    expect(await prints(env, "packet", pia)).toBe("A CORRECTED");
-    expect((await mark(pia)).statusCode).toBe(200);
+    for (const p of people) {
+      expect([p.name, await row(p)]).toEqual([p.name, STANDS]);
+      await refused(p);
+    }
     // PAY-316 V1: her own download is the copy posted before the filing.
     expect(await prints(env, "download", olga)).toBe("old A");
   });

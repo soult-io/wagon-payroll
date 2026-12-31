@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { syncDeposits } from "../src/deposits/service.js";
 import { cleanRun, type Env222, holdMail, run } from "./pay-222-harness.js";
-import { copyD, packet, w3Url } from "./pay-222-p2-pr2-harness.js";
+import { copyD, packet, pdf, w3Url } from "./pay-222-p2-pr2-harness.js";
 import { recompute } from "./pay-236-harness.js";
 import { digits, EIN_A, EIN_B, EIN_C, filedDigests, givePaper } from "./pay-299-harness.js";
 import { boot299b, file, filedEin, setClock, typo } from "./pay-299b-harness.js";
@@ -56,13 +56,23 @@ const WITH_EIN = ["on_file", "other"] as const;
 const shows = (ein: BoxB) => (ein === "none" ? null : EIN_A);
 const NY = [run("2026-03", st("NY"))];
 
-/** W-3, Copy D and packet of one person (no stored version: earlier ones may differ). */
-async function current(p: Named) {
-  return [
-    await form(env, w3Url()),
-    await form(env, copyD(p.employeeId)),
-    await form(env, packet(p.employeeId)),
-  ];
+/** W-3 and Copy D of one person (no stored version: earlier ones may differ). */
+const owners = async (p: Named) => [await form(env, w3Url()), await form(env, copyD(p.employeeId))];
+/** These and the packet. */
+const current = async (p: Named) => [...(await owners(p)), await form(env, packet(p.employeeId))];
+/**
+ * PAY-317 (contract 4.5): while the W-2 differs from the filing its packet is
+ * refused. With box b "other" nobody knows the filed EIN, and it still prints.
+ */
+async function differs(p: Named, ein: string | null, ids: Printed, prints = false) {
+  if (prints) {
+    expect(await current(p)).toEqual(expCurrent(p, ein, ids));
+    return;
+  }
+  expect(await owners(p)).toEqual(expCurrent(p, ein, ids).slice(0, 2));
+  const res = await pdf(env, packet(p.employeeId));
+  expect(res.statusCode, "the packet").toBe(409);
+  expect(res.json()).toEqual({ error: "w2_not_as_filed" });
 }
 function expCurrent(p: Named, ein: string | null, ids: Printed, corrected = false) {
   const w2 = w2Pages(p, ein, ids);
@@ -203,17 +213,24 @@ describe("(d) the state tax itself changes after filing", () => {
   ];
 
   /** Every reader, before and after the worksheet is corrected. */
-  async function reads(id: number, p: Named, ein: string | null, code: string, numbers: string) {
+  async function reads(
+    id: number,
+    p: Named,
+    ein: string | null,
+    [code, numbers]: [string, string],
+    boxB?: BoxB,
+  ) {
     const listed = numbers === "state_id_released" ? [[code, "released"]] : [];
     const check = async () => {
       expect(await onList(env, p.employeeId)).toEqual(state(code, numbers));
-      expect(await current(p)).toEqual(expCurrent(p, ein, { [code]: null }));
       expect(await needed()).toEqual(listed);
     };
     await check();
+    await differs(p, ein, { [code]: null }, boxB === "other");
     expect(await recompute(env as never, id)).toBe(w3Hash([p]));
     expect(await filedLines(env, id, p.employeeId, 2)).toEqual([[code, null]]);
     await check();
+    expect(await current(p)).toEqual(expCurrent(p, ein, { [code]: null }));
   }
 
   it.each(BOX_B)(
@@ -226,7 +243,7 @@ describe("(d) the state tax itself changes after filing", () => {
       expect(await needed()).toEqual([]);
       const p = await voidMonth(start, "2026-06");
       expect(w2Pages(p, null, {}).flat().at(-1)).toBe("50.00");
-      await reads(id, p, shows(ein), "NY", "state_id_released");
+      await reads(id, p, shows(ein), ["NY", "state_id_released"], ein);
     },
   );
 
@@ -242,7 +259,7 @@ describe("(d) the state tax itself changes after filing", () => {
       // Also while no EIN is on file at all.
       expect(await onList(env, p.employeeId)).toEqual(state(code, "state_id_released"));
       await firstEin(env);
-      await reads(id, p, null, code, "state_id_released");
+      await reads(id, p, null, [code, "state_id_released"]);
     },
   );
 
@@ -257,7 +274,7 @@ describe("(d) the state tax itself changes after filing", () => {
       const id = await fileAnswered(env, [start], { ein, box15: { NY: "blank" } });
       expect(await onList(env, start.employeeId)).toEqual(state("NY", "state_id_released"));
       const p = await voidMonth(start, "2026-06");
-      await reads(id, p, shows(ein), "NY", "missing_state_id_zero_tax");
+      await reads(id, p, shows(ein), ["NY", "missing_state_id_zero_tax"], ein);
     },
   );
 });
@@ -273,7 +290,7 @@ describe("(b) v1.40.0 ran in between and wrote a revision 2 without the answer",
       await correctedByOldImage(env, id, [p], ["NY"]);
       expect(await filedLines(env, id, p.employeeId, 2)).toEqual([["NY", "ein_default"]]);
 
-      expect(await current(p)).toEqual(expCurrent(p, EIN_A, { NY: null }));
+      await differs(p, EIN_A, { NY: null }, ein === "other");
       expect(await worksheetHashes(env, id)).toEqual([w3Hash([p]), w3Hash([p])]);
       await recompute(env as never, id);
       expect(await filedLines(env, id, p.employeeId, 3)).toEqual([["NY", null]]);

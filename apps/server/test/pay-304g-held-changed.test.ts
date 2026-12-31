@@ -119,7 +119,7 @@ const markGiven = (p: Person) =>
  * The packet can't be printed or marked as given, and every table stays as it
  * was. Copy D, the owner's own, can still be downloaded.
  */
-async function refusedForNow(p: Person): Promise<void> {
+async function refusedForNow(p: Person, error = "w2_not_ready"): Promise<void> {
   const tries = [
     ["marked", () => markGiven(p)],
     ["printed", () => pdf(env, packet(p.employeeId))],
@@ -129,7 +129,7 @@ async function refusedForNow(p: Person): Promise<void> {
     expect([what, res.statusCode, res.json()]).toEqual([
       what,
       409,
-      expect.objectContaining({ error: "w2_not_ready" }),
+      expect.objectContaining({ error }),
     ]);
   }
   expect((await pdf(env, copyD(p.employeeId))).statusCode).toBe(200);
@@ -278,26 +278,25 @@ describe("ruling 72: A was called wrong and N filed, then an amount changes", ()
   );
 });
 
-describe("ruling 73: an amount changes after the filing, and no name was called wrong", () => {
+// PAY-317, ruling F6: ruling 73's print of the current figures ended.
+describe("an amount changes after the filing, and no name was called wrong", () => {
   amountsAgree();
 
   it.each([
-    ["no save", null, {}, "A"],
-    ["a new name, not a mistake, before the filing", "N", { name: "changed" }, "N"],
-  ] as [string, Label | null, Reasons, string][])(
-    "guard: %s: on paper the current figures as CORRECTED, online a download of the copy they have; no flag",
-    async (_n, to, reasons, box) => {
+    ["no save", null, {}],
+    ["a new name, not a mistake, before the filing", "N", { name: "changed" }],
+  ] as [string, Label | null, Reasons][])(
+    "%s: nothing is printed or marked, online a download of the copy they have; nothing owed, no flag",
+    async (_n, to, reasons) => {
       const people = await filed(to, reasons);
-      const [olga, pat] = people;
+      const [olga] = people;
       await amountsChange(people);
       await jobsSendNothing(people);
       // The page shows an online employee only with a flag.
       for (const p of people) {
-        expect([p.name, await row(p)]).toEqual([p.name, { ...OWED, why: "absent" }]);
+        expect([p.name, await row(p)]).toEqual([p.name, { ...SETTLED, corrected: false }]);
+        await refusedForNow(p, "w2_not_as_filed");
       }
-      expect(await prints(env, "packet", pat)).toBe(`${box} CORRECTED`);
-      expect((await markGiven(pat)).statusCode).toBe(200);
-      expect(await row(pat)).toEqual(SETTLED);
       expect((await pdf(env, myW2(), olga.session as never)).statusCode).toBe(200);
       // PAY-316 V1: the copy posted on the 6th, as it was, also when the name is another one now.
       expect(await prints(env, "download", olga)).toBe("old A");
