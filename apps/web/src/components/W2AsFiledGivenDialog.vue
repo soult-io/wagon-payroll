@@ -37,7 +37,7 @@ const props = defineProps<{
   hasRow: boolean;
 }>();
 const emit = defineEmits<{ closed: [outcome: AsFiledOutcome] }>();
-const { toIso, fromIso, longDate } = useDates();
+const { companyToday, toIso, fromIso, longDate } = useDates();
 
 const visible = ref(true);
 const handedOn = ref<Date | null>(null);
@@ -56,7 +56,10 @@ let recorded = false;
 const calendarOpen = ref(false);
 const range = computed(() =>
   calendarOpen.value
-    ? { minDate: fromIso(props.print.earliest) ?? new Date(), maxDate: new Date() }
+    ? {
+        minDate: fromIso(props.print.earliest) ?? undefined,
+        maxDate: fromIso(companyToday()) ?? undefined,
+      }
     : {},
 );
 
@@ -77,7 +80,7 @@ async function focusOn(id: string): Promise<void> {
 /** The date to send; null: something is missing, and it has the focus. */
 async function checkedDate(): Promise<string | null> {
   const iso = toIso(handedOn.value);
-  const days = { today: toIso(new Date()) ?? "", earliest: props.print.earliest };
+  const days = { today: companyToday(), earliest: props.print.earliest };
   dateProblem.value = dateError(iso, days, longDate);
   confirmMissing.value = !confirmed.value;
   if (dateProblem.value === null && confirmed.value) return iso ?? null;

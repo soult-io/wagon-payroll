@@ -71,7 +71,7 @@ function focusFirst(ids: readonly string[]): void {
 const OTHER_PLACE = { documents: "name", name: "documents", top: "top" } as const;
 
 export function useAsFiledW2s(page: PageState) {
-  const { toIso } = useDates();
+  const { companyToday } = useDates();
   const notify = useNotify();
   const lists = ref<Lists>({});
   const task = ref<AsFiledTask | null>(null);
@@ -79,7 +79,7 @@ export function useAsFiledW2s(page: PageState) {
   let openedCount = 0;
 
   const year = computed(() => page.filing.value?.year ?? 0);
-  const today = computed(() => toIso(new Date()) ?? page.filing.value?.dueDate ?? "");
+  const today = computed(companyToday);
   /** What the texts say about the due date. */
   const due = computed(() => {
     const dueDate = page.filing.value?.dueDate ?? "";

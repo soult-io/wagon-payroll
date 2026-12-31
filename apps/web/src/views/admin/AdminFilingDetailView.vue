@@ -195,7 +195,7 @@ import {
 } from "../../lib/w2-state-release";
 
 const route = useRoute();
-const { date, longDate, toIso } = useDates();
+const { date, longDate, companyToday, toIso, fromIso } = useDates();
 const { money } = useMoney();
 const notify = useNotify();
 const confirm = useConfirm();
@@ -319,7 +319,7 @@ const waitAll = computed(() =>
 /** Spec 24 (PAY-116): the year has W-2 state lines (boxes 15–17). */
 const hasStateBoxes = computed(() => (filing.value?.year ?? 0) >= STATE_ID_MIN_YEAR);
 /** PAY-222 part 2: the SSA due date has passed. */
-const pastDue = computed(() => (toIso(new Date()) ?? "") > (filing.value?.dueDate ?? ""));
+const pastDue = computed(() => companyToday() > (filing.value?.dueDate ?? ""));
 /** PAY-222 part 2: W-3 card text while a state's number is left blank; [] when none is. */
 const releasedTexts = computed(() =>
   releasedCardTexts({
@@ -1018,7 +1018,7 @@ const fileDialog = ref(false);
 const fileBusy = ref(false);
 /** PAY-291: what to fix before the form can be marked as filed. */
 const fileRefusal = ref<string | null>(null);
-const filedOn = ref<Date | null>(new Date());
+const filedOn = ref<Date | null>(fromIso(companyToday()));
 const filingMethod = ref<string>("letterstream");
 const filingReference = ref("");
 /** PAY-24: optional confirmation PDF uploaded alongside the filing record. */
@@ -1521,7 +1521,7 @@ onMounted(async () => {
                 filing.year,
                 w2Notified,
                 yearOnly ? yearIssueStatesText(yearBlockIssues) : undefined,
-                { filed, dueDate: filing.dueDate, today: toIso(new Date()) ?? "", waitAll },
+                { filed, dueDate: filing.dueDate, today: companyToday(), waitAll },
               )
             }}</span>
             <span v-if="anyUnreadableTotals">{{ STALE_TOTALS_TEXT }}</span>

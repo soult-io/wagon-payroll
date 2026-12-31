@@ -149,7 +149,10 @@ export function givenAsFiledCopy(e: GivenAsFiledEntry): GivenCopy {
   };
 }
 
-/** By when to act: the W-2's due date, or 30 days after our email failed if that is earlier. */
+/**
+ * By when to act: the W-2's due date, or 30 days after our email failed if that
+ * is earlier. Once those 30 days are over, only "as soon as you can".
+ */
 function bouncedBy(
   dueDate: string,
   failedOn: readonly (string | undefined)[],
@@ -162,10 +165,13 @@ function bouncedBy(
     return [d.toISOString().slice(0, 10)];
   });
   const by = [dueDate, ...days].reduce((a, b) => (b < a ? b : a));
+  const isOver = days.some((day) => day < today);
   return {
     before: `by ${longIsoDate(by)}`,
     on: "today",
-    late: "as soon as you can, and no later than 30 days after our email failed",
+    late: isOver
+      ? "as soon as you can"
+      : "as soon as you can, and no later than 30 days after our email failed",
   }[duePhase(daysUntil(by, today))];
 }
 
