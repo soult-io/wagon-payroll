@@ -44,7 +44,7 @@ import {
   type W2ConsentStatus,
 } from "../../lib/api";
 import { addressLine, W2_CARD_HEADING, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
-import { myW2NotReadyText } from "../../lib/w2-issues";
+import { agreedText, myW2NotReadyText } from "../../lib/w2-issues";
 import { disclosureParts, myW2HelpLines } from "../../lib/w2-filing";
 import { useMoney } from "../../composables/useMoney";
 import { useDates } from "../../composables/useDates";
@@ -157,13 +157,9 @@ async function giveConsent() {
     });
     accessCode.value = "";
     await reloadW2();
-    const anyDownloadable = w2Years.value.some((w2) => w2.downloadable);
-    notify.success(
-      "You'll get your W-2s online",
-      anyDownloadable
-        ? "Your W-2s are ready to download below."
-        : `We'll email you when your ${upcomingYear.value ?? "next"} W-2 is posted.`,
-    );
+    const { summary, detail, sticky } = agreedText(w2Years.value, upcomingYear.value);
+    if (sticky) notify.stickyInfo(summary, detail);
+    else notify.success(summary, detail);
   } catch (err) {
     const code = err instanceof ApiError ? err.code : "";
     if (code === "access_check_failed") {
@@ -301,7 +297,7 @@ onMounted(async () => {
           <div class="w2-row-text">
             <!-- PAY-206: the current figures replace a copy the employee may hold. -->
             <strong>{{ w2Label(w2) }}</strong>
-            <span class="muted small">{{ " · available since " }}{{ date(w2.availableOn) }}</span>
+            <span v-if="w2.ready" class="muted small">{{ " · available since " }}{{ date(w2.availableOn) }}</span>
             <span v-if="w2.corrected && w2.downloadable" class="muted small block">
               This replaces any earlier {{ w2.year }} W-2 you may have. Use this one for your tax
               return.
@@ -319,7 +315,7 @@ onMounted(async () => {
             <!-- S4 (+ S4b): ready, but this W-2 comes on paper. -->
             <span v-else-if="w2.ready" class="block">
               {{ company }} will give you this W-2 on paper.
-              <template v-if="showAgreeForm">To get it online instead, agree to the terms below.</template>
+              <template v-if="showAgreeForm">To get your W-2s online, read the terms below.</template>
             </span>
           </div>
           <a v-if="w2.downloadable" :href="myW2Api.pdfUrl(w2.year)" target="_blank" rel="noopener">

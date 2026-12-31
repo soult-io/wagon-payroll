@@ -44,17 +44,28 @@ export async function sendAdminEmailOnce(
         ),
       )
       .limit(1);
-    if (existing[0]) return 0;
-    const admins = await adminUserIds(tx);
-    if (admins.length === 0) return 0;
-    await tx.insert(emailOutbox).values(
-      admins.map((userId) => ({
-        userId,
-        eventType: opts.eventType,
-        subject: opts.rendered.subject,
-        bodyHtml: `${opts.rendered.html}${marker}`,
-      })),
-    );
-    return admins.length;
+    return existing[0] ? 0 : queueAdminEmail(tx, opts);
   });
+}
+
+/**
+ * One row per admin of `rendered`, ending with the `<!-- marker -->` comment.
+ * Returns the number of rows written. The caller holds the lock under which it
+ * decided that the email is due.
+ */
+export async function queueAdminEmail(
+  tx: Pick<Db, "select" | "insert">,
+  opts: { eventType: string; marker: string; rendered: RenderedEmail },
+): Promise<number> {
+  const admins = await adminUserIds(tx);
+  if (admins.length === 0) return 0;
+  await tx.insert(emailOutbox).values(
+    admins.map((userId) => ({
+      userId,
+      eventType: opts.eventType,
+      subject: opts.rendered.subject,
+      bodyHtml: `${opts.rendered.html}<!-- ${opts.marker} -->`,
+    })),
+  );
+  return admins.length;
 }

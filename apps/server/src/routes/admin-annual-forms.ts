@@ -64,12 +64,12 @@ import {
   type W2StateCheck,
   w2StateChecks,
   w3InputFor,
+  withCopyHolds,
 } from "../filings/annual.js";
-import { formatCents, stateIdReleaseBody } from "@payroll/shared";
+import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/shared";
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
-import type { FiledMismatch } from "../filings/w2-furnish-core.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
 import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
@@ -274,7 +274,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
       availableOn: w2AvailableOn(q.data.year),
       // PAY-162 (D3): the official W-2/W-3 form is bundled for the year.
       formAvailable: hasTemplate(q.data.year, "fw2") && hasTemplate(q.data.year, "fw3"),
-      w2s: figures.map((f) =>
+      w2s: withCopyHolds(q.data.year, figures).map((f) =>
         listRow(
           f,
           electronic.has(f.employeeId),

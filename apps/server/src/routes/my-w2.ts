@@ -42,7 +42,6 @@ import {
   furnishAfterConsent,
   listMyW2Years,
   myUpcomingW2Year,
-  myW2FormCount,
   w2AvailableOn,
 } from "../filings/annual.js";
 import {
@@ -63,6 +62,7 @@ import {
   FrozenFiguresRaceError,
   furnishAndRender,
   isMyW2Corrected,
+  myW2FormCount,
   W2NotAvailableError,
   w2AccessThrough,
 } from "../filings/w2-furnish.js";

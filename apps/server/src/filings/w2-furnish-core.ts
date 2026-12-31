@@ -32,7 +32,7 @@ import {
   w2FurnishedFigures,
   w2Furnishings,
 } from "@payroll/db";
-import { type GivenCopy, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
+import { type FiledMismatch, type GivenCopy, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { storedEnteredStateIds } from "../company/state-ids.js";
 import { einNotRecorded } from "../company/w2-ein.js";
 import {
@@ -929,14 +929,6 @@ async function filedRevision(db: Pick<Db, "select">, year: number): Promise<File
   return out;
 }
 
-/**
- * PAY-316: why the W-2 of an employee can't go out as the one that was filed.
- * "not_in_filing": the filing has W-2s, but none for them. "ein_not_recorded":
- * nobody can say with which EIN it was filed. "differs": anything else, also
- * when nobody can tell (no figures on file, or a row or copy that fails its hash).
- */
-export type FiledMismatch = "not_in_filing" | "ein_not_recorded" | "differs";
-
 /** What the W-2s of a filed year are compared with. */
 export interface FiledYear {
   taxYear: number;
@@ -1038,6 +1030,17 @@ export function wasGiven(
   return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
 }
 
+/** The employees of `ids` who were not given the year's W-2, each by the rule of their channel (wasGiven). */
+export async function notGivenOf(
+  db: Pick<Db, "select">,
+  ids: readonly number[],
+  taxYear: number,
+): Promise<Set<number>> {
+  const rows = await furnishingRowsByEmployee(db, ids, taxYear);
+  const electronic = await electronicW2Channel(db, ids, taxYear);
+  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, electronic.has(id))));
+}
+
 /** The employees of `ids` on the year's electronic channel who were not given its W-2 (wasGiven). */
 export async function electronicNotGiven(
   db: Pick<Db, "select">,
@@ -1076,15 +1079,6 @@ export async function onlineAfterFiling(
     .where(eq(employees.id, employeeId))
     .limit(1);
   return employee?.status === "terminated" ? "now" : copy;
-}
-
-/** The number of W-2 forms of a given copy; null: it can't be read. */
-export async function copyFormCount(
-  db: Pick<Db, "select">,
-  { employeeId, taxYear, boxesHash }: FurnishingRow,
-): Promise<number | null> {
-  const frozen = await frozenOfYear(db, taxYear, [employeeId]);
-  return frozenOf(taxYear, { employeeId, boxesHash }, frozen)?.formCount ?? null;
 }
 
 /**

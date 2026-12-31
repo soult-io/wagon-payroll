@@ -39,6 +39,9 @@ export type W2IssueCode =
   // does not decrypt (no state).
   | "ssn_unreadable"
   | "address_unreadable"
+  // PAY-316 (block): the saved copy of the W-2 they were given, which stays
+  // their W-2, can't be read (no state). It holds that employee's W-2 only.
+  | "given_copy_unreadable"
   // PAY-222 part 2 (warn): the owner sent the W-2s without this state's
   // account number, so box 15 shows the state with the number blank (state).
   | "state_id_released";
@@ -147,6 +150,8 @@ const ISSUE_TEXT: Record<W2IssueCode, (p: TextParts) => string> = {
     `Re-enter ${p.employee}'s Social Security number. We have one saved, but we can't read it, so their W-2 is on hold. Go to Employees → ${p.employee} → Profile, select Correct next to Tax ID, and type the number again. If this message is still here after you save, contact support.`,
   address_unreadable: (p) =>
     `We can't read ${p.employee}'s saved address for ${p.year}, so their W-2 is on hold. This is a problem in the app, not something you entered, and typing the address again won't fix it. Contact support, and don't fill in or hand out this W-2 by hand.`,
+  given_copy_unreadable: (p) =>
+    `We can't read the copy we saved of ${p.employee}'s ${p.year} W-2, so their W-2 is on hold. This is a problem in the app, not something you entered, and you can't fix it here. Contact support.`,
   state_id_released: (p) => {
     if (p.kept) return keptGivenW2Text(p);
     // PAY-304: what was sent can have had the number.

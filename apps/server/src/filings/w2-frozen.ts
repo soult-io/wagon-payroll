@@ -11,7 +11,7 @@ import { and, eq } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import type { W2Input } from "@payroll/documents";
 import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
-import { W2EinUnknownError } from "../company/w2-ein.js";
+import { einOfFigures, W2EinUnknownError } from "../company/w2-ein.js";
 import { employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
@@ -158,6 +158,33 @@ export async function loadVerified(
       `[filings] W-2 version: frozen figures failed the integrity check (${errorClass(err)})`,
     );
     throw new VersionUnreadableError();
+  }
+}
+
+/**
+ * PAY-316: the number of W-2 forms of a given copy that frozenW2Input can
+ * print, by the same checks; null: it can't be printed. Nothing is decrypted.
+ */
+export async function printableFormCount(
+  db: ReadDb,
+  employeeId: number,
+  year: number,
+  boxesHash: string,
+): Promise<number | null> {
+  try {
+    const key = { hashVersion: hashVersionFor(year), boxesHash };
+    const { figures } = await loadVerified(db, employeeId, year, key);
+    await einOfFigures(db, year, figures.einDigest ?? null);
+    return figures.formCount;
+  } catch (err) {
+    if (
+      err instanceof VersionNotAvailableError ||
+      err instanceof VersionUnreadableError ||
+      err instanceof W2EinUnknownError
+    ) {
+      return null;
+    }
+    throw err;
   }
 }
 

@@ -27,7 +27,7 @@ import {
 } from "@payroll/db";
 import { hasTemplate, renderW2EmployeePacket, type W2Input } from "@payroll/documents";
 import { EVENT_TYPE, w2Changed as tplW2Changed } from "@payroll/notifications";
-import { STATE_ID_MIN_YEAR } from "@payroll/shared";
+import { type FiledMismatch, STATE_ID_MIN_YEAR } from "@payroll/shared";
 import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
@@ -57,7 +57,6 @@ import {
   countedRows,
   electronicW2AccessThrough,
   employerCorrectionOf,
-  type FiledMismatch,
   filedEmployerCorrections,
   filedMismatchOf,
   type FurnishingRow,
@@ -82,6 +81,7 @@ import {
 import {
   frozenW2Input,
   loadVerified,
+  printableFormCount,
   VersionNotAvailableError,
   VersionUnreadableError,
 } from "./w2-frozen.js";
@@ -166,7 +166,7 @@ export async function currentFiguresWentOnline(
 /**
  * R2/R7: build the employee packet for the CURRENT figures, record the
  * furnishing and render the PDF in ONE transaction (a download may instead
- * render the copy the employee keeps, copyToKeep, which records nothing): lock → figures → insert
+ * render the copy the employee keeps, onlineChoice, which records nothing): lock → figures → insert
  * → render. The row commits only when the PDF bytes exist (PR-3 R2): a
  * render failure rolls the row back, and no copy leaves without a record.
  * Rendering takes no lock, so the lock order (employee advisory lock →
@@ -203,11 +203,7 @@ export async function furnishAndRender(
       // PAY-208: the January gate on the company-local date, like the list.
       { requireBundledForm: true, today: localDate(new Date(), deps.config.appTz) },
     );
-    await assertMayGoOut(tx, year, boxes, furnishing.method);
-    const earlier =
-      furnishing.method === "employee_download"
-        ? await copyToKeep(tx, employeeId, year, boxes)
-        : null;
+    const earlier = await copyToRender(tx, year, boxes, furnishing.method);
     if (furnishing.formerEmployee) {
       const hash = earlier?.boxesHash ?? copyHash(employeeId, year, boxes);
       await assertWentOnline(tx, employeeId, year, hash);
@@ -238,15 +234,23 @@ export class W2NotAsFiledError extends Error {
   }
 }
 
-/** PAY-316: refuses a first download, or a print, of a W-2 that doesn't match the filing. */
-async function assertMayGoOut(
+/**
+ * The given copy to render; null: the W-2 of now. PAY-316: refuses a first
+ * download, or a print, of a W-2 that doesn't match the filing.
+ */
+async function copyToRender(
   tx: Tx,
   year: number,
   figures: ReadableW2Figures,
   method: "employee_download" | "admin_print",
-): Promise<void> {
-  if (method === "admin_print") return assertAsFiled(tx, year, figures, ["not_in_filing"]);
-  if ((await onlineAfterFiling(tx, year, figures)) === "refused") throw new W2BlockedError([]);
+): Promise<KeptCopy | null> {
+  if (method === "admin_print") {
+    await assertAsFiled(tx, year, figures, ["not_in_filing"]);
+    return null;
+  }
+  const choice = await onlineChoice(tx, year, figures);
+  if (choice === "refused") throw new W2BlockedError([]);
+  return choice === "now" ? null : choice;
 }
 
 /**
@@ -607,7 +611,7 @@ export async function onlineHash(
   return (await onlineCopy(db, employeeId, year))?.boxesHash ?? null;
 }
 
-/** The W-2 the employee gets online: the one they keep for now (copyToKeep), else their W-2 of now. */
+/** The W-2 the employee gets online (onlineChoice); null: they get none. */
 async function onlineCopy(
   db: Pick<Db, "select">,
   employeeId: number,
@@ -615,8 +619,9 @@ async function onlineCopy(
 ): Promise<KeptCopy | null> {
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
-  const earlier = await copyToKeep(db, employeeId, year, figures);
-  if (earlier) return earlier;
+  const choice = await onlineChoice(db, year, figures);
+  if (choice === "refused") return null;
+  if (choice !== "now") return choice;
   const boxesHash = copyHash(employeeId, year, figures);
   const rows = countedRows(await furnishingRows(db, employeeId, year), figures);
   return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
@@ -625,18 +630,43 @@ async function onlineCopy(
 /** A given copy and whether it says CORRECTED. */
 type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
 
-/** The given copy the employee keeps online instead of their W-2 of now; null: none. */
-async function copyToKeep(
+/**
+ * What the employee gets online: their W-2 of now, a given copy they keep
+ * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
+ * once: "Mark as filed" doesn't take the employee lock, so a second reading
+ * could see a filing that the first one didn't.
+ */
+async function onlineChoice(
+  db: Pick<Db, "select">,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<"now" | "refused" | KeptCopy> {
+  const online = await onlineAfterFiling(db, year, figures);
+  if (online === "refused") return online;
+  const untilCorrected = await copyUntilCorrected(db, figures.employeeId, year, figures);
+  if (untilCorrected) return untilCorrected;
+  return online === "now" ? online : { boxesHash: online.boxesHash, corrected: online.corrected };
+}
+
+/**
+ * Spec 24 (PAY-116) PR-4 (S3): the number of W-2 forms of the W-2 the employee
+ * can download, else null. A count only — a W-2 that is not ready never reveals
+ * one (no states, no reasons). PAY-316: a given copy is ready only while the
+ * download can print it.
+ */
+export async function myW2FormCount(
   db: Pick<Db, "select">,
   employeeId: number,
   year: number,
-  figures: ReadableW2Figures,
-): Promise<KeptCopy | null> {
-  const untilCorrected = await copyUntilCorrected(db, employeeId, year, figures);
-  if (untilCorrected) return untilCorrected;
-  const online = await onlineAfterFiling(db, year, figures);
-  if (online === "now" || online === "refused") return null;
-  return { boxesHash: online.boxesHash, corrected: online.corrected };
+): Promise<number | null> {
+  if (!hasTemplate(year, "fw2")) return null;
+  const figures = await printableFigures(db, employeeId, year);
+  if (figures === null) return null;
+  const choice = await onlineChoice(db, year, figures);
+  if (choice === "refused") return null;
+  const copy = choice === "now" ? figures.inForce : choice;
+  if (copy === undefined) return figures.formCount;
+  return printableFormCount(db, employeeId, year, copy.boxesHash);
 }
 
 /**

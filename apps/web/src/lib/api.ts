@@ -8,7 +8,12 @@
  */
 
 import type { SentAnswers } from "@payroll/shared";
-import type { StateNumberGiven, W2IssueCode } from "@payroll/shared";
+import type {
+  FiledMismatch,
+  StateNumberGiven,
+  W2IssueCode,
+  W2NotSentEmployee,
+} from "@payroll/shared";
 
 // ---------------------------------------------------------------------------
 // DTO types (mirror server responses)
@@ -1618,6 +1623,13 @@ export interface W2FiguresRow {
   furnishedOn: string | null;
   /** PAY-304 — nobody can tell which business name and address the given W-2 shows. */
   employerNotKnown?: true;
+  /** PAY-316 — filed, and this W-2 doesn't match the filing (2026+). */
+  filedMismatch?: FiledMismatch;
+}
+
+/** PAY-316 — an employee of a filed year who isn't sent their W-2, because it doesn't match the filing. */
+export interface W2NotSentRow extends W2NotSentEmployee {
+  employeeId: number;
 }
 
 /** PAY-222 part 2: W-2s taken off hold by a release, and W-2s of the year still on hold. */
@@ -1821,6 +1833,10 @@ export const adminFilingsApi = {
       stateNumberGiven: StateNumberGiven[];
       /** PAY-304: the year is filed and nobody can say with which EIN. */
       einNotRecorded: boolean;
+      /** PAY-316: the employees who aren't sent their W-2, by name; [] unless filed (2026+). */
+      notSent: W2NotSentRow[];
+      /** PAY-316: "Recompute worksheet" would only add the employees who aren't in the filing. */
+      recomputeSafe: boolean;
     }>(`/api/admin/annual-forms/w2?year=${year}`),
   // PAY-222 part 2: send the year's W-2s held only for this state's account number, number blank
   w2ReleaseStateId: (year: number, state: string) =>

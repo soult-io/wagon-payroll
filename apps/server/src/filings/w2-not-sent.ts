@@ -8,7 +8,11 @@
 import { inArray } from "drizzle-orm";
 import { employees } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
-import { W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
+import {
+  type FiledMismatch,
+  W2_CONSENT_GATE_FROM_TAX_YEAR,
+  type W2NotSentEmployee,
+} from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { localDate } from "../payroll/run-dates.js";
@@ -22,24 +26,20 @@ import {
 import { AnnualFiguresDefectError, type W2Issue } from "./w2-boxes.js";
 import {
   electronicNotGiven,
-  type FiledMismatch,
   type FiledYear,
   filedMismatches,
   filedYearOf,
   mismatchWithoutFigures,
 } from "./w2-furnish-core.js";
+import { w2w3Filed } from "./w2-furnish.js";
 
 interface Deps {
   db: Db;
   config: AppConfig;
 }
 
-export interface NotSentEmployee {
+export interface NotSentEmployee extends W2NotSentEmployee {
   employeeId: number;
-  legalName: string;
-  reason: FiledMismatch;
-  /** In the filing, but every payroll of the year was voided since: the app has no W-2 for them. */
-  noW2Now: boolean;
 }
 
 export interface FiledYearView {
@@ -49,7 +49,9 @@ export interface FiledYearView {
   notSent: NotSentEmployee[];
   /**
    * "Recompute worksheet" would add the employees who are not in the filing and
-   * change nobody else's figures as filed. False when nobody is missing.
+   * change nobody else's figures as filed. False when nobody is missing, and
+   * when one of them is on paper or was given a W-2: the owner's note and email
+   * don't name them, so nobody asked whether SSA has their W-2.
    */
   recomputeSafe: boolean;
 }
@@ -75,14 +77,17 @@ export async function filedYearView(
   const mismatches = await filedMismatches(db, filed, ready);
   const withW2 = new Set(figures.map((f) => f.employeeId));
   const lost = [...filed.revision.employeeIds].filter((id) => !withW2.has(id));
+  const notSent = await notSentOf(db, filed, mismatches, lost);
   return {
     mismatches,
-    notSent: await notSentOf(db, filed, mismatches, lost),
+    notSent,
     recomputeSafe:
       ready.length === figures.length &&
       lost.length === 0 &&
       !filed.einNotRecorded &&
       mismatches.size > 0 &&
+      // Nobody is lost, so every one of `notSent` is a mismatch.
+      notSent.length === mismatches.size &&
       [...mismatches.values()].every((reason) => reason === "not_in_filing"),
   };
 }
@@ -117,14 +122,17 @@ function byNameThenId(a: NotSentEmployee, b: NotSentEmployee): number {
   return a.employeeId - b.employeeId;
 }
 
-/** The employees of a filed year whom the year run doesn't send their W-2 (FiledYearView.notSent). */
-export async function notSentEmployees(deps: Deps, year: number): Promise<NotSentEmployee[]> {
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return [];
+/** filedYearView with the year's own figures. */
+export async function currentFiledYearView(deps: Deps, year: number): Promise<FiledYearView> {
+  // Most days the year isn't filed: then the figures needn't be computed.
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || !(await w2w3Filed(deps.db, year))) return NOTHING;
   try {
-    return (await filedYearView(deps, year, await w2FiguresWithYearIssues(deps.db, year))).notSent;
+    return await filedYearView(deps, year, await w2FiguresWithYearIssues(deps.db, year));
   } catch (err) {
     // The whole year is on hold: the hold warning says so.
-    if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) return [];
+    if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) {
+      return NOTHING;
+    }
     throw err;
   }
 }

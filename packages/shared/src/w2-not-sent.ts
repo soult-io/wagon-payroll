@@ -1,0 +1,348 @@
+/**
+ * PAY-316: a filed year's W-2s that the app doesn't send, because they don't
+ * match the filing. What the W-2/W-3 page and the email to the owner say about
+ * them, from one source, so the two never disagree. Plain sentences, no HTML:
+ * names, the year, dates and reasons only. Pure.
+ *
+ * Sources: 2026 General Instructions for Forms W-2 and W-3, p. 6 and 27 to 30
+ * (https://www.irs.gov/pub/irs-pdf/iw2w3.pdf); 26 CFR 31.6051-1.
+ */
+
+import { joinLabels } from "./ui-labels.js";
+import { longIsoDate, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-access.js";
+
+/**
+ * Why the W-2 of an employee can't go out as the one that was filed.
+ * "not_in_filing": the filing has W-2s, but none for them. "ein_not_recorded":
+ * nobody can say with which EIN it was filed. "differs": anything else, also
+ * when nobody can tell (no figures on file, or a row or copy that fails its hash).
+ */
+export type FiledMismatch = "not_in_filing" | "ein_not_recorded" | "differs";
+
+/** Before, on or after the day the W-2s are due. */
+export type DuePhase = "before" | "on" | "late";
+
+/** Calendar days from `today` to `dueDate` (ISO dates); negative when late. */
+export function daysUntil(dueDate: string, today: string): number {
+  return Math.round((Date.parse(dueDate) - Date.parse(today)) / 86_400_000);
+}
+
+export function duePhase(daysLeft: number): DuePhase {
+  if (daysLeft > 0) return "before";
+  return daysLeft === 0 ? "on" : "late";
+}
+
+/** The texts of a filed year apply: from 2026, once the W-2/W-3 is marked filed. */
+export function hasFiledTexts(year: number, filed: boolean): boolean {
+  return filed && year >= W2_CONSENT_GATE_FROM_TAX_YEAR;
+}
+
+export interface W2NotSentEmployee {
+  legalName: string;
+  reason: FiledMismatch;
+  /** In the filing, but the app has no W-2 for them now. */
+  noW2Now: boolean;
+}
+
+export interface W2NotSent {
+  /** At least one, in the order to name them. */
+  employees: readonly W2NotSentEmployee[];
+  year: number;
+  /** ISO date the W-2s are due. */
+  dueDate: string;
+  phase: DuePhase;
+  /** "Recompute worksheet" would only add the employees who are named here. */
+  recomputeSafe: boolean;
+}
+
+/** The employees with one reason: why nothing is sent, and the numbered steps. */
+export interface W2NotSentBlock {
+  /** Their names; null when everybody has the same reason. */
+  heading: string | null;
+  why: string[];
+  steps: string[];
+}
+
+/** The page and the email point to the same things in other words. */
+interface Place {
+  list: string;
+  here: string;
+  app: string;
+  checkW2: string;
+  recomputeOn: string;
+  compareAt: string;
+  /** The email leaves the W-2c steps to the page. */
+  hasW2cSteps: boolean;
+}
+const PAGE: Place = {
+  list: "in the list below",
+  here: "here",
+  app: "this app",
+  checkW2: "check their W-2 here: select Download Copy D in the list below.",
+  recomputeOn: "this page",
+  compareAt: "here",
+  hasW2cSteps: true,
+};
+const EMAIL: Place = {
+  list: "on the W-2/W-3 page",
+  here: "in the app",
+  app: "the app",
+  checkW2: "check their W-2 in the app: open the W-2/W-3 page and select Download Copy D.",
+  recomputeOn: "the W-2/W-3 page",
+  compareAt: "there",
+  hasW2cSteps: false,
+};
+
+const SOME_STATES_EARLIER = "Some states set an earlier date, especially for someone who has left.";
+const NEEDS_W2C = "They also need a Form W-2c (a corrected W-2)";
+/** What an employee gets when the W-2 in the app may not be the one that was filed. */
+export const GIVE_COPIES =
+  "the employee copies (B, C and 2) with the same amounts and EIN you sent";
+const PAPER_NEEDS_W3 =
+  "If you file on paper, send a Form W-3 with it. If you file online, you don't need to send one.";
+
+/** Who needs a Form W-2c; the hold warning and the page's paper rows say it too. */
+export const W2C_IF_SENT_WRONG =
+  "If the name, SSN, EIN, an amount, or a code or checkbox on what you sent was wrong, they also need a Form W-2c (a corrected W-2), which this app doesn't make.";
+
+/** How to file a W-2 that was left out. `by`: "by February 1, 2027", "today", … */
+export function fileLeftOutW2Text(by: string, others: string): string {
+  return `If the name, SSN, amounts and EIN are right, file it with SSA as a new Form W-2 ${by}. ${PAPER_NEEDS_W3} Don't use a Form W-2c, and don't send SSA ${others} again.`;
+}
+
+/** By when to file it: a late one as soon as the owner can. */
+export function fileByText(phase: DuePhase, dueDate: string): string {
+  return { before: `by ${longIsoDate(dueDate)}`, on: "today", late: "as soon as you can" }[phase];
+}
+
+function whyText(reason: FiledMismatch, one: boolean, { here }: Place): string {
+  const ein = "We didn't record which EIN you filed with, and other details may be different too.";
+  switch (reason) {
+    case "not_in_filing":
+      return one
+        ? "We won't send it while they're not in our record of the W-2s you filed."
+        : "We won't send them while these employees aren't in our record of the W-2s you filed.";
+    case "ein_not_recorded":
+      return one
+        ? `We won't send it while we can't match it to the one you filed. ${ein}`
+        : `We won't send them while we can't match them to the ones you filed. ${ein}`;
+    case "differs":
+      return one
+        ? `We won't send it while the W-2 ${here} is different from the one you filed, or while we can't match the two.`
+        : `We won't send them while the W-2s ${here} are different from the ones you filed, or while we can't match them.`;
+  }
+}
+
+/** Nobody in the block has a W-2 in the app now. */
+function noW2Text(one: boolean, year: number, { app, list }: Place): string {
+  return one
+    ? `We can't send it, because ${app} has no ${year} W-2 for them now. That's also why they aren't ${list}. Check whether the one you sent was right.`
+    : `We can't send them, because ${app} has no ${year} W-2s for these employees now. That's also why they aren't ${list}. Check whether the ones you sent were right.`;
+}
+
+/** Only `lost` have none. */
+function someWithoutW2Text(lost: readonly string[], year: number, { app, list }: Place): string {
+  return lost.length === 1
+    ? `${lost[0]} isn't ${list}, because ${app} has no ${year} W-2 for them now. Check whether the one you sent was right.`
+    : `${joinLabels(lost)} aren't ${list}, because ${app} has no ${year} W-2s for them now. Check whether the ones you sent were right.`;
+}
+
+function whyOf(
+  reason: FiledMismatch,
+  block: readonly W2NotSentEmployee[],
+  year: number,
+  place: Place,
+): string[] {
+  const one = block.length === 1;
+  const lost = block.filter((e) => e.noW2Now).map((e) => e.legalName);
+  if (lost.length === block.length) return [noW2Text(one, year, place)];
+  const why = whyText(reason, one, place);
+  return lost.length > 0 ? [why, someWithoutW2Text(lost, year, place)] : [why];
+}
+
+/** They were in the filing: give them the W-2 that was sent. */
+function giveFiledW2Steps(block: readonly W2NotSentEmployee[], place: Place): string[] {
+  const one = block.length === 1;
+  const compare = block.every((e) => e.noW2Now)
+    ? ""
+    : ` To compare, select Download Copy D ${place.list}.`;
+  const steps = one
+    ? [
+        `Find your own copy of the W-2 you sent to Social Security (SSA) for them. Check that it's right.${compare} If you don't have your own copy, contact support.`,
+        `Give them ${GIVE_COPIES} to SSA. Don't use a W-2 from this app, because it may not match.`,
+      ]
+    : [
+        `Find your own copies of the W-2s you sent to Social Security (SSA) for them. Check that they're right.${compare} If you don't have your own copies, contact support.`,
+        `Give each of them ${GIVE_COPIES} to SSA. Don't use W-2s from this app, because they may not match.`,
+      ];
+  if (!place.hasW2cSteps) return steps;
+  const wrong = one
+    ? "Was the name, SSN, EIN, an amount, or a code or checkbox wrong on the one you sent? Still give it to them."
+    : "Was a name, SSN, EIN, amount, code or checkbox wrong on one you sent? Still give it to the employee.";
+  return [...steps, `${wrong} ${NEEDS_W2C}. See below.`];
+}
+
+/** They may not have been in the filing: check that first. */
+function leftOutSteps(one: boolean, d: W2NotSent, place: Place): string[] {
+  const has = one ? "If there is," : "For anyone who has one,";
+  const hasNone = one ? "If there isn't," : "For anyone who doesn't,";
+  const others = one ? "the other employees' W-2s" : "the W-2s you already sent";
+  const file = fileLeftOutW2Text(fileByText(d.phase, d.dueDate), others);
+  return [
+    `Look at your own copy of what you sent to Social Security (SSA), or contact support if you don't have one. Is there a W-2 for ${one ? "them" : "each of them"}?`,
+    `${has} give them ${GIVE_COPIES}. Don't print one from this app.`,
+    `${hasNone} ${place.checkW2} ${file} Then select Print packet and give it to them. If the name, SSN, amounts or EIN aren't right, contact support before you file it or give it out.`,
+    `${hasNone} also check any state or local wage and tax reports you filed for ${d.year}. If they're missing there too, ask that agency how to add them.`,
+    d.recomputeSafe
+      ? `Once SSA has a W-2 for every employee named here, select Recompute worksheet on ${place.recomputeOn}. First compare each employee's W-2 ${place.compareAt} with what you sent, not only the totals. Save only if they all match.`
+      : `Don't use Recompute worksheet, even to add them to our record of the filing. It could replace what we recorded as filed, also for other employees, with figures you didn't file. Once SSA has a W-2 for ${one ? "them" : "each of them"}, contact support.`,
+  ];
+}
+
+/** SSA is waiting for the W-2s that were left out too, so they come first. */
+const REASON_ORDER: readonly FiledMismatch[] = ["not_in_filing", "ein_not_recorded", "differs"];
+
+function blocksOf(d: W2NotSent, place: Place): W2NotSentBlock[] {
+  const groups = REASON_ORDER.map((reason) => ({
+    reason,
+    block: d.employees.filter((e) => e.reason === reason),
+  })).filter(({ block }) => block.length > 0);
+  return groups.map(({ reason, block }) => ({
+    heading: groups.length > 1 ? joinLabels(block.map((e) => e.legalName)) : null,
+    why: whyOf(reason, block, d.year, place),
+    steps:
+      reason === "not_in_filing"
+        ? leftOutSteps(block.length === 1, d, place)
+        : giveFiledW2Steps(block, place),
+  }));
+}
+
+const recordText = (one: boolean): string =>
+  one
+    ? "We have no record that we sent it or that you marked it as given."
+    : "We have no record that we sent them or that you marked them as given.";
+const paperText = (one: boolean): string =>
+  `Paper is fine, even though ${one ? "they" : "these employees"} agreed to get W-2s online.`;
+const wasDueText = (one: boolean, due: string): string =>
+  `${one ? "It was" : "They were"} due by ${due} at the latest.`;
+
+const ALREADY_GAVE = "Already gave them a W-2?";
+const ALREADY_GAVE_DONE =
+  "If it matches the one you filed, and the filed one was right, there's nothing more to do.";
+
+export interface W2NotSentNote {
+  heading: string;
+  /** null with one employee: the heading names them. */
+  names: string | null;
+  when: string;
+  paper: string;
+  record: string;
+  blocks: W2NotSentBlock[];
+  /** What to do when a W-2 that was sent was wrong. */
+  wrong: { heading: string; items: string[] };
+  already: { question: string; text: string };
+}
+
+function sentWrongItems(phase: DuePhase, due: string): string[] {
+  const together =
+    "Give the employee the Form W-2c together with the W-2 if you can. If it isn't ready";
+  const then = "tell them a correction is coming. Then give them the W-2c as soon as you can.";
+  return [
+    {
+      before: `${together} by ${due}, give them the W-2 on time and ${then}`,
+      on: `${together} today, give them the W-2 today and ${then}`,
+      late: `Give the employee the W-2 now, together with the Form W-2c if it's ready. If it isn't, ${then}`,
+    }[phase],
+    "Wrong name, SSN, amount, code or checkbox: send SSA the Form W-2c with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. If you create it on SSA's website, SSA makes the Form W-3c for you. Wrong EIN: SSA needs two sets of Forms W-2c and W-3c. Give the employee both W-2cs, and check box 15 too.",
+    "A wrong amount or EIN may also be in what you sent to your state or local tax offices. Check those reports, and ask each office how to correct them.",
+    "If only the state or local boxes (15 to 20) were wrong, don't send the Form W-2c to SSA. Give it to the employee, and ask each state or local tax office in those boxes whether it wants one too, and whether reports you sent it need correcting.",
+    "This app doesn't make Form W-2c. If you're not sure, ask a tax professional.",
+  ];
+}
+
+/** The note on the W-2/W-3 page. */
+export function w2NotSentNote(d: W2NotSent): W2NotSentNote {
+  const { employees, year, phase } = d;
+  const due = longIsoDate(d.dueDate);
+  const [first] = employees;
+  const one = employees.length === 1;
+  const give = one
+    ? `Give ${first?.legalName} their ${year} W-2`
+    : `Give ${employees.length} employees their ${year} W-2s`;
+  return {
+    heading: `${give} ${{ before: `by ${due}`, on: `today, ${due}`, late: "now" }[phase]}`,
+    names: one ? null : joinLabels(employees.map((e) => e.legalName)),
+    when: {
+      before: `Do it as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
+      on: `Do it today. ${SOME_STATES_EARLIER}`,
+      late: `${wasDueText(one, due)} ${one ? "Give it to them" : "Give them out"} as soon as you can.`,
+    }[phase],
+    paper: paperText(one),
+    record: recordText(one),
+    blocks: blocksOf(d, PAGE),
+    wrong: {
+      heading: "If a name, SSN, EIN, amount, code or checkbox was wrong on a W-2 you sent",
+      items: sentWrongItems(phase, due),
+    },
+    already: {
+      question: ALREADY_GAVE,
+      text: `${ALREADY_GAVE_DONE} We can't record that here yet, so this note stays.`,
+    },
+  };
+}
+
+export interface W2NotSentEmail {
+  /** The paragraphs before and after the blocks. */
+  before: string[];
+  blocks: W2NotSentBlock[];
+  after: string[];
+}
+
+/** The body of the email to the owner, without its link. */
+export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
+  const { employees, year, phase } = d;
+  const due = longIsoDate(d.dueDate);
+  const one = employees.length === 1;
+  const late = phase === "late";
+  const give = `Please give ${joinLabels(employees.map((e) => e.legalName))} their ${year} ${one ? "W-2" : "W-2s"}`;
+  const lead = {
+    before: `${give} as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
+    on: `${give} today, ${due}. ${SOME_STATES_EARLIER}`,
+    late: `${give} now. ${wasDueText(one, due)}`,
+  }[phase];
+  const owed = one
+    ? "The W-2 is still owed until you've given it to them"
+    : "These W-2s are still owed until you've given them out";
+  const already = `${ALREADY_GAVE} ${ALREADY_GAVE_DONE}`;
+  return {
+    before: [lead, `${recordText(one)} ${paperText(one)}`],
+    blocks: blocksOf(d, EMAIL),
+    after: [
+      `Was a name, SSN, EIN, amount, code or checkbox wrong on a W-2 you sent? Still give it to the employee ${late ? "now" : "on time"}. ${NEEDS_W2C}, which this app doesn't make. The W-2/W-3 page tells you what to do, also about your state.`,
+      ...(late
+        ? [
+            already,
+            `We don't plan to email you about this again unless something changes. ${owed}, and the W-2/W-3 page keeps showing who needs one.`,
+          ]
+        : [`${already} We can't record that in the app yet, so you may get this email again.`]),
+    ],
+  };
+}
+
+/** Paragraphs on the row of a paper employee whose W-2 doesn't match the filing; null when another text covers it. */
+export function paperMismatchText(reason: FiledMismatch): string[] | null {
+  switch (reason) {
+    case "differs":
+      return [
+        "This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent.",
+        `${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
+      ];
+    case "not_in_filing":
+      return [
+        "This employee isn't in our record of the W-2s you filed. Check what you sent to Social Security (SSA). If they're in it, give them the employee copies with the amounts and EIN you sent.",
+        `If they aren't, and the name, SSN, amounts and EIN here are right, file a new Form W-2 with these figures with SSA, not a Form W-2c. ${PAPER_NEEDS_W3} Then print this W-2 and give it to them.`,
+      ];
+    case "ein_not_recorded":
+      return null;
+  }
+}
