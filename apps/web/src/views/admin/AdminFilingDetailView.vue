@@ -488,11 +488,11 @@ function warningOf(row: W2FiguresRow): string[] {
   if (isNotSent(row) || isForSupport(row) || givenOf(row)) return [];
   if (row.filedMismatch === "ein_not_recorded" && isRefused(row)) return [];
   const actions = actionsOf(row);
-  const refused = isRefused(row) ? "refused" : "unknown";
+  const otherwise = isRefused(row) ? "refused" : "unknown";
   return printWarning(row, {
     year: filing.value?.year ?? 0,
     einNotRecorded: einNotRecorded.value,
-    asFiled: actions?.canPrint ? "print" : refused,
+    asFiled: actions?.canPrint ? "print" : otherwise,
   });
 }
 /** The texts are long for a table cell. */

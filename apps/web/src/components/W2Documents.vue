@@ -15,6 +15,7 @@ import {
   COPY_D_IS_TODAYS,
   type GivenCopy,
   isCopyDOther,
+  MARK_GIVEN,
 } from "../lib/w2-as-filed-rows";
 import { onlyCopyHeld } from "../lib/w2-issues";
 import { ONLY_TO_COMPARE } from "../lib/w2-not-sent-rows";
@@ -46,7 +47,7 @@ const emit = defineEmits<{
 const id = computed(() => props.row.employeeId);
 const hasWarning = computed(() => !props.row.blocked && props.warning.length > 0);
 /** The warning then comes after the reason. */
-const isRefused = computed(() => props.actions !== undefined && !props.actions.canPrint);
+const isWarningAfter = computed(() => props.actions !== undefined && !props.actions.canPrint);
 const hasCopyD = computed(
   () => props.formAvailable && (!props.row.blocked || onlyCopyHeld(props.row)),
 );
@@ -85,7 +86,7 @@ const printHelpIds = computed(
   <span v-if="!formAvailable && !row.blocked" class="muted">—</span>
   <div v-else class="stack documents">
     <span v-if="row.blocked" class="muted small">On hold – see above</span>
-    <div v-if="hasWarning && !isRefused" :id="`w2-compare-${id}`" class="small print-warning">
+    <div v-if="hasWarning && !isWarningAfter" :id="`w2-compare-${id}`" class="small print-warning">
       <p v-for="text in warning" :key="text">{{ text }}</p>
     </div>
     <W2AsFiledActions
@@ -96,7 +97,7 @@ const printHelpIds = computed(
       :year="year"
       @open="(...task) => emit('open', ...task)"
     />
-    <div v-if="hasWarning && isRefused" :id="`w2-compare-${id}`" class="small print-warning">
+    <div v-if="hasWarning && isWarningAfter" :id="`w2-compare-${id}`" class="small print-warning">
       <p v-for="text in warning" :key="text">{{ text }}</p>
     </div>
     <W2GivenCopy
@@ -157,7 +158,7 @@ const printHelpIds = computed(
         <!-- PAY-206: only employees still owed the corrected copy on paper. -->
         <Button
           v-if="isOwedOnPaper"
-          label="Mark given on paper"
+          :label="MARK_GIVEN"
           :aria-label="`Mark ${row.legalName}'s corrected W-2 as given on paper`"
           icon="pi pi-check"
           size="small"

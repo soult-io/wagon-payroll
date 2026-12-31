@@ -5,6 +5,7 @@
  */
 
 import {
+  asFiledException,
   GIVE_COPIES,
   hasFiledTexts,
   hidesW2Totals,
@@ -151,10 +152,6 @@ function notToldText(year: number): string {
     : `Employees haven't been told their ${year} W-2s are ready. We'll email the employees who get their W-2 online once this is fixed.`;
 }
 
-/** PAY-317: a hold on the whole year doesn't touch the W-2s that were filed. */
-const AS_FILED_EXCEPTION =
-  "One exception: if Print W-2 as filed shows for someone below, you can give them that W-2 now. It uses the figures we recorded as filed, not today's.";
-
 /**
  * Banner when any W-2 of the year is blocked (the W-3, filing and notices are
  * held). Spec 24 (PAY-116) PR-4 (I4): the last sentence depends on whether
@@ -172,7 +169,9 @@ export function w2BlockedText(
   yearOnlyStates?: string,
   opts?: { filed?: boolean; dueDate: string; today: string; waitAll: boolean },
 ): string {
-  const exception = hasFiledTexts(year, opts?.filed ?? false) ? ` ${AS_FILED_EXCEPTION}` : "";
+  const exception = hasFiledTexts(year, opts?.filed ?? false)
+    ? ` ${asFiledException("Print W-2 as filed shows for someone below")}`
+    : "";
   if (yearOnlyStates !== undefined) {
     const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet.${exception} You'll find the details under "W-2s that need attention" below.`;
     const notice = notified

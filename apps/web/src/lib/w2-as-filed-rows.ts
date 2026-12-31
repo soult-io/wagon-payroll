@@ -11,6 +11,7 @@ import {
   daysUntil,
   type DuePhase,
   duePhase,
+  fileByText,
   type GivenAsFiledEntry,
   type GivenDiffersEntry,
   joinLabels,
@@ -146,7 +147,7 @@ export function givenAsFiledCopy(e: GivenAsFiledEntry): GivenCopy {
 }
 
 /** By when to act: the W-2's due date, or 30 days after our email failed if that is earlier. */
-export function bouncedBy(
+function bouncedBy(
   dueDate: string,
   failedOn: readonly (string | undefined)[],
   today: string,
@@ -165,13 +166,8 @@ export function bouncedBy(
   }[duePhase(daysUntil(by, today))];
 }
 
-function doThis(phase: DuePhase, dueDate: string): string {
-  return {
-    before: `Do this by ${longIsoDate(dueDate)}.`,
-    on: "Do this today.",
-    late: "Do this as soon as you can.",
-  }[phase];
-}
+const doThis = (phase: DuePhase, dueDate: string): string =>
+  `Do this ${fileByText(phase, dueDate)}.`;
 
 const CANT_RECORD = "We can't record that here yet, so this message stays.";
 const OLDER_W2 =

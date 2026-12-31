@@ -12,6 +12,7 @@ import {
   asFiledRefusalText,
   blankNumberState,
   type DuePhase,
+  fileByText,
   isAsFiledRefusal,
   longIsoDate,
   stateName,
@@ -263,15 +264,10 @@ export const readyTitle = (name: string): string => `${name}'s W-2 is ready to p
 export const READY_LEAD =
   "We haven't recorded it as given yet. You do that after you've handed it over or mailed it.";
 export function readySteps({ name, dueDate, phase }: PrintContext): string[] {
-  const give = {
-    before: `Give it to ${name} or mail it by ${longIsoDate(dueDate)}.`,
-    on: `Give it to ${name} or mail it today.`,
-    late: `Give it to ${name} or mail it as soon as you can.`,
-  }[phase];
   return [
     "Open the PDF and print every page.",
     "Compare the full Social Security number, EIN and state numbers with the W-2 you filed. If one is different, don't give it out. Contact support.",
-    give,
+    `Give it to ${name} or mail it ${fileByText(phase, dueDate)}.`,
     "Come back to this page and select Mark given on paper.",
   ];
 }

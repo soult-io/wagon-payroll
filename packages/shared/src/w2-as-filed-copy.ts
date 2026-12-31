@@ -109,3 +109,8 @@ export function asFiledRefusalLine(code: AsFiledRefusal, context: RefusalContext
   const { reason, next, ownCopies } = asFiledRefusalText(code, context);
   return `${reason} ${next}${ownCopies ? " If you don't have your own copy, contact support." : ""}`;
 }
+
+/** A hold on the whole year doesn't touch the W-2s that were filed. `when`: where the button shows. */
+export function asFiledException(when: string): string {
+  return `One exception: if ${when}, you can give them that W-2 now. It uses the figures we recorded as filed, not today's.`;
+}

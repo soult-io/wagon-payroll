@@ -14,6 +14,7 @@
 import {
   addressLine,
   electronicW2AccessThrough,
+  asFiledException,
   hasFiledTexts,
   joinLabels,
   longIsoDate,
@@ -1288,10 +1289,6 @@ function mustMatchFiling(d: W2HoldWarningData): boolean {
   return !d.waitAll && hasFiledTexts(d.taxYear, d.filed ?? false);
 }
 
-/** PAY-317: a hold on the whole year doesn't touch the W-2s that were filed. */
-const AS_FILED_EXCEPTION =
-  "One exception: if the W-2/W-3 page shows Print W-2 as filed for someone, you can give them that W-2 now. It uses the figures we recorded as filed, not today's.";
-
 /** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */
 function w2HoldSteps(d: W2HoldWarningData): string[] {
   const year = d.taxYear;
@@ -1307,7 +1304,9 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   if (asFiled) {
     steps.push(d.notified ? filedPrintText(d) : filedHeldText(d), ...filedW2Texts(d));
   } else if (d.waitAll) {
-    const exception = hasFiledTexts(year, d.filed ?? false) ? ` ${AS_FILED_EXCEPTION}` : "";
+    const exception = hasFiledTexts(year, d.filed ?? false)
+      ? ` ${asFiledException("the W-2/W-3 page shows Print W-2 as filed for someone")}`
+      : "";
     steps.push(
       `We don't mail paper W-2s. Contact support before you hand out any ${year} W-2s.${exception}`,
     );
