@@ -9,7 +9,7 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { emailOutbox } from "@payroll/db";
 import { EVENT_TYPE, w2NotSent as tplW2NotSent } from "@payroll/notifications";
-import { type AsFiledEntry, daysUntil } from "@payroll/shared";
+import { daysUntil, type W2NotSentEmployee } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { queueAdminEmail } from "../notify/admins.js";
@@ -56,10 +56,7 @@ async function mailedStages(
 }
 
 /** An employee the email names. */
-interface NamedEmployee extends NotSentEmployee {
-  /** PAY-317: whether their W-2 can be printed as it was filed, or why not. */
-  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state">;
-}
+type NamedEmployee = NotSentEmployee & Pick<W2NotSentEmployee, "asFiled">;
 
 /** Each with `asFiled`; `figures`: the W-2s that `notSent` comes from. */
 async function withAsFiled(

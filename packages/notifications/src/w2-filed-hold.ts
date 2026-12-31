@@ -72,7 +72,7 @@ function lateParts(d: W2HoldWarningData, { withLogin, noLogin }: Held): string[]
     : "If the W-2 then matches what you sent, we email them if their Delivery shows electronic; print the others' copies.";
   return [
     withLogin.length > 0
-      ? `${joinLabels(withLogin)} should already have a W-2. A W-2 on hold can't be printed, so fix the hold today. ${online}`
+      ? `${joinLabels(withLogin)} should already have a W-2. Print packet doesn't work for a W-2 on hold, so fix the hold today, or use Print W-2 as filed if the W-2/W-3 page shows it for them. ${online}`
       : "",
     noLoginText(
       noLogin,
@@ -95,7 +95,7 @@ function inTimeParts(d: W2HoldWarningData, { withLogin, noLogin }: Held): string
       (w2) =>
         `, so we won't email them. Fix the hold. If ${w2} then matches what you sent, print it and give or mail it by ${due}.`,
     ),
-    "A W-2 on hold can't be printed, so fix the hold first.",
+    "Print packet doesn't work for a W-2 on hold, so fix the hold first, or use Print W-2 as filed if the W-2/W-3 page shows it for them.",
     d.einNotRecorded
       ? ""
       : `If it's fixed only on ${due} and the W-2 matches what you sent, print it and give it to ${them} that day, even if their Delivery shows electronic.`,
@@ -132,9 +132,10 @@ export function filedHeldText(d: W2HoldWarningData): string {
 export function filedW2Texts(d: W2HoldWarningData): string[] {
   const phase = duePhase(d.daysLeft);
   const by = `by ${longIsoDate(d.dueDate)}`;
+  const give = { before: by, on: "today", late: "now" }[phase];
   const file = fileLeftOutW2Text(fileByText(phase, d.dueDate), "the other employees' W-2s");
   return [
-    `If the W-2 here is still on hold or doesn't match what you sent, don't print it. Give the employee ${GIVE_COPIES} to SSA ${{ before: by, on: "today", late: "now" }[phase]}. ${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`,
+    `If the W-2 here is still on hold or doesn't match what you sent, don't give it out. Look for Print W-2 as filed next to the employee's name on the W-2/W-3 page. If it's there, use it, and give or mail them that W-2 ${give}. If it isn't, follow what the page says for them. If it says nothing, give them ${GIVE_COPIES} to SSA ${give}. ${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`,
     `If you didn't send SSA a W-2 for an employee, check the W-2 here once it's off hold. ${file} Then print it and give it to them ${{ before: by, on: "today", late: "right away" }[phase]}. Also check any state or local wage and tax reports you filed for ${d.taxYear}. If this employee is missing there too, ask that agency how to add them.`,
   ];
 }
