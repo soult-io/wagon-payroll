@@ -20,6 +20,7 @@ import {
   docs,
   field,
   gate,
+  hasFocus,
   isOff,
   later,
   listWith,
@@ -192,6 +193,51 @@ describe("another window is open when the list comes", () => {
         body: expect.objectContaining({ revision: 8 }),
       }),
     ]);
+  });
+});
+
+describe("the second window is opened and cancelled before the list comes", () => {
+  const CASES = [
+    [
+      "print",
+      T.T1,
+      [],
+      T.T55,
+      async (p: Page) => {
+        await answerAll(p);
+        await pressIn(p, T.T47);
+      },
+    ],
+    [
+      "mark",
+      T.T3,
+      [A, B],
+      T.T68,
+      async (p: Page) => {
+        await typeDate(p, "2027-01-20");
+        await tick(p, T.T65(A.legalName));
+      },
+    ],
+  ] as const;
+  it.each(CASES)("%s: the focus stays on Ben's button", async (_n, label, printed, end, fill) => {
+    const list = gate();
+    const w = worldOf(printed);
+    const p = await show(pages, w);
+    await press(p, docs(p, A.legalName), label);
+    await fill(p);
+    w.slow.push({ list: listOf([A, B]), until: list.until });
+    await start(p, windowOf(p), end);
+    expect(windows(p)).toEqual([]);
+    await start(p, docs(p, B.legalName), label);
+    await start(p, windowOf(p), T.T46);
+    expect(windows(p)).toEqual([]);
+    const isOnBens = () =>
+      expect(hasFocus(p, buttons(docs(p, B.legalName), label)[0]), "the focus").toBe(true);
+    isOnBens();
+    list.open();
+    await p.settle();
+    expect(seen(cells(p, A.legalName).Delivery)).toContain(T.T8("15 Jan 2027"));
+    isOnBens();
   });
 });
 /** The two answers, while another request has no answer yet. */

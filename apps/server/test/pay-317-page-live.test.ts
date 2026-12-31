@@ -11,23 +11,34 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { SSN } from "./pay-222-harness.js";
+import { setPii, SSN, UNREADABLE } from "./pay-222-harness.js";
 import { digits, EIN_A } from "./pay-299-harness.js";
 import { filingId } from "./pay-299b-harness.js";
-import { addRuns, fileIt, goTo, JUNE, type Person, reset316, voidPay } from "./pay-316-harness.js";
+import {
+  addRuns,
+  fileIt,
+  give,
+  goTo,
+  JUNE,
+  type Person,
+  reset316,
+  voidPay,
+} from "./pay-316-harness.js";
 import { cells, FILING_PAGE, noteOf, tags } from "./pay-316-pr2-fixtures.js";
-import { type El, openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
+import { all, byTestId, type El, openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
 import {
   ann,
   boot317,
   type Env317,
   filedThen,
+  leaves,
+  linked,
   look,
   packetLook,
   pat,
   request,
 } from "./pay-317-harness.js";
-import { bounce, has, listsSay, receives, thenFiled } from "./pay-317-i-harness.js";
+import { bounce, has, lists, listsSay, receives, thenFiled } from "./pay-317-i-harness.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   answerAll,
@@ -215,6 +226,25 @@ describe("somebody who has a W-2", () => {
     expect(seen(c.Documents)).not.toMatch(/Print packet|Print corrected|Mark given/);
     expect(seen(c.Delivery)).toBe(delivery);
     expect(times(p.root, T.T118)).toBe(1);
+    private_(p);
+  });
+
+  it("downloaded, given as filed, left, and the W-2 here is on hold: the day she got the paper", async () => {
+    const e = await ann(env);
+    await give(env, e, "employee_download");
+    await thenFiled(env, e);
+    await leaves(env, e);
+    await linked(env, e, "by the routes");
+    await setPii(env, e.employeeId, { taxId: UNREADABLE });
+    const { formerEmployeeAccess } = (await lists(env)) as { formerEmployeeAccess: unknown[] };
+    expect(formerEmployeeAccess).toEqual([
+      expect.objectContaining({ employeeId: e.employeeId, paperHandedOn: null }),
+    ]);
+    const p = await open();
+    const former = byTestId(p.root, "w2-former-access");
+    const [item] = former ? all(former, (x) => x.props.role === "listitem") : [];
+    expect(seen(item)).toMatch(/Paper copy Handed January 15, 2027$/);
+    expect(buttons(item, "Mark handed on paper")).toEqual([]);
     private_(p);
   });
 

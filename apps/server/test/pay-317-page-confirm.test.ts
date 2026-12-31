@@ -8,7 +8,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DAY, today } from "./pay-316-pr2-fixtures.js";
+import { cells, DAY, today } from "./pay-316-pr2-fixtures.js";
 import { all, byTag, type El, openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
 import * as T from "./pay-317-page-copy.js";
 import {
@@ -38,6 +38,7 @@ import {
   onPaper,
   openPrint,
   posts,
+  press,
   pressIn,
   print,
   PRINT,
@@ -632,6 +633,44 @@ describe("while it works, and when it fails", () => {
 });
 
 describe("closing without a print", () => {
+  /** The same button is in Documents and under the name; one of them is hidden at each width. */
+  const PLACES = [
+    ["Documents", "Employee"],
+    ["Employee", "Documents"],
+  ] as const;
+  const KINDS = [
+    ["print", T.T1, {}],
+    ["mark", T.T3, print()],
+  ] as const;
+  const FOCUS = KINDS.flatMap(([kind, label, over]) =>
+    PLACES.map(([from, to]) => [kind, from, to, label, over] as const),
+  );
+  it.each(FOCUS)(
+    "%s, opened from %s, which is hidden meanwhile: the focus goes to the same button in %s",
+    async (_n, from, to, label, over) => {
+      const p = await show(pages, world(onPaper(PAT, over).list));
+      const row = cells(p, PAT);
+      const other = button(row[to], label);
+      await press(p, row[from], label);
+      (row[from] as El).style.display = "none";
+      await pressIn(p, T.T46);
+      expect(windows(p)).toEqual([]);
+      expect(hasFocus(p, other), "the focus").toBe(true);
+    },
+  );
+  it.each(KINDS)(
+    "%s, both are hidden: the focus goes to the list's heading",
+    async (_n, label, over) => {
+      const p = await show(pages, world(onPaper(PAT, over).list));
+      const row = cells(p, PAT);
+      await press(p, row.Documents, label);
+      for (const cell of [row.Documents, row.Employee]) (cell as El).style.display = "none";
+      await pressIn(p, T.T46);
+      expect(windows(p)).toEqual([]);
+      expect(seen(p.focused() ?? undefined)).toBe("Employee W-2s");
+    },
+  );
+
   it.each([
     ["Cancel", (p: Page) => pressIn(p, T.T46)],
     ["Escape", (p: Page) => dismiss(p)],

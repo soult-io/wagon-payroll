@@ -2,7 +2,7 @@
  * PAY-317, ruling F10 — an employee who is in an earlier record of the filing
  * and not in the latest one: nobody can tell which W-2 SSA has, so no new W-2
  * goes out by any route, the owner is sent to support, and the copy the
- * employee has stays theirs (contract section 14, D1 to D6; 2026 General
+ * employee has stays theirs (contract section 14, D1 to D8; 2026 General
  * Instructions for Forms W-2 and W-3, p. 27 and 28,
  * https://www.irs.gov/pub/irs-pdf/iw2w3.pdf).
  * Independent test author; contract, amounts and days in pay-317-harness.ts.
@@ -49,8 +49,8 @@ import {
   voidPay,
   withdraw,
 } from "./pay-316-harness.js";
-import { emailParts, noteText, ROW, type Situation, who } from "./pay-316-pr2-copy.js";
-import { cells, DAY, FILING_PAGE, noteOf, type Row, row } from "./pay-316-pr2-fixtures.js";
+import { emailParts, noteText, PAPER_TAG, ROW, type Situation, who } from "./pay-316-pr2-copy.js";
+import { cells, DAY, FILING_PAGE, noteOf, type Row, row, tags } from "./pay-316-pr2-fixtures.js";
 import { bodyOfMail, mailsOfA, send } from "./pay-316-pr2-harness.js";
 import {
   all,
@@ -289,6 +289,44 @@ describe("K. no W-2 now", () => {
 
 /** Her entry of the list of those whose W-2 may not be the filed one. */
 const CHANGED = { recordChanged: true };
+
+describe("K. she has the W-2 of revision 1, and nothing here can be compared with it", () => {
+  const NOW: [string, FxRun[], boolean][] = [
+    ["on hold", [MARCH], true],
+    ["no W-2 now", [], false],
+  ];
+  const CASES = NOW.flatMap(([now, runs, held]) =>
+    HOWS.map((how) => [now, how, runs, held] as const),
+  );
+  it.each(CASES)("%s, given %s: still listed for support", async (_n, how, runs, held) => {
+    const p = await ann(env);
+    await receives(env, p, how);
+    await leftOut(p, runs);
+    if (held) await setPii(env, p.employeeId, { taxId: UNREADABLE });
+    expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: how === HOWS[2] });
+    expect(await offered(env, p)).toBeUndefined();
+    expect(await notSent(env)).toEqual([]);
+    for (const act of [print, mark]) {
+      expect((await nothing(env, () => act(env, p))).statusCode).toBe(held ? 409 : 404);
+    }
+  });
+
+  it.each(["on paper", "online"] as How[])(
+    "the EIN as filed is not recorded, other pay, given %s: no corrected W-2 is owed",
+    async (how) => {
+      const p = await ann(env);
+      await receives(env, p, how);
+      await leftOut(p, BOTH, fileEinNotRecorded);
+      expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: false });
+      expect(await rowOf(env, p)).toMatchObject({
+        filedMismatch: "differs",
+        corrected: false,
+        correctionToFurnish: false,
+      });
+      await bothRefuse(env, p);
+    },
+  );
+});
 
 describe.each(HOWS)("K. she has the W-2 of revision 1, %s", (how: How) => {
   const has = async (again: readonly FxRun[]): Promise<Person> => {
@@ -713,14 +751,23 @@ describe("K. the page and the email", () => {
     );
   };
 
+  /** Checks says to wait; no tag or message about a W-2 that differs from the filed one. */
+  function onlyCheck(p: Page, name: string): void {
+    expect(tags(cells(p, name).Checks)).toEqual([[PAPER_TAG, "warn"]]);
+    expect(tags(cells(p, name).Delivery).map(([label]) => label)).not.toContain(T.T114);
+    for (const other of [T.T73, T.T114, T.T118, T.T120]) expect(seen(p.root)).not.toContain(other);
+  }
+
   interface Way {
     how: How;
+    make?: typeof pat;
     left?: true;
     bounced?: true;
     former?: true;
   }
   const WAYS: [string, Way][] = [
     ["on paper", { how: "on paper" }],
+    ["on paper, and gets W-2s on paper", { how: "on paper", make: pat }],
     ["online", { how: "online" }],
     ["online, and the notice bounced", { how: "online", bounced: true }],
     ["online, and she left", { how: "online", left: true, former: true }],
@@ -734,8 +781,8 @@ describe("K. the page and the email", () => {
   );
   it.each(GIVEN_WAYS)(
     "she was given one %s, %s: the reason and support in every place, and no copy to print or record",
-    async (_n, _pay, { how, left, bounced, former }, runs) => {
-      const e = await ann(env);
+    async (_n, _pay, { how, make = ann, left, bounced, former }, runs) => {
+      const e = await make(env);
       await receives(env, e, how);
       if (bounced && how === "online") await bounce(env, e);
       await leftOut(e, runs);
@@ -744,6 +791,7 @@ describe("K. the page and the email", () => {
       expect(noteOf(p)).toBeUndefined();
       onlySupport(docs(p, e.name), e.name);
       noButton(p, e.name);
+      onlyCheck(p, e.name);
       copiesAgree(p);
 
       expect(bouncedNote(p) !== undefined, "the bounced message").toBe(bounced === true);
@@ -753,6 +801,37 @@ describe("K. the page and the email", () => {
       noCopy([bouncedNote(p), formerItem(p, e.name)]);
     },
   );
+
+  /** Bounced and still here, left, and both. */
+  const APART = WAYS.filter(([, w]) => w.bounced || w.former);
+  const HELD_OR_GONE = [
+    ["on hold", [MARCH]],
+    ["no W-2 now", []],
+  ] as [string, FxRun[]][];
+  it.each(APART.flatMap(([name, way]) => HELD_OR_GONE.map((n) => [name, ...n, way] as const)))(
+    "she was given one %s, %s: the reason and support where she is named",
+    async (_n, _now, runs, { how, left, bounced, former }) => {
+      const e = await ann(env);
+      await receives(env, e, how);
+      if (bounced && how === "online") await bounce(env, e);
+      await leftOut(e, runs);
+      if (runs.length > 0) await setPii(env, e.employeeId, { taxId: UNREADABLE });
+      if (left) await leaves(env, e);
+      const p = await open();
+      if (bounced) onlySupport(bouncedNote(p), e.name);
+      if (former) onlySupport(formerItem(p, e.name), e.name);
+      noCopy([bouncedNote(p), formerItem(p, e.name)]);
+    },
+  );
+
+  it("the EIN as filed is not recorded, she was given one, other pay: the reason and support", async () => {
+    const e = await ann(env);
+    await receives(env, e, "on paper");
+    await leftOut(e, BOTH, fileEinNotRecorded);
+    const p = await open();
+    onlySupport(docs(p, e.name), e.name);
+    noButton(p, e.name);
+  });
 
   it("two notices bounced, one of them hers: each employee gets their own text", async () => {
     await goTo(env, 15);
@@ -785,5 +864,10 @@ describe("K. the page and the email", () => {
     onlySupport(docs(p, her.legalName), her.legalName);
     expect(seen(docs(p, lee.legalName))).toContain(T.T112(lee.legalName, when));
     expect(seen(p.root)).not.toContain(support(lee.legalName));
+    // The other one alone has the tags, and the message about Form W-2c.
+    expect(tags(cells(p, her.legalName).Checks)).toEqual([[PAPER_TAG, "warn"]]);
+    expect(tags(cells(p, lee.legalName).Checks)).toEqual([[T.T73, "warn"]]);
+    expect(seen(cells(p, her.legalName).Delivery)).not.toContain(T.T114);
+    expect(times(p.root, T.T118)).toBe(1);
   });
 });

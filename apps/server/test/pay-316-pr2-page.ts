@@ -64,6 +64,21 @@ export class El {
     this.onFocus(this);
   }
   scrollIntoView(): void {}
+  /** As in a browser: nothing is drawn of an element that is hidden, or is inside a hidden one. */
+  getClientRects(): object[] {
+    for (let e: El | null = this; e; e = e.parent) if (e.style.display === "none") return [];
+    return [{}];
+  }
+}
+
+/** The element with this id, also a hidden one, as `document` finds it. */
+function anyById(el: El, id: string): El | null {
+  if (el.props.id === id) return el;
+  for (const c of el.children) {
+    const found = anyById(c, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 /** Every element under `el`, itself first, in page order; nothing inside a hidden one. */
@@ -445,7 +460,7 @@ export async function openPages(): Promise<Pages> {
       }
     });
     vi.stubGlobal("document", {
-      getElementById: (id: string) => byId(root, id) ?? null,
+      getElementById: (id: string) => anyById(root, id),
       querySelector: (q: string) => (q.startsWith("#") ? (byId(root, q.slice(1)) ?? null) : null),
       get activeElement() {
         return focused;
