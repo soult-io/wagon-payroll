@@ -285,7 +285,7 @@ describe("ruling 73: an amount changes after the filing, and no name was called 
     ["no save", null, {}, "A"],
     ["a new name, not a mistake, before the filing", "N", { name: "changed" }, "N"],
   ] as [string, Label | null, Reasons, string][])(
-    "guard: %s: on paper the current figures as CORRECTED, online a download of them; no flag",
+    "guard: %s: on paper the current figures as CORRECTED, online a download of the copy they have; no flag",
     async (_n, to, reasons, box) => {
       const people = await filed(to, reasons);
       const [olga, pat] = people;
@@ -299,7 +299,8 @@ describe("ruling 73: an amount changes after the filing, and no name was called 
       expect((await markGiven(pat)).statusCode).toBe(200);
       expect(await row(pat)).toEqual(SETTLED);
       expect((await pdf(env, myW2(), olga.session as never)).statusCode).toBe(200);
-      expect(await prints(env, "download", olga)).toBe(`${box} CORRECTED`);
+      // PAY-316 V1: the copy posted on the 6th, as it was, also when the name is another one now.
+      expect(await prints(env, "download", olga)).toBe("old A");
     },
   );
 });

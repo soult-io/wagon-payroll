@@ -137,7 +137,9 @@ describe("New York left blank, and one other defect: still on hold", () => {
         [w3Url(), env.admin],
       ] as const;
       const answers = () => Promise.all(urls.map(([url, headers]) => pdf(env, url, headers)));
-      expect((await answers()).map((r) => r.statusCode)).toEqual([200, 200, 200, 200]);
+      // PAY-316 V3 and rule F: the EIN as filed isn't recorded, so no first download and no packet.
+      const before = ein === "other" ? [409, 200, 409, 200] : [200, 200, 200, 200];
+      expect((await answers()).map((r) => r.statusCode)).toEqual(before);
 
       await defect(olga.employeeId);
       const row = await rowOf(env, 2026, olga.employeeId);

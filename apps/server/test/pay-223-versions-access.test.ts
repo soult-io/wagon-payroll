@@ -59,7 +59,6 @@ import {
   insertRawFurnishing,
   insertRunWithEntries,
   lateRun,
-  markedOf,
   markedPages,
   moveTo,
   mustSignIn,
@@ -114,7 +113,6 @@ const HA: Frozen = {
   stateLines: [],
   localLines: [],
 };
-const HC: Frozen = { ...HA, box3Cents: 18_500_000 };
 
 describe("T4 (SME N2): after the W-2/W-3 is filed, a tax_config edit changes box 3 and nothing is posted — the posted Original stays reachable", () => {
   let env: Env;
@@ -195,7 +193,7 @@ describe("T4 (SME N2): after the W-2/W-3 is filed, a tax_config edit changes box
     });
   });
 
-  it("active employee who withdrew: version 1 listed and = the Original; the main download is unchanged (D-7: the current figures, CORRECTED)", async () => {
+  it("active employee who withdrew: version 1 listed and = the Original; the main download is the Original too, unmarked", async () => {
     const versions = await myVersions(env, e.Wren!);
     const v1 = await versionPdf(env, e.Wren!, 2026, 1);
     await relogin(env, e.Wren!);
@@ -207,12 +205,14 @@ describe("T4 (SME N2): after the W-2/W-3 is filed, a tax_config edit changes box
           version: 1,
           kind: "original",
           postedOn: "2027-01-04",
-          current: false,
+          // PAY-316 V1: current = the copy their download shows, and that is this one.
+          current: true,
           downloadable: true,
         },
       ],
       v1: { pages: expPacket(who, HA, {}), marked: [] },
-      main: { pages: expPacket(who, HC, {}), marked: markedOf(1) },
+      // PAY-316 V1: the W-2 of now differs from the filing, so they get the copy they were posted.
+      main: { pages: expPacket(who, HA, {}), marked: [] },
     });
   });
 });

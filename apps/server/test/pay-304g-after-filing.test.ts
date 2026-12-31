@@ -279,7 +279,7 @@ describe.each(CASES)("ruling 79: %s", (_c, { asFiled, steps }) => {
 });
 
 describe("ruling 73: after the filing date a new name, not a mistake, then an amount changes", () => {
-  it("guard: as before: no flag; on paper the current figures as CORRECTED", async () => {
+  it("guard: as before: no flag; on paper the current figures as CORRECTED, online the copy they have", async () => {
     const people = await haveA();
     const [olga, pia] = people;
     await goTo(env, day(10));
@@ -291,7 +291,8 @@ describe("ruling 73: after the filing date a new name, not a mistake, then an am
     for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, AMOUNT]);
     expect(await prints(env, "packet", pia)).toBe("A CORRECTED");
     expect((await mark(pia)).statusCode).toBe(200);
-    expect(await prints(env, "download", olga)).toBe("A CORRECTED");
+    // PAY-316 V1: her own download is the copy posted before the filing.
+    expect(await prints(env, "download", olga)).toBe("old A");
   });
 });
 

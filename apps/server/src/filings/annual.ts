@@ -88,24 +88,30 @@ import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import {
+  copyFormCount,
   copyHash,
   countedRows,
   differsInEinOrBlanks,
   differsOnlyInEin,
   type EinMark,
   type FurnishingRow,
-  filedCopyCheck,
+  electronicNotGiven,
+  filedMismatches,
+  filedYearOf,
   furnishCurrent,
   furnishingRows,
   furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
+  hasCopyWithNewEin,
   hashVersionFor,
   type InForceCopy,
   isCorrected,
   latestGivenCopies,
+  onlineAfterFiling,
   type W2HashFigures,
   w2FiguresHash,
+  wasGiven,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
@@ -2010,17 +2016,6 @@ interface YearRun {
 }
 
 /**
- * The employee was given the year's W-2, so no first notice is due. PAY-295
- * (federal SME B1): on the electronic channel only a posting with its notice
- * or a paper copy handed over counts; an opened print packet, a download
- * without a notice and a backfill row prove neither.
- */
-function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: boolean): boolean {
-  if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
-  return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
-}
-
-/**
  * PAY-295: which legal notice a year run owes an electronic recipient whose
  * W-2 is ready. "ready": w2_available. An earlier copy with other figures
  * makes it a corrected W-2: in an open year the daily reconcile sends that
@@ -2028,7 +2023,8 @@ function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: bool
  * so the run sends this one ("changed"). Once the year is filed, a W-2 that
  * differs from the filing goes to nobody ("skipped", not "held": it may never
  * match again, so it must not keep the year un-notified; waitingOnline still
- * looks at it daily). A late consent (`run` null) is always "ready".
+ * looks at it daily). PAY-316: the same goes for a late consent (`run` null),
+ * except for a copy they have with a corrected EIN (hasCopyWithNewEin).
  */
 async function legalNoticeKind(
   tx: Db,
@@ -2037,13 +2033,17 @@ async function legalNoticeKind(
   rows: readonly FurnishingRow[],
   run: YearRun | null,
 ): Promise<"ready" | "changed" | "skipped"> {
-  if (run === null || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
-  const filed = await filedCopyCheck(tx, year, figures);
-  if (filed === "differs") return "skipped";
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
+  const filed = await filedYearOf(tx, year);
+  const differs = filed !== null && (await filedMismatches(tx, filed, [figures])).size > 0;
+  if (run === null) {
+    const postable = !differs || (await hasCopyWithNewEin(tx, year, figures, rows));
+    return postable ? "ready" : "skipped";
+  }
+  if (differs) return "skipped";
   const hash = copyHash(figures.employeeId, year, figures);
   if (!isCorrected(countedRows(rows, figures), hash, hashVersionFor(year))) return "ready";
-  const owed =
-    filed === "matches" && !wasGiven(rows, year, true) && !pastLastNotice(year, run.today);
+  const owed = filed !== null && !wasGiven(rows, year, true) && !pastLastNotice(year, run.today);
   return owed ? "changed" : "skipped";
 }
 
@@ -2070,7 +2070,7 @@ function pastLastNotice(year: number, today: string): boolean {
 }
 
 /** The W-2 is not on hold: readable, no block, and any copy in force passes its check. */
-function canBeGiven(f: W2Figures): f is ReadableW2Figures {
+export function canBeGiven(f: W2Figures): f is ReadableW2Figures {
   return f.box1Cents !== null && !isW2Blocked(f) && !f.inForce?.unverified;
 }
 
@@ -2360,7 +2360,10 @@ export async function myW2FormCount(
   if (!hasTemplate(year, "fw2")) return null;
   try {
     const figures = await employeeW2Figures(db, employeeId, year);
-    return canBeGiven(figures) ? figures.formCount : null;
+    if (!canBeGiven(figures)) return null;
+    const online = await onlineAfterFiling(db, year, figures);
+    if (online === "refused") return null;
+    return online === "now" ? figures.formCount : await copyFormCount(db, online);
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||
@@ -2387,11 +2390,8 @@ async function waitingOnline(
 ): Promise<NoticeRecipient[]> {
   if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || pastLastNotice(year, today)) return [];
   const ids = recipients.map((r) => r.employeeId);
-  const electronic = await electronicW2Channel(db, ids, year);
-  const rows = await furnishingRowsByEmployee(db, [...electronic], year);
-  return recipients.filter(
-    ({ employeeId: id }) => electronic.has(id) && !wasGiven(rows.get(id) ?? [], year, true),
-  );
+  const waiting = new Set(await electronicNotGiven(db, ids, year));
+  return recipients.filter((r) => waiting.has(r.employeeId));
 }
 
 /** Who a run of the year is for, and how it treats them; no recipients in a notified year: nothing to do. */

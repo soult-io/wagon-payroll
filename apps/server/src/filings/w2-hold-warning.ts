@@ -7,7 +7,7 @@
  */
 
 import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
-import { employees, payrollRuns, w2Furnishings } from "@payroll/db";
+import { employees, payrollRuns } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifications";
 import {
@@ -17,6 +17,7 @@ import {
   keptKey,
   keptKeys,
   missingTaxConfigText,
+  type StateNumberGiven,
   stateIdHolds,
   stateName,
   w2IssueText,
@@ -34,7 +35,13 @@ import {
   w2FiguresWithYearIssues,
 } from "./annual.js";
 import { AnnualFiguresDefectError, type W2Issue, type W2IssueCode } from "./w2-boxes.js";
-import { type GivenW2, showsStateNumber } from "./w2-furnish-core.js";
+import { electronicW2Channel } from "./w2-consent.js";
+import {
+  furnishingRowsByEmployee,
+  type GivenW2,
+  showsStateNumber,
+  wasGiven,
+} from "./w2-furnish-core.js";
 import { w2w3Filed } from "./w2-furnish.js";
 import { givenCopiesOf, stateNumbersGiven } from "./w2-state-release.js";
 import { statesEverReleased } from "./w2-state-release-core.js";
@@ -62,7 +69,7 @@ export interface W2HoldStatus {
     legalName: string;
     issues: { code: W2IssueCode; state?: string }[];
   }[];
-  /** W-2 employees paid in the year who have no W-2 furnishing on record. */
+  /** W-2 employees paid in the year who were not given its W-2. */
   owed: number;
   /** The year's "your W-2 is ready" email already went out. */
   notified: boolean;
@@ -89,7 +96,7 @@ export function w2TargetDate(year: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Ids of the W-2 employees paid in the year without any furnishing row for it. */
+/** Ids of the W-2 employees paid in the year who were not given its W-2 (wasGiven). */
 async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
   const paid = await db
     .selectDistinct({ id: payrollRuns.employeeId })
@@ -103,13 +110,10 @@ async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
         lte(payrollRuns.payDate, `${year}-12-31`),
       ),
     );
-  const furnished = await db
-    .selectDistinct({ id: w2Furnishings.employeeId })
-    .from(w2Furnishings)
-    .where(eq(w2Furnishings.taxYear, year));
-  const owed = new Set(paid.map((r) => r.id));
-  for (const { id } of furnished) owed.delete(id);
-  return owed;
+  const ids = paid.map((r) => r.id);
+  const rows = await furnishingRowsByEmployee(db, ids, year);
+  const electronic = await electronicW2Channel(db, ids, year);
+  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], year, electronic.has(id))));
 }
 
 /**
@@ -206,6 +210,8 @@ interface HoldDetails {
   loginIds: Set<number>;
   /** Any W-2 of the year is on hold, owed or not. */
   anyHeld: boolean;
+  /** The state numbers that held employees have on a given copy. */
+  numbersGiven: StateNumberGiven[];
   missing: MissingNumber[];
 }
 
@@ -230,6 +236,7 @@ async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
       held.map((f) => f.employeeId),
     ),
     anyHeld: reasons.length > 0 || figures.some(isW2Blocked),
+    numbersGiven: stateNumbersGiven(year, held, await givenCopiesOf(db, year, held)),
     missing,
   };
 }
@@ -261,15 +268,18 @@ export async function w2HoldStatus(db: Db, year: number): Promise<W2HoldStatus |
 }
 
 /** The held W-2s of the email that can go out without a state's number, by state (names). */
-function releaseOffers(employees: W2HoldStatus["employees"]) {
+function releaseOffers(
+  employees: W2HoldStatus["employees"],
+  numbersGiven: readonly StateNumberGiven[],
+) {
   const nameOf = new Map(employees.map((e) => [e.employeeId, e.legalName]));
   const names = (ids: readonly number[]) => ids.map((id) => nameOf.get(id) ?? "");
   const rows = employees.map((e) => ({
     employeeId: e.employeeId,
     issues: e.issues.map((i) => ({ ...i, severity: "block" })),
   }));
-  // None of them has a W-2 on record, so none keeps a given one.
-  return stateIdHolds(rows, []).map((h) => ({
+  // An electronic employee can have a print that shows the number: that copy stays, as on the page.
+  return stateIdHolds(rows, numbersGiven).map((h) => ({
     state: stateName(h.state),
     ready: names(h.ready),
     waiting: names(h.waiting),
@@ -306,7 +316,7 @@ export async function sendW2HoldWarnings(
   const details = await holdDetails(db, year);
   if (details === null) return { sent: 0 };
 
-  const { status, waitAll, loginIds, anyHeld, missing } = details;
+  const { status, waitAll, loginIds, anyHeld, numbersGiven, missing } = details;
   const held = status?.employees ?? [];
   const filed = await w2w3Filed(db, year);
   const targetDate = w2TargetDate(year);
@@ -324,7 +334,7 @@ export async function sendW2HoldWarnings(
       reasons: issues.map((i) => w2IssueText(i, { legalName, year, filed })),
       hasLogin: loginIds.has(employeeId),
     })),
-    offers: releaseOffers(held),
+    offers: releaseOffers(held, numbersGiven),
     missing: missing.map((m) => ({ ...m, state: stateName(m.state) })),
     filed,
     anyHeld,
