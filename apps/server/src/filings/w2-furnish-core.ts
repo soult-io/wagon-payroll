@@ -821,12 +821,12 @@ function matchesFiled(
 }
 
 /** The states whose box 15 number is blank on these figures. */
-function blankStates(f: W2HashFigures): Set<string> {
+export function blankStates(f: W2HashFigures): Set<string> {
   return new Set(f.stateLines.filter((l) => l.stateIdSource === null).map((l) => l.state));
 }
 
 /** The two are the same apart from box c and the numbers of `states`. */
-function sameButEmployer(
+export function sameButEmployer(
   employeeId: number,
   taxYear: number,
   a: W2HashFigures,
@@ -1085,6 +1085,138 @@ export function isInHand(r: { method: string }): boolean {
   return r.method === "paper_handed" || ONLINE_METHODS.has(r.method);
 }
 
+// ---------------------------------------------------------------------------
+// PAY-317: the ordinary print packet and "given on paper"
+// ---------------------------------------------------------------------------
+
+type OrdinaryOutcome = "ok" | "w2_not_as_filed" | "w2_not_ready";
+
+/** What the print packet and "given on paper" do for an employee. */
+export interface OrdinaryCopy {
+  print: OrdinaryOutcome;
+  mark: OrdinaryOutcome;
+  /** The packet has the figures of the last copy they got. */
+  isHeld: boolean;
+}
+
+type Ordinary = Pick<OrdinaryCopy, "print" | "mark">;
+
+const both = (outcome: OrdinaryOutcome): Ordinary => ({ print: outcome, mark: outcome });
+
+/** An employee who was given no W-2 of the filed year yet. */
+function firstCopyRule(mismatch: FiledMismatch | undefined, electronic: boolean): Ordinary {
+  if (mismatch === undefined || !electronic) return both("ok");
+  // One who was left out of the filing: the owner prints it to file it.
+  if (mismatch === "not_in_filing") return { print: "ok", mark: "w2_not_as_filed" };
+  return both("w2_not_as_filed");
+}
+
+/**
+ * The employees whose next copy (the one in force, else the W-2 of now) has the
+ * filed figures. Left out: box c, a state number that is blank on either of the
+ * two (state corrections don't go to SSA), and the EIN when nobody recorded
+ * which one was filed.
+ */
+export async function withFiledFigures(
+  db: Pick<Db, "select">,
+  filed: FiledYear,
+  figures: readonly (CopyFigures & { employeeId: number })[],
+): Promise<Set<number>> {
+  const { taxYear, revision } = filed;
+  const withCopy = figures.filter((f) => f.inForce).map((f) => f.employeeId);
+  const frozen = await frozenOfYear(db, taxYear, withCopy);
+  const view = (f: W2HashFigures) => (filed.einNotRecorded ? { ...f, einDigest: null } : f);
+  const matches = (f: CopyFigures & { employeeId: number }) => {
+    const asFiled = revision.figures.get(f.employeeId);
+    const next = postedFigures(taxYear, f, frozen);
+    if (!asFiled || !next) return false;
+    const blank = new Set([...blankStates(asFiled), ...blankStates(next)]);
+    return sameButEmployer(f.employeeId, taxYear, view(next), view(asFiled), blank);
+  };
+  return new Set(figures.filter(matches).map((f) => f.employeeId));
+}
+
+/** What one filed year (from 2026) says about each employee's next copy. */
+interface FiledRules {
+  filed: FiledYear;
+  mismatches: ReadonlyMap<number, FiledMismatch>;
+  electronic: ReadonlySet<number>;
+  asFiled: ReadonlySet<number>;
+}
+
+/**
+ * Whoever has a W-2 of a filed year gets no new one that differs from the
+ * filing: such an error takes a Form W-2c. They still get the copy they have
+ * again, the filed figures, a correction owed for box c, and, when SSA has no
+ * W-2 of theirs yet, the W-2 of now.
+ */
+function filedRule(
+  { filed, mismatches, electronic, asFiled }: FiledRules,
+  f: CopyFigures & { employeeId: number },
+  given: { rows: readonly FurnishingRow[]; isHeld: boolean; owed: boolean },
+): Ordinary {
+  const { employeeId, inForce } = f;
+  if (inForce?.asFiled) {
+    const changed = recordChanged(filed, { employeeId, boxesHash: inForce.boxesHash });
+    return { print: changed ? "w2_not_as_filed" : "ok", mark: "w2_not_as_filed" };
+  }
+  const mismatch = mismatches.get(employeeId);
+  if (!isDelivered(given.rows)) return firstCopyRule(mismatch, electronic.has(employeeId));
+  const allowed =
+    given.owed || mismatch === "not_in_filing" || given.isHeld || asFiled.has(employeeId);
+  return both(allowed ? "ok" : "w2_not_as_filed");
+}
+
+/**
+ * The one decision for the routes and the owner's list. Readable W-2s only, of
+ * every year. `corrections`: filedEmployerCorrections; while one is "blocked" or
+ * "ein_not_recorded", recordFurnishing makes no W-2 at all.
+ */
+export async function ordinaryCopies(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  figures: readonly (CopyFigures & { employeeId: number })[],
+  rows: ReadonlyMap<number, readonly FurnishingRow[]>,
+  corrections: ReadonlyMap<number, EmployerCorrection>,
+): Promise<Map<number, OrdinaryCopy>> {
+  const filed = taxYear < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, taxYear);
+  const ids = figures.map((f) => f.employeeId);
+  const rules = filed && {
+    filed,
+    mismatches: await filedMismatches(db, filed, figures),
+    electronic: await electronicW2Channel(db, ids, taxYear),
+    asFiled: await withFiledFigures(db, filed, figures),
+  };
+  const out = new Map<number, OrdinaryCopy>();
+  for (const f of figures) {
+    const own = rows.get(f.employeeId) ?? [];
+    const held = latestRow(own.filter(isInHand));
+    const next = copyHash(f.employeeId, taxYear, f);
+    const isHeld = held !== null && sameFigures(held, next, hashVersionFor(taxYear));
+    const correction = corrections.get(f.employeeId);
+    const given = { rows: own, isHeld, owed: correction === "owed" };
+    const rule = rules ? filedRule(rules, f, given) : both("ok");
+    const isStopped = correction === "blocked" || correction === "ein_not_recorded";
+    out.set(f.employeeId, { ...outcomeOf(f, own, rule, isStopped), isHeld });
+  }
+  return out;
+}
+
+/** `rule`, unless the copy can't be read or no W-2 may be made for box c. */
+function outcomeOf(
+  f: CopyFigures,
+  rows: readonly FurnishingRow[],
+  rule: Ordinary,
+  isStopped: boolean,
+): Ordinary {
+  if (f.inForce?.unverified) return both("w2_not_ready");
+  if (!isStopped) return rule;
+  // A first copy is compared with the filing before anything is recorded.
+  const stop = (o: OrdinaryOutcome) =>
+    o === "w2_not_as_filed" && !isDelivered(rows) ? o : "w2_not_ready";
+  return { print: stop(rule.print), mark: stop(rule.mark) };
+}
+
 /**
  * PAY-316 (federal SME R13): what the employee gets online once their W-2 of now
  * doesn't match the filing. "now": it matches, or the rule doesn't apply. A row:
@@ -1213,7 +1345,7 @@ export function withGivenEmployer<F extends W2HashFigures>(given: GivenW2, curre
 }
 
 /** The frozen figures of the year's given W-2s, every version. */
-async function frozenOfYear(
+export async function frozenOfYear(
   db: Pick<Db, "select">,
   taxYear: number,
   employeeIds: readonly number[],
@@ -1235,10 +1367,10 @@ async function frozenOfYear(
     );
 }
 
-type FrozenRow = GivenRow & { employeeId: number };
+export type FrozenRow = GivenRow & { employeeId: number };
 
 /** The proven figures of a given copy; null when they were not frozen or fail their hash. */
-function frozenOf(
+export function frozenOf(
   taxYear: number,
   { employeeId, boxesHash }: Pick<FrozenRow, "employeeId" | "boxesHash">,
   frozen: readonly FrozenRow[],

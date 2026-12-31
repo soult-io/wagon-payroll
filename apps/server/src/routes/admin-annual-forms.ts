@@ -70,6 +70,7 @@ import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/sh
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import { givenW2View } from "../filings/w2-given-view.js";
 import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
@@ -272,6 +273,16 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
     const compared = { figures, yearIssues };
     const asFiled = await filedYearView({ db, config }, q.data.year, compared);
+    // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
+    const given = await givenW2View(db, q.data.year, figures);
+    const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
+    // PAY-217 step (b): former employees who can still get this W-2 online.
+    const former = await formerEmployeeW2Access(
+      { db, config },
+      q.data.year,
+      figures,
+      localDate((deps.clock ?? (() => new Date()))(), config.appTz),
+    );
     return {
       year: q.data.year,
       available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
@@ -305,14 +316,15 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
       reconsentNeeded: outdated.size,
       contactReady: (await readW2Contact(db)).ready,
       // PAY-208 ((j)(5)(ii)): consented notices of the year that bounced.
-      undeliveredNotices: await undeliveredW2Notices(db, q.data.year, config.appTz),
-      // PAY-217 step (b): former employees who can still get this W-2 online.
-      formerEmployeeAccess: await formerEmployeeW2Access(
-        { db, config },
-        q.data.year,
-        figures,
-        localDate((deps.clock ?? (() => new Date()))(), config.appTz),
-      ),
+      undeliveredNotices: undelivered.map((u) => ({
+        ...u,
+        canPrint: given.canPrint(u.employeeId),
+      })),
+      formerEmployeeAccess: former.map((f) => ({
+        ...f,
+        canMarkPaper: given.canMarkPaper(f.employeeId),
+      })),
+      givenDiffers: given.givenDiffers,
     };
   });
 
