@@ -80,6 +80,7 @@ import {
   recordFurnishing,
   showsStateNumber,
   w2FiguresHash,
+  isDelivered,
 } from "./w2-furnish-core.js";
 import {
   type AsFiledLink,
@@ -498,9 +499,9 @@ function viewOf(
 }
 
 /**
- * PAY-317: their W-2 of now differs from the filing and isn't printed, so no
- * corrected copy is made of it, whatever they have. Not when the EIN as filed isn't recorded: then
- * nobody can say that it differs.
+ * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
+ * corrected copy is made of it. When the EIN as filed isn't recorded, only for
+ * somebody without a W-2: whoever has one is sent to support for it.
  */
 async function differentFromFiled(
   db: Pick<Db, "select">,
@@ -509,10 +510,17 @@ async function differentFromFiled(
   rows: ReadonlyMap<number, readonly FurnishingRow[]>,
   corrections: ReadonlyMap<number, EmployerCorrection>,
 ): Promise<Set<number>> {
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || (await einNotRecorded(db, year))) return new Set();
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return new Set();
+  const isEinUnknown = await einNotRecorded(db, year);
   const copies = await ordinaryCopies(db, year, figures, rows, corrections);
   const ids = figures.map((f) => f.employeeId);
-  return new Set(ids.filter((id) => copies.get(id)?.print === "w2_not_as_filed"));
+  return new Set(
+    ids.filter(
+      (id) =>
+        copies.get(id)?.print === "w2_not_as_filed" &&
+        !(isEinUnknown && isDelivered(rows.get(id) ?? [])),
+    ),
+  );
 }
 
 /** R8: furnishing fields for every W-2 of the year, by employee. */

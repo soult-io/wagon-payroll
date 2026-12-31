@@ -117,6 +117,8 @@ export interface AsFiledEntry {
   reason?: AsFiledRefusal;
   /** Only with "w2_state_number_not_stored". */
   state?: string;
+  /** Only when canPrint is false: the ordinary print packet is open for them. */
+  ordinary?: true;
   /** Only when canPrint is true, like `ask`. */
   corrected?: boolean;
   ask?: string[];

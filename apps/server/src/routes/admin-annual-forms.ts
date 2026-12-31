@@ -330,7 +330,9 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
         canMarkPaper: given.canMarkPaper(f.employeeId),
       })),
       givenDiffers: given.givenDiffers,
-      asFiled,
+      asFiled: asFiled.map((e) =>
+        !e.canPrint && given.canPrint(e.employeeId) ? { ...e, ordinary: true } : e,
+      ),
       givenAsFiled,
     };
   });

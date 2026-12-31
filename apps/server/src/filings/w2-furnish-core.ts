@@ -1112,16 +1112,24 @@ type Ordinary = Pick<OrdinaryCopy, "print" | "mark">;
 
 const both = (outcome: OrdinaryOutcome): Ordinary => ({ print: outcome, mark: outcome });
 
-/** An employee who was given no W-2 of the filed year yet. */
-function firstCopyRule(mismatch: FiledMismatch | undefined, electronic: boolean): Ordinary {
-  if (mismatch === undefined) return both("ok");
-  if (mismatch === "differs") return both("w2_not_as_filed");
-  if (!electronic) return both("ok");
-  // One who was left out of the filing: the owner prints it to file it.
-  return {
-    print: mismatch === "not_in_filing" ? "ok" : "w2_not_as_filed",
-    mark: "w2_not_as_filed",
-  };
+/** An employee who was given no W-2 of the filed year yet. `hasFiledFigures`: withFiledFigures. */
+function firstCopyRule(
+  mismatch: FiledMismatch | undefined,
+  electronic: boolean,
+  hasFiledFigures: boolean,
+): Ordinary {
+  switch (mismatch) {
+    case undefined:
+      return both("ok");
+    case "differs":
+      return both("w2_not_as_filed");
+    case "not_in_filing":
+      // The owner prints it to file it.
+      return { print: "ok", mark: electronic ? "w2_not_as_filed" : "ok" };
+    case "ein_not_recorded":
+      // Nobody can compare the EIN, but other amounts are never the filed ones.
+      return both(!electronic && hasFiledFigures ? "ok" : "w2_not_as_filed");
+  }
 }
 
 /**
@@ -1174,7 +1182,9 @@ function filedRule(
     return { print: changed ? "w2_not_as_filed" : "ok", mark: "w2_not_as_filed" };
   }
   const mismatch = mismatches.get(employeeId);
-  if (!isDelivered(given.rows)) return firstCopyRule(mismatch, electronic.has(employeeId));
+  if (!isDelivered(given.rows)) {
+    return firstCopyRule(mismatch, electronic.has(employeeId), asFiled.has(employeeId));
+  }
   const allowed =
     given.owed || mismatch === "not_in_filing" || given.isHeld || asFiled.has(employeeId);
   return both(allowed ? "ok" : "w2_not_as_filed");
