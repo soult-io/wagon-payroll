@@ -140,12 +140,13 @@ async function givenTo(
   names: ReadonlyMap<number, string>,
   figures: readonly W2Figures[],
 ): Promise<GivenAsFiledEntry[]> {
-  const given = linksInForce(filing.links, filing.furnished);
+  // A record that can't be used proves nothing: that W-2 is on hold, and its row says so.
+  const inForce = linksInForce(filing.links, filing.furnished);
+  const given = new Map([...inForce].filter(([, link]) => !link.unverified));
   if (given.size === 0) return [];
   const same = await stillSame(db, filing.filed, given, figures);
   const withW2 = new Set(figures.map((f) => f.employeeId));
   return [...given.values()]
-    .filter((link) => link.handedOn !== "")
     .map((link) => ({
       employeeId: link.employeeId,
       legalName: names.get(link.employeeId) ?? "",

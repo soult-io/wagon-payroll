@@ -39,7 +39,11 @@ export interface CopyContext {
   changes: readonly IdentityChange[];
 }
 
-/** For the employees of `copies`, whose name and SSN are followed from their first copy on. */
+/**
+ * For the employees of `copies`. Their name and SSN are followed from their first
+ * copy or the filing day on, whichever is earlier: a copy from after the filing
+ * already shows what changed in between.
+ */
 export async function copyContext(
   db: Pick<Db, "select">,
   year: number,
@@ -48,13 +52,15 @@ export async function copyContext(
   copies: readonly FurnishingRow[],
 ): Promise<CopyContext> {
   const ids = [...new Set(copies.map((c) => c.employeeId))];
-  const first = Math.min(...copies.map((c) => c.furnishedAt.getTime()));
+  // A later local day is always past this instant, in every time zone.
+  const filingDay = Date.parse(`${filedOn}T00:00:00Z`);
+  const from = Math.min(filingDay, ...copies.map((c) => c.furnishedAt.getTime()));
   return {
     year,
     filedOn,
     employer,
     frozen: await frozenOfYear(db, year, ids),
-    changes: ids.length === 0 ? [] : await identityChanges(db, ids, new Date(first)),
+    changes: ids.length === 0 ? [] : await identityChanges(db, ids, new Date(from)),
   };
 }
 

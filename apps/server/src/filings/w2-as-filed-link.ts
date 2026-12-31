@@ -17,7 +17,7 @@ import { auditEvents, taxFilings, w2FiledFigures } from "@payroll/db";
 import { W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { asAddress, type Employer } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
-import { appTz, isIsoDate, localDate } from "../payroll/run-dates.js";
+import { isIsoDate, localDate } from "../payroll/run-dates.js";
 import { errorClass } from "./shared.js";
 import {
   type FurnishingRow,
@@ -41,7 +41,7 @@ export interface AsFiledLink {
   printId: number;
   boxesHash: string;
   corrected: boolean;
-  /** ISO date; "" only when it is unverified and there is no copy. */
+  /** ISO dates; "" when it is unverified. */
   handedOn: string;
   addressAsOf: string;
   /** Box c the owner confirmed; absent = the year's box c as filed. */
@@ -289,7 +289,6 @@ function linkOf(given: Given, c: Copies): AsFiledLink {
 /** A record that can't be used: it holds the last copy they got. */
 function heldLink({ employeeId, taxYear, rows }: Copies): AsFiledLink {
   const last = latestRow(rows.filter(isInHand));
-  const day = last ? localDate(last.furnishedAt, appTz()) : "";
   return {
     employeeId,
     taxYear,
@@ -298,8 +297,8 @@ function heldLink({ employeeId, taxYear, rows }: Copies): AsFiledLink {
     printId: 0,
     boxesHash: last?.boxesHash ?? "",
     corrected: last?.corrected ?? false,
-    handedOn: day,
-    addressAsOf: day,
+    handedOn: "",
+    addressAsOf: "",
     unverified: true,
   };
 }
