@@ -135,7 +135,16 @@ export async function w2EmployeeAddressAt(
   year: number,
   key: string,
 ): Promise<AddressPayload | null> {
-  const asOf = `${year}-12-31`;
+  return w2AddressOn(db, employeeId, `${year}-12-31`, key);
+}
+
+/** The mailing address in effect on `asOf`, else the residential one. */
+export async function w2AddressOn(
+  db: DbLike,
+  employeeId: number,
+  asOf: string,
+  key: string,
+): Promise<AddressPayload | null> {
   const mailing = await resolveEmployeeAddressAt(db, employeeId, "mailing", asOf, key);
   if (mailing) return mailing;
   return resolveEmployeeAddressAt(db, employeeId, "residential", asOf, key);

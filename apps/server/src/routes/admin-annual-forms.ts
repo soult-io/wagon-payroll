@@ -70,9 +70,10 @@ import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/sh
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
-import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
+import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
 import { localDate } from "../payroll/run-dates.js";
 import { actorOf, safeIssues } from "./params.js";
@@ -198,6 +199,10 @@ function serviceError(
   // PAY-223: a state ID re-entered mid-record rolled the furnishing back; retry.
   if (err instanceof FrozenFiguresRaceError) return reply.code(409).send({ error: "w2_not_ready" });
   if (err instanceof W2NotAsFiledError) return reply.code(409).send({ error: "w2_not_as_filed" });
+  if (err instanceof W2AsFiledError) {
+    const { code, state } = err;
+    return reply.code(409).send({ error: code, ...(state === undefined ? {} : { state }) });
+  }
   if (err instanceof FilingServiceError) {
     const status = err.code === "not_found" ? 404 : err.code === "invalid_input" ? 400 : 409;
     return reply.code(status).send({ error: err.code, message: err.message });
@@ -226,7 +231,6 @@ async function sendVersionCopyD(
         "content-disposition",
         `inline; filename="w2-${year}-employee-${employeeId}-copy-d-v${n}.pdf"`,
       )
-      .header("cache-control", "no-store")
       .send(pdf);
   } catch (err) {
     if (err instanceof VersionNotAvailableError) {
@@ -318,7 +322,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
    */
   app.get(
     "/api/admin/annual-forms/w2/:employeeId/pdf",
-    { preHandler: [refuseCrossSite, admin], config: { rateLimit: PDF_RATE_LIMIT } },
+    {
+      preHandler: [refuseCrossSite, admin],
+      onSend: noStore,
+      config: { rateLimit: PDF_RATE_LIMIT },
+    },
     async (req, reply) => {
       const employeeId = Number((req.params as { employeeId: string }).employeeId);
       if (!Number.isInteger(employeeId) || employeeId <= 0) {
@@ -361,7 +369,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
   app.get(
     "/api/admin/annual-forms/w2/:employeeId/print-packet",
     // PAY-206 review round D10: refused cross-site / same-site; 20/min per client.
-    { preHandler: [refuseCrossSite, admin], config: { rateLimit: PDF_RATE_LIMIT } },
+    {
+      preHandler: [refuseCrossSite, admin],
+      onSend: noStore,
+      config: { rateLimit: PDF_RATE_LIMIT },
+    },
     async (req, reply) => {
       const target = employeeYear(req, reply);
       if (!target) return reply;

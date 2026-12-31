@@ -233,6 +233,11 @@ export interface CopyFigures extends W2HashFigures {
 export interface InForceCopy {
   boxesHash: string;
   unverified?: true;
+  /**
+   * PAY-317: the W-2 as it was filed, recorded as given (w2-as-filed-link.ts).
+   * It stays with the mark it was printed with, and nothing is owed after it.
+   */
+  asFiled?: { corrected: boolean };
 }
 
 /**
@@ -886,7 +891,11 @@ export async function offChannelCutoffs(
 
 /** The latest revision of a filed year: every employee in it, and the figures of those whose row passes its hash. */
 interface FiledRevision {
+  /** Its number; 0: the filing has no figures. */
+  number: number;
   employeeIds: Set<number>;
+  /** The hash on each row, whether or not the row passes it. */
+  hashes: Map<number, string>;
   figures: Map<number, FrozenFigures>;
 }
 
@@ -919,14 +928,28 @@ async function filedRevision(db: Pick<Db, "select">, year: number): Promise<File
       ),
     )
     .orderBy(desc(w2FiledFigures.revision));
-  const out: FiledRevision = { employeeIds: new Set(), figures: new Map() };
+  const out: FiledRevision = {
+    number: rows[0]?.revision ?? 0,
+    employeeIds: new Set(),
+    hashes: new Map(),
+    figures: new Map(),
+  };
   for (const r of rows) {
     if (r.revision !== rows[0]?.revision) break;
     out.employeeIds.add(r.employeeId);
+    out.hashes.set(r.employeeId, r.boxesHash);
     const figures = provenFigures(r.employeeId, year, r);
     if (figures !== null) out.figures.set(r.employeeId, figures);
   }
   return out;
+}
+
+/** PAY-317: the filing on record no longer has the W-2 with this hash for the employee. */
+export function recordChanged(
+  filed: FiledYear,
+  copy: { employeeId: number; boxesHash: string },
+): boolean {
+  return filed.revision.hashes.get(copy.employeeId) !== copy.boxesHash;
 }
 
 /** What the W-2s of a filed year are compared with. */
@@ -1027,6 +1050,11 @@ export function wasGiven(
   electronic: boolean,
 ): boolean {
   if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
+  return isDelivered(rows);
+}
+
+/** A copy was posted with its notice or handed over; a download, a print or a backfill row is neither. */
+export function isDelivered(rows: readonly { method: string }[]): boolean {
   return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
 }
 
@@ -1053,7 +1081,7 @@ export async function electronicNotGiven(
 }
 
 /** The copy was posted, handed over or downloaded; a print or a backfill row alone proves none. */
-function isInHand(r: { method: string }): boolean {
+export function isInHand(r: { method: string }): boolean {
   return r.method === "paper_handed" || ONLINE_METHODS.has(r.method);
 }
 
@@ -1121,6 +1149,9 @@ function correctionKind(
   return owed === null ? undefined : "no";
 }
 
+/** Nothing is owed for box c. */
+const SETTLED: HeldVerdict = { owed: false, wrongSince: false, toPost: false };
+
 /** The EmployerCorrection by employee once the year is filed; empty before. */
 export async function filedEmployerCorrections(
   db: Pick<Db, "select">,
@@ -1136,7 +1167,8 @@ export async function filedEmployerCorrections(
   const filed = compares ? await figuresAsFiled(db, taxYear) : new Map();
   const out = new Map<number, EmployerCorrection>();
   for (const f of figures) {
-    const verdict = verdicts.get(f.employeeId);
+    // PAY-317: they have the W-2 as filed; if that one is wrong, it takes a Form W-2c.
+    const verdict = f.inForce?.asFiled ? SETTLED : verdicts.get(f.employeeId);
     const kind =
       verdict &&
       correctionKind(verdict, noEin, () =>
@@ -1213,6 +1245,21 @@ function frozenOf(
 ): FrozenFigures | null {
   const row = frozen.find((f) => f.employeeId === employeeId && f.boxesHash === boxesHash);
   return row ? provenFigures(employeeId, taxYear, row) : null;
+}
+
+/** PAY-317: the employees of `copies` whose frozen figures still pass their hash. */
+export async function provenCopies(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  copies: readonly Pick<FrozenRow, "employeeId" | "boxesHash">[],
+): Promise<Set<number>> {
+  const frozen = await frozenOfYear(
+    db,
+    taxYear,
+    copies.map((c) => c.employeeId),
+  );
+  const proven = copies.filter((c) => frozenOf(taxYear, c, frozen) !== null);
+  return new Set(proven.map((c) => c.employeeId));
 }
 
 /** PAY-304: this given copy was called wrong in time. `rows`: every one the employee was given. */

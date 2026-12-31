@@ -49,8 +49,8 @@ export interface FiledYearView {
   notSent: NotSentEmployee[];
   /**
    * "Recompute worksheet" would add the employees who are not in the filing and
-   * change nobody else's figures as filed. False when nobody is missing, and
-   * when one of them is on paper or was given a W-2: the owner's note and email
+   * change nobody else's figures as filed, also not those of an employee who was
+   * given the W-2 as filed. False when nobody is missing, and when one of them is on paper or was given a W-2: the owner's note and email
    * don't name them, so nobody asked whether SSA has their W-2.
    */
   recomputeSafe: boolean;
@@ -78,6 +78,9 @@ export async function filedYearView(
   const withW2 = new Set(figures.map((f) => f.employeeId));
   const lost = [...filed.revision.employeeIds].filter((id) => !withW2.has(id));
   const notSent = await notSentOf(db, filed, mismatches, lost);
+  // A copy given as filed hides that their W-2 of now is another one.
+  const linked = ready.filter((f) => f.inForce?.asFiled).map((f) => ({ ...f, inForce: undefined }));
+  const replaced = await filedMismatches(db, filed, linked);
   return {
     mismatches,
     notSent,
@@ -85,6 +88,7 @@ export async function filedYearView(
       ready.length === figures.length &&
       lost.length === 0 &&
       !filed.einNotRecorded &&
+      replaced.size === 0 &&
       mismatches.size > 0 &&
       // Nobody is lost, so every one of `notSent` is a mismatch.
       notSent.length === mismatches.size &&
