@@ -976,20 +976,28 @@ export async function filedMismatches(
   filed: FiledYear,
   figures: readonly (CopyFigures & { employeeId: number })[],
 ): Promise<Map<number, FiledMismatch>> {
-  const { taxYear, revision } = filed;
   const withCopy = figures.filter((f) => f.inForce).map((f) => f.employeeId);
-  const frozen = await frozenOfYear(db, taxYear, withCopy);
-  const matches = (f: CopyFigures & { employeeId: number }): boolean => {
-    const asFiled = revision.figures.get(f.employeeId);
-    const posted = postedFigures(taxYear, f, frozen);
-    if (!asFiled || !posted || filed.einNotRecorded) return false;
-    return sameButEmployer(f.employeeId, taxYear, posted, asFiled, blankStates(asFiled));
-  };
+  const frozen = await frozenOfYear(db, filed.taxYear, withCopy);
   return new Map(
     figures
-      .filter((f) => !matches(f))
+      .filter((f) => !matchesAsFiled(filed, f, frozen))
       .map((f) => [f.employeeId, mismatchWithoutFigures(filed, f.employeeId)]),
   );
+}
+
+/** One W-2 against its row in the filing; `view` leaves out more than filedMismatches does. */
+function matchesAsFiled(
+  filed: FiledYear,
+  f: CopyFigures & { employeeId: number },
+  frozen: readonly FrozenRow[],
+  view: (figures: W2HashFigures) => W2HashFigures = (figures) => figures,
+): boolean {
+  const { taxYear, revision } = filed;
+  const asFiled = revision.figures.get(f.employeeId);
+  const posted = postedFigures(taxYear, f, frozen);
+  if (!asFiled || !posted || filed.einNotRecorded) return false;
+  const blank = blankStates(asFiled);
+  return sameButEmployer(f.employeeId, taxYear, view(posted), view(asFiled), blank);
 }
 
 /** The figures of the W-2 that would be posted; null: the copy in force fails its hash. */
@@ -1030,9 +1038,53 @@ export function wasGiven(
   return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
 }
 
-/** PAY-316: the last copy that was posted, handed over or downloaded; a print or backfill alone is none. */
-export function lastCopyInHand(rows: readonly FurnishingRow[]): FurnishingRow | null {
-  return latestRow(rows.filter((r) => r.method === "paper_handed" || ONLINE_METHODS.has(r.method)));
+/** The employees of `ids` on the year's electronic channel who were not given its W-2 (wasGiven). */
+export async function electronicNotGiven(
+  db: Pick<Db, "select">,
+  ids: readonly number[],
+  taxYear: number,
+): Promise<number[]> {
+  const electronic = await electronicW2Channel(db, ids, taxYear);
+  const rows = await furnishingRowsByEmployee(db, [...electronic], taxYear);
+  return [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true));
+}
+
+/** The copy was posted, handed over or downloaded; a print or a backfill row alone proves none. */
+function isInHand(r: { method: string }): boolean {
+  return r.method === "paper_handed" || ONLINE_METHODS.has(r.method);
+}
+
+/**
+ * PAY-316 (federal SME R13): what the employee gets online once their W-2 of now
+ * doesn't match the filing. "now": it matches, or the rule doesn't apply. A row:
+ * the last copy they have, which they keep, because an error found after the
+ * filing is corrected with a Form W-2c. "refused": they have none and get no
+ * first one. A former employee with a copy only gets what went online (PAY-217).
+ */
+export async function onlineAfterFiling(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  figures: CopyFigures & { employeeId: number },
+): Promise<"now" | "refused" | FurnishingRow> {
+  const { employeeId } = figures;
+  if ((await filedMismatchOf(db, taxYear, figures)) === null) return "now";
+  const copy = latestRow((await furnishingRows(db, employeeId, taxYear)).filter(isInHand));
+  if (copy === null) return "refused";
+  const [employee] = await db
+    .select({ status: employees.status })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  return employee?.status === "terminated" ? "now" : copy;
+}
+
+/** The number of W-2 forms of a given copy; null: it can't be read. */
+export async function copyFormCount(
+  db: Pick<Db, "select">,
+  { employeeId, taxYear, boxesHash }: FurnishingRow,
+): Promise<number | null> {
+  const frozen = await frozenOfYear(db, taxYear, [employeeId]);
+  return frozenOf(taxYear, { employeeId, boxesHash }, frozen)?.formCount ?? null;
 }
 
 /**
@@ -1046,15 +1098,11 @@ export async function hasCopyWithNewEin(
   rows: readonly FurnishingRow[],
 ): Promise<boolean> {
   const { employeeId, inForce } = figures;
-  const hasIt = (r: FurnishingRow) =>
-    r.boxesHash === inForce?.boxesHash && lastCopyInHand([r]) !== null;
-  if (!rows.some(hasIt)) return false;
+  if (!rows.some((r) => r.boxesHash === inForce?.boxesHash && isInHand(r))) return false;
   const filed = await filedYearOf(db, taxYear);
-  const asFiled = filed?.revision.figures.get(employeeId);
-  const posted = postedFigures(taxYear, figures, await frozenOfYear(db, taxYear, [employeeId]));
-  if (!asFiled || !posted || filed?.einNotRecorded) return false;
-  const noEin = (f: W2HashFigures) => ({ ...f, einDigest: null });
-  return sameButEmployer(employeeId, taxYear, noEin(posted), noEin(asFiled), blankStates(asFiled));
+  if (filed === null) return false;
+  const frozen = await frozenOfYear(db, taxYear, [employeeId]);
+  return matchesAsFiled(filed, figures, frozen, (f) => ({ ...f, einDigest: null }));
 }
 
 /**

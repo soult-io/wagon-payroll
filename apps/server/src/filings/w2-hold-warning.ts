@@ -17,6 +17,7 @@ import {
   keptKey,
   keptKeys,
   missingTaxConfigText,
+  type StateNumberGiven,
   stateIdHolds,
   stateName,
   w2IssueText,
@@ -209,6 +210,8 @@ interface HoldDetails {
   loginIds: Set<number>;
   /** Any W-2 of the year is on hold, owed or not. */
   anyHeld: boolean;
+  /** The state numbers that held employees have on a given copy. */
+  numbersGiven: StateNumberGiven[];
   missing: MissingNumber[];
 }
 
@@ -233,6 +236,7 @@ async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
       held.map((f) => f.employeeId),
     ),
     anyHeld: reasons.length > 0 || figures.some(isW2Blocked),
+    numbersGiven: stateNumbersGiven(year, held, await givenCopiesOf(db, year, held)),
     missing,
   };
 }
@@ -264,15 +268,18 @@ export async function w2HoldStatus(db: Db, year: number): Promise<W2HoldStatus |
 }
 
 /** The held W-2s of the email that can go out without a state's number, by state (names). */
-function releaseOffers(employees: W2HoldStatus["employees"]) {
+function releaseOffers(
+  employees: W2HoldStatus["employees"],
+  numbersGiven: readonly StateNumberGiven[],
+) {
   const nameOf = new Map(employees.map((e) => [e.employeeId, e.legalName]));
   const names = (ids: readonly number[]) => ids.map((id) => nameOf.get(id) ?? "");
   const rows = employees.map((e) => ({
     employeeId: e.employeeId,
     issues: e.issues.map((i) => ({ ...i, severity: "block" })),
   }));
-  // None of them has a W-2 on record, so none keeps a given one.
-  return stateIdHolds(rows, []).map((h) => ({
+  // An electronic employee can have a print that shows the number: that copy stays, as on the page.
+  return stateIdHolds(rows, numbersGiven).map((h) => ({
     state: stateName(h.state),
     ready: names(h.ready),
     waiting: names(h.waiting),
@@ -309,7 +316,7 @@ export async function sendW2HoldWarnings(
   const details = await holdDetails(db, year);
   if (details === null) return { sent: 0 };
 
-  const { status, waitAll, loginIds, anyHeld, missing } = details;
+  const { status, waitAll, loginIds, anyHeld, numbersGiven, missing } = details;
   const held = status?.employees ?? [];
   const filed = await w2w3Filed(db, year);
   const targetDate = w2TargetDate(year);
@@ -327,7 +334,7 @@ export async function sendW2HoldWarnings(
       reasons: issues.map((i) => w2IssueText(i, { legalName, year, filed })),
       hasLogin: loginIds.has(employeeId),
     })),
-    offers: releaseOffers(held),
+    offers: releaseOffers(held, numbersGiven),
     missing: missing.map((m) => ({ ...m, state: stateName(m.state) })),
     filed,
     anyHeld,

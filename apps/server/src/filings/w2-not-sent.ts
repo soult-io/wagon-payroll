@@ -20,15 +20,13 @@ import {
   w2FiguresWithYearIssues,
 } from "./annual.js";
 import { AnnualFiguresDefectError, type W2Issue } from "./w2-boxes.js";
-import { electronicW2Channel } from "./w2-consent.js";
 import {
+  electronicNotGiven,
   type FiledMismatch,
   type FiledYear,
   filedMismatches,
   filedYearOf,
-  furnishingRowsByEmployee,
   mismatchWithoutFigures,
-  wasGiven,
 } from "./w2-furnish-core.js";
 
 interface Deps {
@@ -98,9 +96,7 @@ async function notSentOf(
 ): Promise<NotSentEmployee[]> {
   const { taxYear } = filed;
   const ids = [...mismatches.keys(), ...lost];
-  const electronic = await electronicW2Channel(db, ids, taxYear);
-  const rows = await furnishingRowsByEmployee(db, [...electronic], taxYear);
-  const waiting = [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true));
+  const waiting = await electronicNotGiven(db, ids, taxYear);
   if (waiting.length === 0) return [];
   const names = await db
     .select({ employeeId: employees.id, legalName: employees.legalName })

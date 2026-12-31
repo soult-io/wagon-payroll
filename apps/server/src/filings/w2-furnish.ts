@@ -37,7 +37,6 @@ import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
   employeeW2Figures,
-  firstCopyRefused,
   FormNotAvailableError,
   isW2Available,
   isW2Blocked,
@@ -69,10 +68,10 @@ import {
   hashVersionFor,
   heldCopy,
   isCorrected,
-  lastCopyInHand,
   latestGivenCopies,
   latestRow,
   ONLINE_METHODS,
+  onlineAfterFiling,
   offChannelCutoff,
   offChannelCutoffs,
   recordFurnishing,
@@ -166,7 +165,8 @@ export async function currentFiguresWentOnline(
 
 /**
  * R2/R7: build the employee packet for the CURRENT figures, record the
- * furnishing and render the PDF in ONE transaction: lock → figures → insert
+ * furnishing and render the PDF in ONE transaction (a download may instead
+ * render the copy the employee keeps, copyToKeep, which records nothing): lock → figures → insert
  * → render. The row commits only when the PDF bytes exist (PR-3 R2): a
  * render failure rolls the row back, and no copy leaves without a record.
  * Rendering takes no lock, so the lock order (employee advisory lock →
@@ -246,7 +246,7 @@ async function assertMayGoOut(
   method: "employee_download" | "admin_print",
 ): Promise<void> {
   if (method === "admin_print") return assertAsFiled(tx, year, figures, ["not_in_filing"]);
-  if (await firstCopyRefused(tx, year, figures)) throw new W2BlockedError([]);
+  if ((await onlineAfterFiling(tx, year, figures)) === "refused") throw new W2BlockedError([]);
 }
 
 /**
@@ -263,6 +263,7 @@ async function assertAsFiled(
   const { employeeId } = figures;
   if (!(await electronicW2Channel(tx, [employeeId], year)).has(employeeId)) return;
   if (wasGiven(await furnishingRows(tx, employeeId, year), year, true)) return;
+  if (figures.inForce?.unverified) throw new W2BlockedError([]);
   const mismatch = await filedMismatchOf(tx, year, figures);
   if (mismatch !== null && !allowed.includes(mismatch)) throw new W2NotAsFiledError();
 }
@@ -611,7 +612,7 @@ async function onlineCopy(
   db: Pick<Db, "select">,
   employeeId: number,
   year: number,
-): Promise<{ boxesHash: string; corrected: boolean } | null> {
+): Promise<KeptCopy | null> {
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const earlier = await copyToKeep(db, employeeId, year, figures);
@@ -621,40 +622,21 @@ async function onlineCopy(
   return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
 }
 
+/** A given copy and whether it says CORRECTED. */
+type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
+
 /** The given copy the employee keeps online instead of their W-2 of now; null: none. */
 async function copyToKeep(
   db: Pick<Db, "select">,
   employeeId: number,
   year: number,
   figures: ReadableW2Figures,
-): Promise<{ boxesHash: string; corrected: boolean } | null> {
-  return (
-    (await copyUntilCorrected(db, employeeId, year, figures)) ??
-    (await copyBeforeMismatch(db, employeeId, year, figures))
-  );
-}
-
-/**
- * PAY-316 (federal SME R13): once the W-2 of now doesn't match the filing, an
- * employee keeps the last copy they have, marked as it was last given: an error
- * found after the filing is corrected with a Form W-2c. A former employee only
- * gets what went online (PAY-217), so nothing changes for them.
- */
-async function copyBeforeMismatch(
-  db: Pick<Db, "select">,
-  employeeId: number,
-  year: number,
-  figures: ReadableW2Figures,
-): Promise<{ boxesHash: string; corrected: boolean } | null> {
-  const copy = lastCopyInHand(await furnishingRows(db, employeeId, year));
-  if (copy === null || (await filedMismatchOf(db, year, figures)) === null) return null;
-  const [employee] = await db
-    .select({ status: employees.status })
-    .from(employees)
-    .where(eq(employees.id, employeeId))
-    .limit(1);
-  if (employee?.status === "terminated") return null;
-  return { boxesHash: copy.boxesHash, corrected: copy.corrected };
+): Promise<KeptCopy | null> {
+  const untilCorrected = await copyUntilCorrected(db, employeeId, year, figures);
+  if (untilCorrected) return untilCorrected;
+  const online = await onlineAfterFiling(db, year, figures);
+  if (online === "now" || online === "refused") return null;
+  return { boxesHash: online.boxesHash, corrected: online.corrected };
 }
 
 /**
@@ -668,7 +650,7 @@ async function copyUntilCorrected(
   employeeId: number,
   year: number,
   figures: ReadableW2Figures,
-): Promise<{ boxesHash: string; corrected: boolean } | null> {
+): Promise<KeptCopy | null> {
   const rows = await furnishingRows(db, employeeId, year);
   const owed = await employerCorrectionOf(db, year, figures, rows);
   if (owed === undefined || owed === "no") return null;
