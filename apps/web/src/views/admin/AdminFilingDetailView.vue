@@ -253,7 +253,7 @@ function markFormerHanded(row: FormerEmployeeW2Access): void {
       markPaperBusy.value = row.employeeId;
       try {
         await adminFilingsApi.w2MarkGivenOnPaper(row.employeeId, year);
-        applyW2List(await adminFilingsApi.w2List(year));
+        await loadW2List(year);
         notify.success(`${row.legalName}'s W-2 is marked as handed on paper.`);
       } catch (err) {
         markPaperFailed(err, row.legalName, year, "Could not mark the W-2 as handed");
@@ -384,13 +384,27 @@ function applyW2List(list: Awaited<ReturnType<typeof adminFilingsApi.w2List>>): 
   asFiled.apply(list);
 }
 
+let lastListRequest = 0;
+/** Only the answer to the latest request counts, also when it is an error. */
+async function loadW2List(year: number): Promise<void> {
+  lastListRequest += 1;
+  const request = lastListRequest;
+  try {
+    const list = await adminFilingsApi.w2List(year);
+    if (request !== lastListRequest) return;
+    applyW2List(list);
+    w2LoadError.value = false;
+  } catch (err) {
+    if (request === lastListRequest) throw err;
+  }
+}
+
 /** PAY-317: after a print, or once one was recorded as given. */
 async function reloadW2List(): Promise<void> {
   const year = filing.value?.year;
   if (year === undefined) return;
   try {
-    applyW2List(await adminFilingsApi.w2List(year));
-    w2LoadError.value = false;
+    await loadW2List(year);
   } catch {
     w2LoadError.value = true;
     clearFiledW2s();
@@ -458,7 +472,7 @@ const asFiled = useAsFiledW2s({
   isForSupport,
   reload: reloadW2List,
 });
-const { task: asFiledTask, due: asFiledDue, notInList, anyDiffering } = asFiled;
+const { task: asFiledTask, due: asFiledDue, notInList, anyDiffering, differingIds } = asFiled;
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
 const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
@@ -636,7 +650,7 @@ function markGivenOnPaper(row: W2FiguresRow): void {
       markPaperBusy.value = row.employeeId;
       try {
         await adminFilingsApi.w2MarkGivenOnPaper(row.employeeId, year);
-        applyW2List(await adminFilingsApi.w2List(year));
+        await loadW2List(year);
         notify.success(`${row.legalName}'s corrected W-2 is marked as given.`);
       } catch (err) {
         markPaperFailed(err, row.legalName, year, "Could not mark the W-2 as given");
@@ -722,7 +736,7 @@ async function load() {
     attachments.value = (await adminFilingsApi.listAttachments(filingId)).attachments;
     if (res.filing.formType === "w2_w3") {
       try {
-        applyW2List(await adminFilingsApi.w2List(res.filing.year));
+        await loadW2List(res.filing.year);
       } catch {
         w2LoadError.value = true;
       }
@@ -1278,12 +1292,14 @@ onMounted(async () => {
     />
     <W2AsFiledPrintDialog
       v-if="asFiledTask?.kind === 'print'"
+      :key="`print-${asFiledTask.entry.employeeId}`"
       :entry="asFiledTask.entry"
       :due="asFiledDue"
       @closed="asFiled.onClosed"
     />
     <W2AsFiledGivenDialog
       v-else-if="asFiledTask?.entry.print"
+      :key="`given-${asFiledTask.entry.employeeId}`"
       :entry="asFiledTask.entry"
       :print="asFiledTask.entry.print"
       :year="asFiledDue.year"
@@ -1564,7 +1580,7 @@ onMounted(async () => {
           data-testid="w2-undelivered-notices"
         >
           <p
-            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts })"
+            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds })"
             :key="text"
             class="undelivered"
           >
@@ -1602,7 +1618,7 @@ onMounted(async () => {
                 <span class="muted small block">Paper copy</span>
                 <span v-if="row.paperHandedOn">Handed {{ longDate(row.paperHandedOn) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
-                <span v-else-if="filedTexts && row.canMarkPaper === false">{{ FORMER_GIVE_FILED }}</span>
+                <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
                 <Button
                   v-else
                   label="Mark handed on paper"
