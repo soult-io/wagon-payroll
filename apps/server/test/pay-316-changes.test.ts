@@ -198,7 +198,7 @@ describe("4. voids of her own runs", () => {
     expect(await notSent(env)).toEqual(want);
   });
 
-  it("all of them, and Recompute worksheet saved without her: she is in no filing and has no W-2, not named; issued again: not in the filing", async () => {
+  it("all of them, and Recompute worksheet saved without her: named without a W-2; issued again: named, it differs", async () => {
     const ann = await electronic(env, "Ann Online");
     await electronic(env, "Bob Matches");
     const id = await fileIt(env);
@@ -206,9 +206,10 @@ describe("4. voids of her own runs", () => {
     await voidPay(env, ann);
     expect(await notSent(env)).toEqual([named(ann, "differs", true)]);
     await recompute(env as never, id);
-    expect(await notSent(env)).toEqual([]);
+    // PAY-317, F10: an earlier record of the filing has her.
+    expect(await notSent(env)).toEqual([named(ann, "differs", true)]);
     await addRuns(env, ann, [MARCH]);
-    expect(await notSent(env)).toEqual([named(ann, "not_in_filing")]);
+    expect(await notSent(env)).toEqual([named(ann, "differs")]);
   });
 
   it("in an open year before any W-2 was given: never named; one notice with the amounts that are left", async () => {
