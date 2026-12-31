@@ -21,16 +21,19 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { inviteAndOnboard, login, sessionHeader, TEST_PASSWORD } from "./flow-helpers.js";
 import { type Env222, run } from "./pay-222-harness.js";
 import { copyD, packet, pdf, w2Row } from "./pay-222-p2-pr2-harness.js";
+import { insertFrozen, insertRawFurnishing } from "./pay-223-harness.js";
 import { recompute } from "./pay-236-harness.js";
 import { digits, EIN_A, EIN_B, myW2 } from "./pay-299-harness.js";
 import { typo } from "./pay-299b-harness.js";
 import {
   boot304e,
   daily,
+  figuresOf,
   fileOn,
   given,
   goTo,
   hand,
+  hashWith,
   join,
   type Label,
   moreWages,
@@ -200,6 +203,25 @@ const WAYS: Way[] = [
   { who: "on paper, late consent", i: 1, give: "consent" },
   { who: "a former employee, marked as given on paper", i: 0, former: true, give: "marked" },
 ];
+/**
+ * PAY-317, ruling F6: changed figures of a filed year can't be marked as given,
+ * so the row and its figures are inserted directly.
+ */
+async function insertMarked(p: Person): Promise<void> {
+  const figures = figuresOf(p, null);
+  const key = {
+    employeeId: p.employeeId,
+    taxYear: 2026,
+    hash: hashWith(p.employeeId, 2026, figures),
+  };
+  await insertFrozen(env as never, { ...key, version: 2, figures, box15: null });
+  await insertRawFurnishing(env as never, {
+    ...key,
+    method: "paper_handed",
+    corrected: true,
+    at: new Date().toISOString(),
+  });
+}
 /** The copy of now is given to `p`, or refused when both other events came first. */
 async function give(p: Person, how: Way["give"], blocked: boolean): Promise<void> {
   await step(env);
@@ -213,9 +235,11 @@ async function give(p: Person, how: Way["give"], blocked: boolean): Promise<void
   if (blocked) expect(await record(p), "nothing is given while it is blocked").toEqual(before);
 }
 async function happens(p: Person, order: Event[], way: Way, to: Label, reasons: Reasons) {
+  const inserted = way.give === "marked" && order.join() === "amount,given,wrong";
   for (const [n, event] of order.entries()) {
     if (event === "amount") await amountChanges(p);
     else if (event === "wrong") await calledWrong(to, reasons);
+    else if (inserted) await insertMarked(p);
     else await give(p, way.give, n === 2);
   }
 }
@@ -279,21 +303,22 @@ describe("ruling 83: A was filed; then in this order", () => {
   );
 
   it.each(WAYS.map((way) => [way.who, way] as const))(
-    "guard: %s, and the name only changed: no flag (ruling 73)",
+    "%s, and the name only changed: no flag; nothing is printed or marked",
     async (_w, way) => {
       const p = (await haveA())[way.i];
       await file();
       await goTo(env, day(13));
       if (way.former) await leaves(p);
-      const [order] = ORDERS as [Event[]];
-      await happens(p, order, way, "N", { name: "changed" });
+      await amountChanges(p);
+      // PAY-317, ruling F6: the changed amount can't be marked as given either.
+      await give(p, way.give, true);
+      await calledWrong("N", { name: "changed" });
       const before = await record(p);
       await daily(env);
       await daily(env);
       expect(await record(p)).toEqual(before);
       expect(await flags(p)).toEqual([p.name, "absent", "absent"]);
-      expect(await prints(env, "packet", p)).toBe("A CORRECTED");
-      expect((await mark(p)).statusCode).toBe(200);
+      await refused(p);
     },
   );
 

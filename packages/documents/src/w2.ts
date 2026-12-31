@@ -195,6 +195,17 @@ export class W2StateIdTooLongError extends Error {
 }
 
 /**
+ * PAY-317: a name or address with a character the form's font cannot print.
+ * Fixed message; never echoes the text.
+ */
+export class W2FormTextError extends Error {
+  constructor() {
+    super("W-2/W-3 name or address does not print on the form");
+    this.name = "W2FormTextError";
+  }
+}
+
+/**
  * "8000.00" — IRS information-return convention (no $, no commas). PAY-162:
  * boxes arrive as formatCents strings; only unsigned "d+.dd" is printable
  * (W-2 money boxes are unsigned), anything else throws without echoing it.
@@ -288,6 +299,16 @@ export function stateIdFitsForm(year: number, id: string): boolean {
   if (!entry.twoUp) return true;
   const narrowest = Math.min(entry.stateIdWidth.w2, entry.stateIdWidth.w3);
   return stateIdSize(id, narrowest) !== null;
+}
+
+/** The font can print `text`; tabs and line breaks are laid out, not printed, as pdf-lib does. */
+function fontPrints(text: string): boolean {
+  try {
+    STATE_ID_FONT.widthOfTextAtSize(text.replace(/[\t\n\f\r\v\u0085\u2028\u2029]/g, " "), 1);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Fill a box 15 state ID, shrunk to fit its field; W2StateIdTooLongError when it cannot. */
@@ -551,6 +572,46 @@ export async function renderW2EmployeePacket(
 /** Admin Copy D (employer records) for one employee — filled + flattened. */
 export async function renderW2AdminCopyD(input: W2Input): Promise<Buffer> {
   return renderW2(input, W2_ADMIN_COPIES, (l) => l.adminCopyDPages, false);
+}
+
+/**
+ * PAY-317: throws the error the renderers would throw for this input, without
+ * making a PDF, so a W-2 can be refused before anything is recorded: an amount, a
+ * line or a state ID that doesn't fit the form, or a name or address its font
+ * can't print (W2FormTextError).
+ */
+export function assertW2Printable(input: W2Input): void {
+  const { employee, employer } = input;
+  const texts = [
+    employee.legalName,
+    employee.ssn,
+    ...addressLines(employee.address),
+    employer.legalName,
+    employer.ein,
+    ...addressLines(employer.address),
+  ];
+  if (!texts.every((t) => t === null || fontPrints(t))) throw new W2FormTextError();
+  const boxes = [
+    input.box1Wages,
+    input.box2FederalWithheld,
+    input.box3SsWages,
+    input.box4SsTax,
+    input.box5MedicareWages,
+    input.box6MedicareTax,
+  ];
+  boxes.forEach(money);
+  if (!w2YearFor(input.taxYear).twoUp) {
+    if (hasLines(input)) throw new W2FormLinesError();
+    return;
+  }
+  const count = formCountOf(input);
+  checkSlots(input.stateLines ?? [], count);
+  checkSlots(input.localLines ?? [], count);
+  for (const { box16, box17, stateId } of input.stateLines ?? []) {
+    moneyOrBlank(box16);
+    moneyOrBlank(box17);
+    if (stateId && !stateIdFitsForm(input.taxYear, stateId)) throw new W2StateIdTooLongError();
+  }
 }
 
 // ---------------------------------------------------------------------------

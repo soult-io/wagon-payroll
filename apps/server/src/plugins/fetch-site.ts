@@ -28,5 +28,13 @@ export async function refuseCrossSite(
   return undefined;
 }
 
+/**
+ * onSend, per route: no answer of it is kept in a cache, refusals and errors
+ * included. For routes that serve a full SSN or say who has which W-2.
+ */
+export async function noStore(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  reply.header("cache-control", "no-store");
+}
+
 /** Per-route limit for the PDF routes (D10): 20 per minute per client. */
 export const PDF_RATE_LIMIT = { max: 20, timeWindow: "1 minute" } as const;

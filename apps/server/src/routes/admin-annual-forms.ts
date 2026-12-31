@@ -70,9 +70,12 @@ import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/sh
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import { asFiledView } from "../filings/w2-as-filed-list.js";
+import { givenW2View } from "../filings/w2-given-view.js";
+import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
-import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
+import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
 import { localDate } from "../payroll/run-dates.js";
 import { actorOf, safeIssues } from "./params.js";
@@ -188,7 +191,8 @@ function employeeYear(
   return { employeeId, year: q.data.year };
 }
 
-function serviceError(
+/** The answer of a known refusal; anything else is thrown again. */
+export function serviceError(
   err: unknown,
   reply: { code: (n: number) => { send: (b: unknown) => unknown } },
 ) {
@@ -198,6 +202,10 @@ function serviceError(
   // PAY-223: a state ID re-entered mid-record rolled the furnishing back; retry.
   if (err instanceof FrozenFiguresRaceError) return reply.code(409).send({ error: "w2_not_ready" });
   if (err instanceof W2NotAsFiledError) return reply.code(409).send({ error: "w2_not_as_filed" });
+  if (err instanceof W2AsFiledError) {
+    const { code, state } = err;
+    return reply.code(409).send({ error: code, ...(state === undefined ? {} : { state }) });
+  }
   if (err instanceof FilingServiceError) {
     const status = err.code === "not_found" ? 404 : err.code === "invalid_input" ? 400 : 409;
     return reply.code(status).send({ error: err.code, message: err.message });
@@ -226,7 +234,6 @@ async function sendVersionCopyD(
         "content-disposition",
         `inline; filename="w2-${year}-employee-${employeeId}-copy-d-v${n}.pdf"`,
       )
-      .header("cache-control", "no-store")
       .send(pdf);
   } catch (err) {
     if (err instanceof VersionNotAvailableError) {
@@ -267,7 +274,20 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const flags = await employerFlags(db, ids, q.data.year, employer);
     // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
     const compared = { figures, yearIssues };
-    const asFiled = await filedYearView({ db, config }, q.data.year, compared);
+    const filedView = await filedYearView({ db, config }, q.data.year, compared);
+    // PAY-317: who may need the W-2 as it was filed, and who was given it.
+    const { asFiled, givenAsFiled } = await asFiledView({ db, config }, q.data.year, figures);
+    const linked = new Set(givenAsFiled.map((g) => g.employeeId));
+    // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
+    const given = await givenW2View(db, q.data.year, figures);
+    const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
+    // PAY-217 step (b): former employees who can still get this W-2 online.
+    const former = await formerEmployeeW2Access(
+      { db, config },
+      q.data.year,
+      figures,
+      localDate((deps.clock ?? (() => new Date()))(), config.appTz),
+    );
     return {
       year: q.data.year,
       available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
@@ -282,11 +302,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
           flags.get(f.employeeId),
-          asFiled.mismatches.get(f.employeeId),
+          linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
         ),
       ),
-      notSent: asFiled.notSent,
-      recomputeSafe: asFiled.recomputeSafe,
+      notSent: filedView.notSent,
+      recomputeSafe: filedView.recomputeSafe,
       yearIssues,
       notified: (await notifiedYears(db)).includes(q.data.year),
       stateChecks,
@@ -301,14 +321,19 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
       reconsentNeeded: outdated.size,
       contactReady: (await readW2Contact(db)).ready,
       // PAY-208 ((j)(5)(ii)): consented notices of the year that bounced.
-      undeliveredNotices: await undeliveredW2Notices(db, q.data.year, config.appTz),
-      // PAY-217 step (b): former employees who can still get this W-2 online.
-      formerEmployeeAccess: await formerEmployeeW2Access(
-        { db, config },
-        q.data.year,
-        figures,
-        localDate((deps.clock ?? (() => new Date()))(), config.appTz),
+      undeliveredNotices: undelivered.map((u) => ({
+        ...u,
+        canPrint: given.canPrint(u.employeeId),
+      })),
+      formerEmployeeAccess: former.map((f) => ({
+        ...f,
+        canMarkPaper: given.canMarkPaper(f.employeeId),
+      })),
+      givenDiffers: given.givenDiffers,
+      asFiled: asFiled.map((e) =>
+        !e.canPrint && given.canPrint(e.employeeId) ? { ...e, ordinary: true } : e,
       ),
+      givenAsFiled,
     };
   });
 
@@ -318,7 +343,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
    */
   app.get(
     "/api/admin/annual-forms/w2/:employeeId/pdf",
-    { preHandler: [refuseCrossSite, admin], config: { rateLimit: PDF_RATE_LIMIT } },
+    {
+      preHandler: [refuseCrossSite, admin],
+      onSend: noStore,
+      config: { rateLimit: PDF_RATE_LIMIT },
+    },
     async (req, reply) => {
       const employeeId = Number((req.params as { employeeId: string }).employeeId);
       if (!Number.isInteger(employeeId) || employeeId <= 0) {
@@ -361,7 +390,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
   app.get(
     "/api/admin/annual-forms/w2/:employeeId/print-packet",
     // PAY-206 review round D10: refused cross-site / same-site; 20/min per client.
-    { preHandler: [refuseCrossSite, admin], config: { rateLimit: PDF_RATE_LIMIT } },
+    {
+      preHandler: [refuseCrossSite, admin],
+      onSend: noStore,
+      config: { rateLimit: PDF_RATE_LIMIT },
+    },
     async (req, reply) => {
       const target = employeeYear(req, reply);
       if (!target) return reply;

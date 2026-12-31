@@ -9,15 +9,19 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
-import type { W2Input } from "@payroll/documents";
+import { assertW2Printable, W2FormTextError, type W2Input } from "@payroll/documents";
 import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
 import { einOfFigures, W2EinUnknownError } from "../company/w2-ein.js";
-import { employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
+import { type Employer, employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
-import { type Box15Resolver, w2InputFromFigures } from "./annual.js";
+import { type Box15Resolver, type W2Identity, w2InputFromFigures } from "./annual.js";
 import { errorClass } from "./shared.js";
+import { type AsFiledLink, linksOf } from "./w2-as-filed-link.js";
+import { W2BlockedError } from "./w2-boxes.js";
 import {
+  type FiledRow,
+  yearFiledRows,
   type FrozenFigures,
   frozenFigures,
   furnishingRows,
@@ -113,7 +117,7 @@ function verifiedBox15(figures: FrozenFigures, stored: unknown): Record<string, 
  * under the year's hash version, and every entered ID's ciphertext matches
  * its digest. Throws on any mismatch or malformed value.
  */
-function verifyFrozen(
+export function verifyFrozen(
   row: { hashVersion: number; boxesHash: string; figures: unknown; box15Ciphertexts: unknown },
   employeeId: number,
   year: number,
@@ -206,11 +210,61 @@ function frozenBox15(verified: VerifiedVersion, key: string): Box15Resolver {
   };
 }
 
+/** The identity on a row of the filing; null unless all of it was recorded. */
+export function identityAsFiled(
+  row: Pick<FiledRow, "legalName" | "ssnCiphertext" | "einCiphertext"> | undefined,
+  address: Pick<W2Identity, "addressAsOf" | "addressKnownAt">,
+): W2Identity | null {
+  if (!row?.legalName || !row.ssnCiphertext || !row.einCiphertext) return null;
+  const { legalName, ssnCiphertext: ssn, einCiphertext: ein } = row;
+  return { legalName, ssn, ein, ...address };
+}
+
+/** PAY-317: the PDF input of a W-2 as it was filed; box 15 shows the EIN as filed too. */
+export async function w2InputAsFiled(
+  deps: { db: ReadDb; config: AppConfig },
+  employeeId: number,
+  year: number,
+  verified: VerifiedVersion,
+  as: { identity: W2Identity; employer: Employer },
+): Promise<W2Input> {
+  const box15 = frozenBox15(verified, deps.config.encryptionKey);
+  const { identity, employer } = as;
+  return w2InputFromFigures(deps, employeeId, year, verified.figures, box15, employer, identity);
+}
+
+/** The form can show all of it, or a 409: W2BlockedError without an issue for a character its font lacks. */
+export function assertFormPrints(input: W2Input): void {
+  try {
+    assertW2Printable(input);
+  } catch (err) {
+    if (err instanceof W2FormTextError) throw new W2BlockedError([]);
+    throw err;
+  }
+}
+
+/** The copy recorded as given: the identity of its revision, box c and address of its print. */
+async function linkedInput(
+  deps: { db: ReadDb; config: AppConfig },
+  link: AsFiledLink,
+  verified: VerifiedVersion,
+): Promise<W2Input> {
+  const { employeeId, taxYear, revision, addressAsOf, printedAt, employerShown } = link;
+  const rows = await yearFiledRows(deps.db, [employeeId], taxYear);
+  const row = rows.find((r) => r.revision === revision);
+  const address = { addressAsOf, addressKnownAt: printedAt ?? undefined };
+  const identity = identityAsFiled(row, address);
+  if (identity === null) throw new VersionUnreadableError();
+  const employer = employerShown ?? (await employerOnW2s(deps.db, taxYear)).shown;
+  return w2InputAsFiled(deps, employeeId, taxYear, verified, { identity, employer });
+}
+
 /**
  * The PDF input of a frozen version, with the EIN (PAY-299) and the employer
  * name and address (PAY-304, employerOfCopy) it was given with.
  * VersionUnreadableError when nobody can tell which EIN that was: a copy with
- * another one would not be what the employee received.
+ * another one would not be what the employee received. PAY-317: the W-2 as filed
+ * prints as it was given out (linkedInput).
  */
 export async function frozenW2Input(
   deps: { db: ReadDb; config: AppConfig },
@@ -224,6 +278,9 @@ export async function frozenW2Input(
     hashVersion: hashVersionFor(year),
     boxesHash: w2FiguresHash(employeeId, year, figures),
   };
+  const link = (await linksOf(deps.db, [employeeId], year)).get(employeeId);
+  if (link?.unverified) throw new VersionUnreadableError();
+  if (link?.boxesHash === key.boxesHash) return linkedInput(deps, link, verified);
   const at = givenAt(await furnishingRows(deps.db, employeeId, year), year, key);
   const { shown } = employerOfCopy(await employerOnW2s(deps.db, year), figures, at);
   try {

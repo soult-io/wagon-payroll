@@ -10,7 +10,9 @@
  *   order; rows are append-only, so the numbering is stable). The employee
  *   counts online rows only (portal_notice, employee_download; D-4); the
  *   admin counts every method (D-8). kind, postedOn (company-local date) and
- *   the CORRECTED mark come from that first row (D-F2).
+ *   the CORRECTED mark come from that first row (D-F2). PAY-317: the W-2 given as
+ *   it was filed takes kind and mark from its record, also when an earlier
+ *   download has the same figures.
  * - A version renders from its FROZEN figures (D-1: the hash input only);
  *   identity fields (SSN, name, address) come from current data at render
  *   time. PAY-299: the EIN (box b, and box 15 for the IL/NY default) is the
@@ -41,6 +43,7 @@ import {
   w2AvailableOn,
 } from "./annual.js";
 import { FilingServiceError } from "./shared.js";
+import { type AsFiledLink, linksOf } from "./w2-as-filed-link.js";
 import { onlineW2Windows } from "./w2-consent.js";
 import { frozenW2Input, loadVerified, VersionNotAvailableError } from "./w2-frozen.js";
 import {
@@ -118,11 +121,21 @@ function keyOf(hashVersion: number, boxesHash: string): string {
   return `${hashVersion}:${boxesHash}`;
 }
 
+/** The mark of each version that was given as filed, by keyOf. */
+type LinkedMarks = ReadonlyMap<string, { corrected: boolean }>;
+
+function linkedMarks(link: AsFiledLink | undefined): LinkedMarks {
+  if (link === undefined) return new Map();
+  const { taxYear, boxesHash, corrected } = link;
+  return new Map([[keyOf(hashVersionFor(taxYear), boxesHash), { corrected }]]);
+}
+
 /** Group rows into versions by their first row (id order). Pure. */
 export function versionsOf(
   rows: readonly FurnishingRow[],
   frozenKeys: ReadonlySet<string>,
   appTz: string,
+  links?: LinkedMarks,
 ): W2Version[] {
   const seen = new Set<string>();
   const out: W2Version[] = [];
@@ -130,11 +143,12 @@ export function versionsOf(
     const key = keyOf(r.hashVersion, r.boxesHash);
     if (seen.has(key)) continue;
     seen.add(key);
+    const { corrected } = links?.get(key) ?? r;
     out.push({
       version: out.length + 1,
-      kind: r.corrected ? "corrected" : "original",
+      kind: corrected ? "corrected" : "original",
       postedOn: localDate(r.furnishedAt, appTz),
-      corrected: r.corrected,
+      corrected,
       via: VIA[r.method] ?? "unknown",
       hashVersion: r.hashVersion,
       boxesHash: r.boxesHash,
@@ -183,9 +197,21 @@ export async function onlineVersions(
   const rows = (await furnishingRows(db, employeeId, year)).filter((r) =>
     ONLINE_METHODS.has(r.method),
   );
+  return versionsOfOne(db, employeeId, year, rows, appTz);
+}
+
+/** versionsOf with what the database holds about one employee-year. */
+async function versionsOfOne(
+  db: ReadDb,
+  employeeId: number,
+  year: number,
+  rows: readonly FurnishingRow[],
+  appTz: string,
+): Promise<W2Version[]> {
   if (rows.length === 0) return [];
   const frozen = (await frozenKeysByEmployee(db, [employeeId], year)).get(employeeId);
-  return versionsOf(rows, frozen ?? new Set(), appTz);
+  const link = (await linksOf(db, [employeeId], year)).get(employeeId);
+  return versionsOf(rows, frozen ?? new Set(), appTz, linkedMarks(link));
 }
 
 /** D-8: every version of the employee-year, any method (admin records). */
@@ -196,9 +222,7 @@ export async function allVersions(
   appTz: string,
 ): Promise<W2Version[]> {
   const rows = await furnishingRows(db, employeeId, year);
-  if (rows.length === 0) return [];
-  const frozen = (await frozenKeysByEmployee(db, [employeeId], year)).get(employeeId);
-  return versionsOf(rows, frozen ?? new Set(), appTz);
+  return versionsOfOne(db, employeeId, year, rows, appTz);
 }
 
 /** The version is the W-2 hashed `current` (the one online now, or the W-2 of now) under the year's hash version. */
@@ -206,13 +230,15 @@ function isCurrent(v: W2Version, current: string | null, year: number): boolean 
   return current !== null && v.hashVersion === hashVersionFor(year) && v.boxesHash === current;
 }
 
-/** The flag of one version. */
+/** The flag of one version. PAY-317: none on the W-2 given as filed; the record of it names box c. */
 function employerFlag(
   v: Pick<W2Version, "hashVersion" | "boxesHash">,
   rows: readonly FurnishingRow[],
   year: number,
   employer: YearEmployer,
+  link: AsFiledLink | undefined,
 ): EmployerFlag {
+  if (link?.boxesHash === v.boxesHash && v.hashVersion === hashVersionFor(year)) return {};
   return copyNotKnown(employer, givenAt(rows, year, v)) ? { employerNotKnown: true } : {};
 }
 
@@ -224,9 +250,10 @@ export async function employerFlags(
   employer: YearEmployer,
 ): Promise<Map<number, EmployerFlag>> {
   const flags = new Map<number, EmployerFlag>();
+  const links = await linksOf(db, employeeIds, year);
   for (const [id, rows] of await furnishingRowsByEmployee(db, employeeIds, year)) {
     const latest = latestRow(rows);
-    if (latest) flags.set(id, employerFlag(latest, rows, year, employer));
+    if (latest) flags.set(id, employerFlag(latest, rows, year, employer, links.get(id)));
   }
   return flags;
 }
@@ -251,13 +278,14 @@ export async function myW2Versions(
   const open = windows.some((w) => w.taxYear === year);
   // Of any method: a version can have been handed out on paper before it was online.
   const rows = await furnishingRows(db, employeeId, year);
+  const link = (await linksOf(db, [employeeId], year)).get(employeeId);
   return versions.map((v) => ({
     version: v.version,
     kind: v.kind,
     postedOn: v.postedOn,
     current: isCurrent(v, current, year),
     downloadable: v.frozen && open,
-    ...employerFlag(v, rows, year, employer),
+    ...employerFlag(v, rows, year, employer, link),
   }));
 }
 
@@ -271,16 +299,19 @@ export async function adminW2Versions(
   const ids = figures.map((f) => f.employeeId);
   const rows = await furnishingRowsByEmployee(deps.db, ids, year);
   const frozen = await frozenKeysByEmployee(deps.db, ids, year);
+  const links = await linksOf(deps.db, ids, year);
   const out = new Map<number, AdminW2VersionView[]>();
   for (const f of figures) {
     const current =
       isW2Blocked(f) || f.box1Cents === null
         ? null
         : copyHash(f.employeeId, year, f as CopyFigures);
+    const link = links.get(f.employeeId);
     const versions = versionsOf(
       rows.get(f.employeeId) ?? [],
       frozen.get(f.employeeId) ?? new Set(),
       deps.config.appTz,
+      linkedMarks(link),
     );
     out.set(
       f.employeeId,
@@ -291,7 +322,7 @@ export async function adminW2Versions(
         via: v.via,
         current: isCurrent(v, current, year),
         frozen: v.frozen,
-        ...employerFlag(v, rows.get(f.employeeId) ?? [], year, employer),
+        ...employerFlag(v, rows.get(f.employeeId) ?? [], year, employer, link),
       })),
     );
   }

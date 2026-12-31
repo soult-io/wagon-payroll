@@ -37,6 +37,7 @@ import { registerAdminFilingRoutes } from "./routes/admin-filings.js";
 import { registerAdminStateTaxRoutes } from "./routes/admin-state-taxes.js";
 import { registerAdminLocalTaxRoutes } from "./routes/admin-local-tax.js";
 import { registerAdminAnnualFormRoutes } from "./routes/admin-annual-forms.js";
+import { registerAdminW2AsFiledRoutes } from "./routes/admin-w2-as-filed.js";
 import { registerExportRoutes } from "./routes/export.js";
 import { registerQaRoutes } from "./routes/qa.js";
 import { registerStubRoutes } from "./routes/stubs.js";
@@ -134,6 +135,7 @@ export async function buildApp(deps: BuildAppDeps = {}) {
   registerAdminStateTaxRoutes(app, { db, guards });
   registerAdminLocalTaxRoutes(app, { db, config, guards });
   registerAdminAnnualFormRoutes(app, { db, config, guards, ...clockDep });
+  registerAdminW2AsFiledRoutes(app, { db, config, guards });
   registerExportRoutes(app, { db, config });
   registerQaRoutes(app, { config }); // no-op unless APP_ENV=qa (spec 14 §3)
   registerStubRoutes(app, guards);

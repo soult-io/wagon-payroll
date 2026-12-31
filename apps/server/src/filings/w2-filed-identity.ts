@@ -20,6 +20,7 @@ import type { AppConfig } from "../config.js";
 import { maskLast4 } from "../crypto/field-encryption.js";
 import { EIN_FORMAT, openStored } from "../crypto/sealed-value.js";
 import { einInForceOn, einOnFile, isNewEin, type W2Ein } from "../company/w2-ein.js";
+import type { Db } from "../db.js";
 import type { Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
 import { W2BlockedError } from "./annual.js";
@@ -79,29 +80,28 @@ function einNotice(
   return { status: "different", filedMasked: maskLast4(filed.stored, key), currentMasked };
 }
 
-/** The fields changed on a company-local day after `filedOn`. */
-interface ChangedSince {
-  ssn: ReadonlySet<number>;
-  name: ReadonlySet<number>;
+/** One change of an employee's SSN or legal name. */
+export interface IdentityChange {
+  employeeId: number;
+  field: "ssn" | "name";
+  at: Date;
 }
 
+const CHANGED_BY = {
+  "employee.set_tax_id": ["ssn"],
+  "employee.create": ["ssn", "name"],
+} as const;
+
 /**
- * What changed after the filing date, from the audit log (direct edits,
- * employees created since) and the approved change requests. A change on the
- * filing date itself counts as made before filing: the usual order is to fix
- * the value, then file. That is an accepted limit; the day is all we know.
- * Values written past the app (an import, direct SQL) leave no event and are
- * not noticed here.
+ * The changes since `from`, from the audit log (direct edits, employees created
+ * since) and the approved change requests.
  */
-async function changedSince(
-  tx: Tx,
+export async function identityChanges(
+  tx: Pick<Db, "select">,
   employeeIds: readonly number[],
-  filedOn: string,
-  appTz: string,
-): Promise<ChangedSince> {
-  // A later local day is always past this instant, in every time zone.
-  const from = new Date(`${filedOn}T00:00:00Z`);
-  const later = (at: Date | null) => at !== null && localDate(at, appTz) > filedOn;
+  from: Date,
+): Promise<IdentityChange[]> {
+  if (employeeIds.length === 0) return [];
   const edits = await tx
     .select({
       action: auditEvents.action,
@@ -112,7 +112,8 @@ async function changedSince(
     .where(
       and(
         gte(auditEvents.createdAt, from),
-        inArray(auditEvents.action, ["employee.set_tax_id", "employee.create"]),
+        inArray(auditEvents.action, Object.keys(CHANGED_BY)),
+        inArray(auditEvents.entityId, employeeIds.map(String)),
       ),
     );
   const requests = await tx
@@ -130,24 +131,44 @@ async function changedSince(
         gte(changeRequests.appliedAt, from),
       ),
     );
-  const ssn = new Set<number>();
-  const name = new Set<number>();
-  for (const e of edits.filter((x) => later(x.at))) {
-    const employeeId = Number(e.entityId);
-    switch (e.action) {
-      case "employee.set_tax_id":
-        ssn.add(employeeId);
-        break;
-      case "employee.create":
-        ssn.add(employeeId);
-        name.add(employeeId);
-        break;
-    }
-  }
-  for (const r of requests.filter((x) => later(x.at))) {
-    (r.type === "tax_id" ? ssn : name).add(r.employeeId);
-  }
-  return { ssn, name };
+  const edited = edits.flatMap(({ action, entityId, at }) =>
+    CHANGED_BY[action as keyof typeof CHANGED_BY].map((field) => ({
+      employeeId: Number(entityId),
+      field,
+      at,
+    })),
+  );
+  const requested = requests.map(({ employeeId, type, at }) => ({
+    employeeId,
+    field: type === "tax_id" ? ("ssn" as const) : ("name" as const),
+    at,
+  }));
+  return [...edited, ...requested].flatMap(({ at, ...c }) => (at === null ? [] : [{ ...c, at }]));
+}
+
+/** The fields changed on a company-local day after `filedOn`. */
+interface ChangedSince {
+  ssn: ReadonlySet<number>;
+  name: ReadonlySet<number>;
+}
+
+/**
+ * What changed after the filing date (identityChanges). A change on the filing
+ * date itself counts as made before filing: the usual order is to fix the value,
+ * then file.
+ */
+async function changedSince(
+  tx: Tx,
+  employeeIds: readonly number[],
+  filedOn: string,
+  appTz: string,
+): Promise<ChangedSince> {
+  // A later local day is always past this instant, in every time zone.
+  const changes = await identityChanges(tx, employeeIds, new Date(`${filedOn}T00:00:00Z`));
+  const later = changes.filter((c) => localDate(c.at, appTz) > filedOn);
+  const who = (field: IdentityChange["field"]) =>
+    new Set(later.filter((c) => c.field === field).map((c) => c.employeeId));
+  return { ssn: who("ssn"), name: who("name") };
 }
 
 function filedSsn(ciphertext: string | null): FiledSsn {

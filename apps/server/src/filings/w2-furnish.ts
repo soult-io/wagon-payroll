@@ -27,12 +27,13 @@ import {
 } from "@payroll/db";
 import { hasTemplate, renderW2EmployeePacket, type W2Input } from "@payroll/documents";
 import { EVENT_TYPE, w2Changed as tplW2Changed } from "@payroll/notifications";
-import { type FiledMismatch, STATE_ID_MIN_YEAR } from "@payroll/shared";
+import { STATE_ID_MIN_YEAR, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import type { Db } from "../db.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { lockEmployee, type Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
+import { einNotRecorded } from "../company/w2-ein.js";
 import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
@@ -56,9 +57,10 @@ import {
   copyHash,
   countedRows,
   electronicW2AccessThrough,
+  type EmployerCorrection,
   employerCorrectionOf,
   filedEmployerCorrections,
-  filedMismatchOf,
+  filedYearOf,
   type FurnishingRow,
   furnishingRows,
   furnishingRowsByEmployee,
@@ -73,12 +75,22 @@ import {
   onlineAfterFiling,
   offChannelCutoff,
   offChannelCutoffs,
+  ordinaryCopies,
+  recordChanged,
   recordFurnishing,
   showsStateNumber,
   w2FiguresHash,
-  wasGiven,
+  isDelivered,
 } from "./w2-furnish-core.js";
 import {
+  type AsFiledLink,
+  linkInForce,
+  REPRINTED_AS_FILED,
+  writeAsFiledEvent,
+} from "./w2-as-filed-link.js";
+import { W2AsFiledError } from "./w2-as-filed-policy.js";
+import {
+  assertFormPrints,
   frozenW2Input,
   loadVerified,
   printableFormCount,
@@ -180,6 +192,9 @@ export async function currentFiguresWentOnline(
  * nothing is recorded or rendered. Both checks sit inside the locked
  * transaction, so a correction committing meanwhile is never rendered
  * before the reconcile posts it.
+ *
+ * PAY-317: the packet of an employee who was given the W-2 as it was filed is
+ * that copy again (reprintAsFiled), whatever their W-2 says now.
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -196,6 +211,11 @@ export async function furnishAndRender(
     if (furnishing.formerEmployee) {
       await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
+    const link =
+      furnishing.method === "admin_print" ? await linkInForce(tx, employeeId, year) : null;
+    if (link) {
+      return reprintAsFiled({ db: tx, config: deps.config }, link, furnishing.actorId);
+    }
     const { input, boxes } = await w2InputWithBoxes(
       { db: tx, config: deps.config },
       employeeId,
@@ -209,7 +229,7 @@ export async function furnishAndRender(
       await assertWentOnline(tx, employeeId, year, hash);
     }
     if (earlier) {
-      const given = await inForceInput({ db: tx, config: deps.config }, employeeId, year, earlier);
+      const given = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
       return renderW2EmployeePacket(given, { corrected: earlier.corrected });
     }
     const { corrected } = await furnishCurrent(tx, {
@@ -226,7 +246,48 @@ export async function furnishAndRender(
   });
 }
 
-/** PAY-316: an electronic employee's W-2 doesn't match the filing, so it isn't printed or marked as given. */
+/**
+ * The packet of the W-2 as it was given, with its mark. It records an event but
+ * no furnishing: the employee has this copy already. Refused once the filing on
+ * record has other figures for them: then nobody can say which W-2 is right.
+ */
+async function reprintAsFiled(
+  deps: { db: Tx; config: AppConfig },
+  link: AsFiledLink,
+  actorId: string,
+): Promise<Buffer> {
+  const { employeeId, taxYear, revision, furnishingId, corrected } = link;
+  if (!hasTemplate(taxYear, "fw2")) throw new FormNotAvailableError(taxYear);
+  if (link.unverified) throw new W2BlockedError([]);
+  const filed = await filedYearOf(deps.db, taxYear);
+  if (filed === null || recordChanged(filed, link)) {
+    throw new W2AsFiledError("w2_revisions_differ");
+  }
+  const input = await inForceInput(deps, employeeId, taxYear, link);
+  // Before the event: a copy that can't print leaves none.
+  assertFormPrints(input);
+  await writeAsFiledEvent(deps.db, {
+    action: REPRINTED_AS_FILED,
+    employeeId,
+    actorId,
+    after: { taxYear, revision, furnishingId },
+  });
+  return renderW2EmployeePacket(input, { corrected });
+}
+
+/** The packet input of a copy the employee keeps; PAY-317: the W-2 as filed is checked as its print was. */
+async function keptInput(
+  deps: { db: Tx; config: AppConfig },
+  figures: ReadableW2Figures,
+  year: number,
+  copy: KeptCopy,
+): Promise<W2Input> {
+  const input = await inForceInput(deps, figures.employeeId, year, copy);
+  if (figures.inForce?.asFiled) assertFormPrints(input);
+  return input;
+}
+
+/** PAY-316, PAY-317: the W-2 doesn't match the filing, so it isn't printed or marked as given (ordinaryCopies). */
 export class W2NotAsFiledError extends Error {
   constructor() {
     super("W-2 does not match the filing");
@@ -245,7 +306,7 @@ async function copyToRender(
   method: "employee_download" | "admin_print",
 ): Promise<KeptCopy | null> {
   if (method === "admin_print") {
-    await assertAsFiled(tx, year, figures, ["not_in_filing"]);
+    await assertAsFiled(tx, year, figures, "print");
     return null;
   }
   const choice = await onlineChoice(tx, year, figures);
@@ -254,22 +315,23 @@ async function copyToRender(
 }
 
 /**
- * PAY-316: throws W2NotAsFiledError for an employee whom the year run skips
- * because their W-2 doesn't match the filing (w2-not-sent.ts), unless the
- * reason is one of `allowed`. The caller holds the employee lock.
+ * PAY-316, PAY-317: throws W2NotAsFiledError when the packet, or "given on
+ * paper", would give out a W-2 that may not go out next to the filing
+ * (ordinaryCopies). The caller holds the employee lock.
  */
 async function assertAsFiled(
   tx: Tx,
   year: number,
   figures: ReadableW2Figures,
-  allowed: readonly FiledMismatch[],
+  action: "print" | "mark",
 ): Promise<void> {
   const { employeeId } = figures;
-  if (!(await electronicW2Channel(tx, [employeeId], year)).has(employeeId)) return;
-  if (wasGiven(await furnishingRows(tx, employeeId, year), year, true)) return;
   if (figures.inForce?.unverified) throw new W2BlockedError([]);
-  const mismatch = await filedMismatchOf(tx, year, figures);
-  if (mismatch !== null && !allowed.includes(mismatch)) throw new W2NotAsFiledError();
+  const rows = new Map([[employeeId, await furnishingRows(tx, employeeId, year)]]);
+  const corrections = await filedEmployerCorrections(tx, year, [figures], rows);
+  const copies = await ordinaryCopies(tx, year, [figures], rows, corrections);
+  // "w2_not_ready" is left to recordFurnishing, which refuses it itself.
+  if (copies.get(employeeId)?.[action] === "w2_not_as_filed") throw new W2NotAsFiledError();
 }
 
 /** PAY-217: the W-2 with this hash went online (figuresWentOnline), or W2NotAvailableError. */
@@ -326,7 +388,8 @@ async function inForceInput(
  * paper_handed already carries them (review round D2). Throws the W-2
  * service errors (not_found, W2BlockedError, …); FormNotAvailableError
  * (409 form_not_available) when the year has no bundled W-2 form — no
- * paper copy can have been printed (D8).
+ * paper copy can have been printed (D8). PAY-317: refused, before their W-2 of
+ * now is read, for an employee who was given the one that was filed.
  */
 export async function markFurnishedOnPaper(
   deps: Deps,
@@ -336,6 +399,7 @@ export async function markFurnishedOnPaper(
 ): Promise<{ corrected: boolean }> {
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
+    if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
     // R3-5: the company-local date, like every other January gate.
     if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
       throw new FilingServiceError(
@@ -346,7 +410,7 @@ export async function markFurnishedOnPaper(
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
     if (figures.inForce?.unverified) throw new W2BlockedError([]);
-    await assertAsFiled(tx, year, figures, []);
+    await assertAsFiled(tx, year, figures, "mark");
     const { corrected, inserted } = await furnishCurrent(tx, {
       employeeId,
       taxYear: year,
@@ -403,7 +467,10 @@ function isOnHold(f: W2Figures): boolean {
   return isW2Blocked(f) || f.box1Cents === null || f.inForce?.unverified === true;
 }
 
-/** R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected"). */
+/**
+ * R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected").
+ * PAY-317: nor is one given as it was filed: a difference that is left takes a Form W-2c.
+ */
 function viewOf(
   f: W2Figures,
   year: number,
@@ -412,6 +479,7 @@ function viewOf(
   appTz: string,
 ): FurnishingView {
   const blocked = isOnHold(f);
+  const settled = f.inForce?.asFiled !== undefined;
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
@@ -423,11 +491,36 @@ function viewOf(
       );
   const latest = latestRow(rows);
   return {
-    corrected: !blocked && state.corrected,
-    correctionToFurnish: !blocked && state.correctionToFurnish,
+    corrected: !blocked && !settled && state.corrected,
+    correctionToFurnish: !blocked && !settled && state.correctionToFurnish,
     furnished: latest ? (VIA[latest.method] ?? "unknown") : "none",
     furnishedOn: latest ? localDate(latest.furnishedAt, appTz) : null,
   };
+}
+
+/**
+ * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
+ * corrected copy is made of it. When the EIN as filed isn't recorded, only for
+ * somebody without a W-2: whoever has one is sent to support for it.
+ */
+async function differentFromFiled(
+  db: Pick<Db, "select">,
+  year: number,
+  figures: readonly ReadableW2Figures[],
+  rows: ReadonlyMap<number, readonly FurnishingRow[]>,
+  corrections: ReadonlyMap<number, EmployerCorrection>,
+): Promise<Set<number>> {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return new Set();
+  const isEinUnknown = await einNotRecorded(db, year);
+  const copies = await ordinaryCopies(db, year, figures, rows, corrections);
+  const ids = figures.map((f) => f.employeeId);
+  return new Set(
+    ids.filter(
+      (id) =>
+        copies.get(id)?.print === "w2_not_as_filed" &&
+        !(isEinUnknown && isDelivered(rows.get(id) ?? [])),
+    ),
+  );
 }
 
 /** R8: furnishing fields for every W-2 of the year, by employee. */
@@ -443,13 +536,17 @@ export async function furnishingViews(
   // A W-2 on hold says so itself and is never owed.
   const readable = figures.filter((f): f is ReadableW2Figures => !isOnHold(f));
   const forEmployer = await filedEmployerCorrections(deps.db, year, readable, rows);
+  const refused = await differentFromFiled(deps.db, year, readable, rows, forEmployer);
   return new Map(
     figures.map((f) => {
       const owed = forEmployer.get(f.employeeId);
       const consented = electronic.has(f.employeeId);
       const electronicUntil = consented ? null : (cutoffs.get(f.employeeId) ?? null);
       const channel = { consented, electronicUntil };
-      const view = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
+      const own = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
+      const view = refused.has(f.employeeId)
+        ? { ...own, corrected: false, correctionToFurnish: false }
+        : own;
       if (owed === undefined) return [f.employeeId, view];
       if (owed === "no") return [f.employeeId, { ...view, correctionToFurnish: false }];
       // The other two also hold a W-2 without a newer copy to give (ruling 83).
@@ -466,7 +563,7 @@ export async function furnishingViews(
  * both carry the IMPORTANT subject) ended 'failed' in the outbox, with the
  * company-local date of the failed attempt (N4). An employee drops off once
  * a paper_handed or admin_print furnishing of the year is recorded AFTER
- * that failure. Names only: no address, no amounts. Sorted by name.
+ * that failure (by the time of the record: a paper copy can carry an earlier day). Names only: no address, no amounts. Sorted by name.
  */
 export async function undeliveredW2Notices(
   db: Pick<Db, "select">,
@@ -504,7 +601,7 @@ export async function undeliveredW2Notices(
     }
   }
   const paper = await db
-    .select({ employeeId: w2Furnishings.employeeId, furnishedAt: w2Furnishings.furnishedAt })
+    .select({ employeeId: w2Furnishings.employeeId, recordedAt: w2Furnishings.createdAt })
     .from(w2Furnishings)
     .where(
       and(
@@ -516,7 +613,7 @@ export async function undeliveredW2Notices(
   const out: { employeeId: number; legalName: string; failedOn: string }[] = [];
   for (const [employeeId, f] of latest) {
     const answered = paper.some(
-      (p) => p.employeeId === employeeId && p.furnishedAt.getTime() > f.at.getTime(),
+      (p) => p.employeeId === employeeId && p.recordedAt.getTime() > f.at.getTime(),
     );
     if (!answered) {
       out.push({ employeeId, legalName: f.legalName, failedOn: localDate(f.at, appTz) });
@@ -634,13 +731,18 @@ type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
  * What the employee gets online: their W-2 of now, a given copy they keep
  * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
  * once: "Mark as filed" doesn't take the employee lock, so a second reading
- * could see a filing that the first one didn't.
+ * could see a filing that the first one didn't. PAY-317: a W-2 given as it was
+ * filed is what they get, whatever their W-2 says now.
  */
 async function onlineChoice(
   db: Pick<Db, "select">,
   year: number,
   figures: ReadableW2Figures,
 ): Promise<"now" | "refused" | KeptCopy> {
+  const { inForce } = figures;
+  if (inForce?.asFiled) {
+    return { boxesHash: inForce.boxesHash, corrected: inForce.asFiled.corrected };
+  }
   const online = await onlineAfterFiling(db, year, figures);
   if (online === "refused") return online;
   const untilCorrected = await copyUntilCorrected(db, figures.employeeId, year, figures);
@@ -858,6 +960,18 @@ async function postCorrectionOnline(
   return true;
 }
 
+/** The filing settles it: given as filed, or no correction for box c is owed after it. */
+async function nothingOwed(
+  tx: Tx,
+  taxYear: number,
+  figures: ReadableW2Figures,
+  rows: readonly FurnishingRow[],
+): Promise<boolean> {
+  if (figures.inForce?.asFiled) return true;
+  if (!(await w2w3Filed(tx, taxYear))) return false;
+  return (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed";
+}
+
 /**
  * R6 + review round D1: when the employee may hold a copy with other figures
  * and the latest DELIVERY of their channel is not the current figures,
@@ -870,7 +984,8 @@ async function postCorrectionOnline(
  * mail when there is a login → "w2_paper_correction_needed". Not furnished,
  * blocked or not yet available → null; so is a year filed with SSA, unless the
  * W-2 as filed is owed for box c (PAY-304, ruling 80: a changed amount, EIN or
- * state number alone sends nothing then). The caller holds the employee lock in `tx`.
+ * state number alone sends nothing then), and one given as it was filed (PAY-317).
+ * The caller holds the employee lock in `tx`.
  */
 export async function furnishCorrectionIfNeeded(
   tx: Tx,
@@ -883,9 +998,7 @@ export async function furnishCorrectionIfNeeded(
   const rows = await furnishingRows(tx, employeeId, taxYear);
   if (rows.length === 0) return null;
   const figures = await printableFigures(tx, employeeId, taxYear);
-  if (figures === null) return null;
-  const isFiled = await w2w3Filed(tx, taxYear);
-  if (isFiled && (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed") return null;
+  if (figures === null || (await nothingOwed(tx, taxYear, figures, rows))) return null;
   const hash = copyHash(employeeId, taxYear, figures);
   const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
   const employee = found[0];

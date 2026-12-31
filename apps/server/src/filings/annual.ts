@@ -83,7 +83,11 @@ import {
 } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
-import { AddressUnreadableError, w2EmployeeAddressAt } from "../change-requests/address-history.js";
+import {
+  AddressUnreadableError,
+  w2AddressOn,
+  w2EmployeeAddressAt,
+} from "../change-requests/address-history.js";
 import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
@@ -106,11 +110,13 @@ import {
   type InForceCopy,
   isCorrected,
   latestGivenCopies,
+  provenCopies,
   type W2HashFigures,
   w2FiguresHash,
   wasGiven,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
+import { linksInForceOf } from "./w2-as-filed-link.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
 import {
   type Deps,
@@ -629,7 +635,7 @@ type ReadDb = Pick<Db, "select">;
  * FILING_CLOSE_LOCK there, and opening a second transaction would read
  * outside its lock.
  */
-async function inW2Snapshot<T>(db: ReadDb, fn: (r: ReadDb) => Promise<T>): Promise<T> {
+export async function inW2Snapshot<T>(db: ReadDb, fn: (r: ReadDb) => Promise<T>): Promise<T> {
   if (is(db, PgTransaction)) return fn(db);
   const root = db as Partial<Pick<Db, "transaction">>;
   if (typeof root.transaction !== "function") return fn(db);
@@ -877,7 +883,8 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * that shows an EIN put on file after the filing date of a filed year. PAY-304:
  * when nobody knows which EIN was filed, any copy that differs only in its EIN
  * and in blank numbers stands: the app can't say that it is wrong. Box c has its
- * own rule (copyInForce).
+ * own rule (copyInForce). PAY-317: a W-2 given as it was filed comes before all of
+ * that, also while the W-2 of now is on hold or has the same figures.
  */
 async function withCopiesInForce(
   db: ReadDb,
@@ -889,7 +896,10 @@ async function withCopiesInForce(
   const notKnown = await einNotRecorded(db, year);
   const ids = figures.map((f) => f.employeeId);
   const given = await latestGivenCopies(db, year, ids, employer);
+  const asFiled = await copiesAsFiled(db, year, ids, employer);
   return figures.map((f) => {
+    const linked = asFiled.get(f.employeeId);
+    if (linked) return { ...f, inForce: linked };
     const copy = given.get(f.employeeId);
     if (copy === undefined || f.box1Cents === null) return f;
     const inForce = copyInForce(year, copy, f, notKnown ? "not_known" : eins);
@@ -900,6 +910,28 @@ async function withCopiesInForce(
       ...(notGiven.length > 0 ? { notGiven } : {}),
     };
   });
+}
+
+/** PAY-317: the W-2s given as they were filed; none while the year is not filed. */
+async function copiesAsFiled(
+  db: ReadDb,
+  year: number,
+  ids: readonly number[],
+  employer: YearEmployer,
+): Promise<Map<number, InForceCopy>> {
+  if (employer.history.filing === null) return new Map();
+  const inForce = await linksInForceOf(db, ids, year);
+  const proven = await provenCopies(db, year, [...inForce.values()]);
+  return new Map(
+    [...inForce].map(([employeeId, { boxesHash, corrected, unverified }]) => [
+      employeeId,
+      {
+        boxesHash,
+        asFiled: { corrected },
+        ...(unverified || !proven.has(employeeId) ? { unverified: true as const } : {}),
+      },
+    ]),
+  );
 }
 
 /**
@@ -1708,6 +1740,17 @@ export async function w2InputWithBoxes(
   return { input, boxes };
 }
 
+/** PAY-317: who a W-2 was filed for and by; the SSN and EIN as stored (encrypted). */
+export interface W2Identity {
+  legalName: string;
+  ssn: string;
+  ein: string;
+  /** Box f prints the address in effect on this ISO date. */
+  addressAsOf: string;
+  /** As it was on file then: the time of the print. Absent: as it is on file now. */
+  addressKnownAt?: Date | undefined;
+}
+
 /**
  * PAY-223 (brief §5.3): the W-2 PDF input for `figures` — the current
  * figures (w2InputWithBoxes) or a frozen version's. Identity fields (box a
@@ -1717,7 +1760,8 @@ export async function w2InputWithBoxes(
  * PAY-299: box b (and the IL/NY default) is the EIN the figures name, read
  * once, so the PDF agrees with their hash even when the EIN changes meanwhile;
  * W2EinUnknownError when nobody can tell which it is. not_found when the
- * employee row is gone.
+ * employee row is gone. PAY-317: `as` prints the W-2 as it was filed instead: that
+ * name, SSN and EIN, and the address in effect on the day of the print.
  */
 export async function w2InputFromFigures(
   deps: { db: Pick<Db, "select">; config: AppConfig },
@@ -1726,6 +1770,7 @@ export async function w2InputFromFigures(
   figures: W2PrintFigures,
   box15: Box15Resolver,
   employer: Employer,
+  as?: W2Identity,
 ): Promise<W2Input> {
   const { db, config } = deps;
   const rows = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
@@ -1737,15 +1782,18 @@ export async function w2InputFromFigures(
   // both resolved through the effective-dated change-request history.
   // Spec 24 (PAY-116) PR-4: a decrypt failure here (after the probe passed)
   // is a typed hold — AddressUnreadableError / SsnUnreadableError, 409.
-  const boxFAddress = await w2EmployeeAddressAt(db, employeeId, year, config.encryptionKey);
-  const ein = await einOfFigures(db, year, figures.einDigest ?? null);
+  const boxFAddress = as
+    ? await w2AddressOn(db, employeeId, as.addressAsOf, config.encryptionKey, as.addressKnownAt)
+    : await w2EmployeeAddressAt(db, employeeId, year, config.encryptionKey);
+  const ein = as ? as.ein : await einOfFigures(db, year, figures.einDigest ?? null);
+  const { legalName, ssn } = as ?? { legalName: employee.legalName, ssn: employee.taxId };
 
   return {
     taxYear: year,
     employer: await employerBlock(db, config, { ein, employer }),
     employee: {
-      legalName: employee.legalName,
-      ssn: employee.taxId ? formatSsn(decryptSsn(employee.taxId, config.encryptionKey)) : null,
+      legalName,
+      ssn: ssn ? formatSsn(decryptSsn(ssn, config.encryptionKey)) : null,
       address: asAddress(boxFAddress),
     },
     // Box d control number = the employee ID (D5).
@@ -2190,7 +2238,9 @@ async function recordNotice(
  * A recipient's W-2 of the year with the render checks, or null when they
  * have none: a recipient is anyone with an issued W-2 run in the year, and
  * one whose runs carry no W-2 entries has no W-2 to tell them about (not a
- * failure, so it does not stop the year from being notified).
+ * failure, so it does not stop the year from being notified). PAY-317: null too
+ * once they were given the W-2 as it was filed, on hold or not and on both
+ * channels: nothing makes another notice due.
  */
 async function recipientFigures(
   db: ReadDb,
@@ -2198,7 +2248,7 @@ async function recipientFigures(
   year: number,
 ): Promise<W2Figures | null> {
   const own = (await w2FiguresForYear(db, year)).find((f) => f.employeeId === employeeId);
-  if (own === undefined) return null;
+  if (own === undefined || own.inForce?.asFiled) return null;
   return (await withRenderChecks(db, year, [own]))[0] ?? null;
 }
 

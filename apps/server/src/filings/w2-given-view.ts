@@ -1,0 +1,190 @@
+/**
+ * PAY-317: what the W-2/W-3 page says about employees who were given a W-2: whose
+ * W-2 of now differs from the filing, which one they have, and whether the
+ * ordinary print and "given on paper" are open. It only reads, and returns ids
+ * and codes: never a name, amount, SSN, EIN or hash.
+ */
+
+import { and, eq, inArray } from "drizzle-orm";
+import { emailOutbox, employees, w2Furnishings } from "@payroll/db";
+import { hasTemplate } from "@payroll/documents";
+import { EVENT_TYPE } from "@payroll/notifications";
+import { type GivenDiffersEntry, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
+import { employerOnW2s } from "../company/w2-employer.js";
+import type { Db } from "../db.js";
+import { canBeGiven, type ReadableW2Figures, type W2Figures } from "./annual.js";
+import { heldW2 } from "./w2-as-filed-policy.js";
+import {
+  type CopyContext,
+  copyContext,
+  copyFactsOf,
+  identityChangedSince,
+} from "./w2-copy-facts.js";
+import {
+  copyHash,
+  countedRows,
+  type EmployerCorrection,
+  type FiledYear,
+  filedEmployerCorrections,
+  filedMismatches,
+  filedYearOf,
+  type FurnishingRow,
+  furnishingRowsByEmployee,
+  hashVersionFor,
+  isCorrected,
+  isDelivered,
+  isInHand,
+  latestRow,
+  type OrdinaryCopy,
+  ordinaryCopies,
+  withFiledFigures,
+} from "./w2-furnish-core.js";
+
+type ReadDb = Pick<Db, "select">;
+
+export interface GivenW2View {
+  givenDiffers: GivenDiffersEntry[];
+  /** The ordinary print packet is open for this employee. */
+  canPrint(employeeId: number): boolean;
+  /** "Given on paper" is open for this employee. */
+  canMarkPaper(employeeId: number): boolean;
+}
+
+type Rows = ReadonlyMap<number, readonly FurnishingRow[]>;
+
+/** On hold or not, the W-2 given as it was filed prints again. */
+function isPrintable(f: W2Figures): f is ReadableW2Figures {
+  return canBeGiven(f) || (f.inForce?.asFiled !== undefined && !f.inForce.unverified);
+}
+
+export async function givenW2View(
+  db: ReadDb,
+  year: number,
+  figures: readonly W2Figures[],
+): Promise<GivenW2View> {
+  const printable = figures.filter(isPrintable);
+  const ids = printable.map((f) => f.employeeId);
+  const rows = await furnishingRowsByEmployee(db, ids, year);
+  const corrections = await filedEmployerCorrections(db, year, printable, rows);
+  const copies = await ordinaryCopies(db, year, printable, rows, corrections);
+  const hasForm = hasTemplate(year, "fw2");
+  return {
+    givenDiffers: await givenDiffersOf(db, year, printable, rows, corrections, copies),
+    canPrint: (id) => hasForm && copies.get(id)?.print === "ok",
+    canMarkPaper: (id) => hasForm && copies.get(id)?.mark === "ok",
+  };
+}
+
+async function givenDiffersOf(
+  db: ReadDb,
+  year: number,
+  figures: readonly ReadableW2Figures[],
+  rows: Rows,
+  corrections: ReadonlyMap<number, EmployerCorrection>,
+  copies: ReadonlyMap<number, OrdinaryCopy>,
+): Promise<GivenDiffersEntry[]> {
+  const filed = year < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, year);
+  if (filed === null) return [];
+  const differing = await whoDiffers(db, filed, figures, rows, corrections);
+  if (differing.length === 0) return [];
+  const employer = await employerOnW2s(db, year);
+  const { filing } = employer.history;
+  if (filing === null) return [];
+  const of = (id: number) => rows.get(id) ?? [];
+  const inHand = differing.flatMap((f) => of(f.employeeId).filter(isInHand));
+  const ctx = await copyContext(db, year, employer, filing.filedOn, inHand);
+  const failed = await failedNotices(db, inHand);
+  return differing
+    .map((f) => {
+      const own = of(f.employeeId);
+      const bounced = hasBounced(own, failed);
+      const asFiled = filed.revision.figures.get(f.employeeId) ?? null;
+      const reached = copiesReached(own, failed, bounced);
+      return {
+        employeeId: f.employeeId,
+        has: heldW2(reached.map((r) => copyFactsOf(ctx, r, own, asFiled))),
+        bounced,
+        canReprint: isSameReprint(ctx, f, own, copies.get(f.employeeId)),
+      };
+    })
+    .sort((a, b) => a.employeeId - b.employeeId);
+}
+
+/** Given a W-2, but not as it was filed, and their next copy would be neither the filed one nor owed. */
+async function whoDiffers(
+  db: ReadDb,
+  filed: FiledYear,
+  figures: readonly ReadableW2Figures[],
+  rows: Rows,
+  corrections: ReadonlyMap<number, EmployerCorrection>,
+): Promise<ReadableW2Figures[]> {
+  const given = figures.filter(
+    (f) =>
+      !f.inForce?.asFiled &&
+      corrections.get(f.employeeId) !== "owed" &&
+      isDelivered(rows.get(f.employeeId) ?? []),
+  );
+  if (given.length === 0) return [];
+  const mismatches = await filedMismatches(db, filed, given);
+  const asFiled = await withFiledFigures(db, filed, given);
+  return given.filter(
+    ({ employeeId }) => mismatches.get(employeeId) === "differs" && !asFiled.has(employeeId),
+  );
+}
+
+/** The postings among `rows` whose email failed. Mail and row are written in one transaction, so at one time. */
+async function failedNotices(db: ReadDb, rows: readonly FurnishingRow[]): Promise<Set<number>> {
+  const posted = rows.filter((r) => r.method === "portal_notice").map((r) => r.id);
+  if (posted.length === 0) return new Set();
+  const failed = await db
+    .select({ id: w2Furnishings.id })
+    .from(w2Furnishings)
+    .innerJoin(employees, eq(employees.id, w2Furnishings.employeeId))
+    .innerJoin(
+      emailOutbox,
+      and(
+        eq(emailOutbox.userId, employees.userId),
+        eq(emailOutbox.createdAt, w2Furnishings.createdAt),
+      ),
+    )
+    .where(
+      and(
+        inArray(w2Furnishings.id, posted),
+        eq(emailOutbox.status, "failed"),
+        inArray(emailOutbox.eventType, [EVENT_TYPE.w2Available, EVENT_TYPE.w2Changed]),
+      ),
+    );
+  return new Set(failed.map((r) => r.id));
+}
+
+/** The last posting didn't arrive, and no paper copy was recorded after it. */
+function hasBounced(rows: readonly FurnishingRow[], failed: ReadonlySet<number>): boolean {
+  const posted = latestRow(rows, "portal_notice");
+  if (posted === null || !failed.has(posted.id)) return false;
+  return (latestRow(rows, "paper_handed")?.id ?? 0) < posted.id;
+}
+
+/** The last copy delivered; after a bounced notice, everything else that did reach them. */
+function copiesReached(
+  rows: readonly FurnishingRow[],
+  failed: ReadonlySet<number>,
+  bounced: boolean,
+): FurnishingRow[] {
+  if (bounced) return rows.filter((r) => isInHand(r) && !failed.has(r.id));
+  const last = latestRow(rows.filter((r) => isDelivered([r])));
+  return last ? [last] : [];
+}
+
+/** The packet would be the very copy they have: figures, mark, name and SSN. */
+function isSameReprint(
+  ctx: CopyContext,
+  f: ReadableW2Figures,
+  rows: readonly FurnishingRow[],
+  copy: OrdinaryCopy | undefined,
+): boolean {
+  const held = latestRow(rows.filter(isInHand));
+  if (held === null || copy?.print !== "ok" || !copy.isHeld) return false;
+  const hash = copyHash(f.employeeId, ctx.year, f);
+  const corrected = isCorrected(countedRows(rows, f), hash, hashVersionFor(ctx.year));
+  return corrected === held.corrected && !identityChangedSince(ctx, held);
+}
