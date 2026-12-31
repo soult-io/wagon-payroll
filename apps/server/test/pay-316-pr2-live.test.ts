@@ -204,10 +204,9 @@ describe("G5: Ann's W-2 changed after the filing, then she left electronic deliv
       const c = cells(p, "Ann Online");
       expect(tags(c.Delivery)[0]).toEqual(["paper", "secondary"]);
       expect(text(c.Delivery)).not.toContain(ROW.tag);
-      const print = printed ? "Print corrected W-2" : "Print packet";
-      const mark = printed ? " Mark given on paper" : "";
-      expect(text(c.Documents)).toBe(`${PENDING.PAPER_D} Download Copy D ${print}${mark}`);
-      expect(pressable(c.Documents as El, print)).toHaveLength(2);
+      // PAY-317 (R3): a W-2 that differs from the filing is neither corrected nor owed, printed or not.
+      expect(text(c.Documents)).toBe(`${PENDING.PAPER_D} Download Copy D Print packet`);
+      expect(pressable(c.Documents as El, "Print packet")).toHaveLength(2);
 
       await clearMail(env);
       await send(env, DAY);
