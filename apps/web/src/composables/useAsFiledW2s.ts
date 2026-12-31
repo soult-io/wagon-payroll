@@ -174,6 +174,9 @@ export function useAsFiledW2s(page: PageState) {
     anyDiffering: computed(() => differing.value.length > 0),
     isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>
       differing.value.some((c) => c.employeeId === row.employeeId),
+    /** The server keeps the ordinary print open, on either channel. */
+    isOrdinary: (row: Pick<W2FiguresRow, "employeeId">) =>
+      (lists.value.asFiled ?? []).some((e) => e.employeeId === row.employeeId && e.ordinary),
     notInList,
     notSentEmployees,
     open,

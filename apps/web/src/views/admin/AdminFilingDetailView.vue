@@ -475,6 +475,7 @@ function isRefused(row: W2FiguresRow): boolean {
  */
 function canPrintNow(row: W2FiguresRow): boolean {
   if (givenOf(row)) return false;
+  if (asFiled.isOrdinary(row)) return true;
   if (row.filedMismatch === "ein_not_recorded") return !isRefused(row);
   return (
     row.filedMismatch !== "differs" ||
