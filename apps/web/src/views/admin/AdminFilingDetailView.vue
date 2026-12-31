@@ -476,6 +476,7 @@ function isRefused(row: W2FiguresRow): boolean {
 function canPrintNow(row: W2FiguresRow): boolean {
   if (givenOf(row)) return false;
   if (asFiled.isOrdinary(row)) return true;
+  if (row.employerCorrectionBlocked) return false;
   if (row.filedMismatch === "ein_not_recorded") return !isRefused(row);
   return (
     row.filedMismatch !== "differs" ||
@@ -535,12 +536,17 @@ const filedCorrectionOwed = computed(() =>
 /** PAY-304: the same, owed online and not posted yet. */
 const filedCorrectionOnline = computed(() =>
   otherRows.value.some(
-    (r) => r.employerCorrectionOwed && r.correctionToFurnish && r.consented && !isForSupport(r),
+    (r) =>
+      r.employerCorrectionOwed &&
+      r.correctionToFurnish &&
+      r.consented &&
+      !r.employerCorrectionBlocked &&
+      !isForSupport(r),
   ),
 );
 const filedCorrectionBlocked = computed(() =>
   blockedCorrectionText(
-    otherRows.value.filter((r) => r.employerCorrectionBlocked).length,
+    otherRows.value.filter((r) => r.employerCorrectionBlocked && isForSupport(r)).length,
     filing.value?.year ?? 0,
   ),
 );
