@@ -25,6 +25,7 @@ import {
   check,
   customType,
   date,
+  foreignKey,
   index,
   inet,
   integer,
@@ -469,7 +470,9 @@ export const authEvents = pgTable("auth_events", {
  * Admin mutations to payroll-critical config. A `company.update` row is never
  * changed or deleted (PAY-304; trigger in migration 0036): they are the only
  * history of the employer name and address, and W-2s and W-3s as given out and as
- * filed are printed from it. The index serves that read.
+ * filed are printed from it. The index serves that read. Nor is a row that says a
+ * W-2 as filed was printed, given or printed again, or that the owner's own copies
+ * were given or taken back (PAY-317; trigger in migration 0037).
  */
 export const auditEvents = pgTable(
   "audit_events",
@@ -1204,6 +1207,57 @@ export const w2FiledFigures = pgTable(
     check(
       "w2_filed_figures_ein_ciphertext_check",
       sql`${t.einCiphertext} ~ '^enc:v1:[A-Za-z0-9_-]{50,}$'`,
+    ),
+  ],
+);
+
+/**
+ * PAY-317: the owner says that on `handed_on` they handed over or mailed copies
+ * B, C and 2 of the W-2 they filed. Which name, SSN, EIN and amounts are on that
+ * paper isn't known here, so a row is never the source of a print or a
+ * comparison. A row with `takes_back` takes an earlier one back. Append-only by
+ * trigger (migration 0037). Never exported.
+ */
+export const w2OwnCopiesGiven = pgTable(
+  "w2_own_copies_given",
+  {
+    id: serial("id").primaryKey(),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    taxYear: integer("tax_year").notNull(),
+    /**
+     * The latest revision of the filing when the copy was recorded, whether or not
+     * the employee is in it. NULL: the filing has no figures of employees, or this
+     * row takes another back.
+     */
+    filedRevision: integer("filed_revision"),
+    handedOn: date("handed_on"),
+    /** The owner confirmed that they wrote CORRECTED on the copies; false: not confirmed. */
+    corrected: boolean("corrected"),
+    takesBack: integer("takes_back"),
+    actorId: text("actor_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("w2_own_copies_given_key_uniq").on(t.id, t.employeeId, t.taxYear),
+    uniqueIndex("w2_own_copies_given_takes_back_uniq").on(t.takesBack),
+    index("w2_own_copies_given_employee_year_idx").on(t.employeeId, t.taxYear),
+    foreignKey({
+      name: "w2_own_copies_given_takes_back_fk",
+      columns: [t.takesBack, t.employeeId, t.taxYear],
+      foreignColumns: [t.id, t.employeeId, t.taxYear],
+    }),
+    check("w2_own_copies_given_tax_year_check", sql`${t.taxYear} BETWEEN 2026 AND 2100`),
+    check("w2_own_copies_given_revision_check", sql`${t.filedRevision} >= 1`),
+    check(
+      "w2_own_copies_given_handed_on_check",
+      sql`${t.handedOn} >= make_date(${t.taxYear}, 1, 1)`,
+    ),
+    check("w2_own_copies_given_takes_back_check", sql`${t.takesBack} < ${t.id}`),
+    check(
+      "w2_own_copies_given_kind_check",
+      sql`(${t.takesBack} IS NULL AND ${t.handedOn} IS NOT NULL AND ${t.corrected} IS NOT NULL) OR (${t.takesBack} IS NOT NULL AND ${t.handedOn} IS NULL AND ${t.corrected} IS NULL AND ${t.filedRevision} IS NULL)`,
     ),
   ],
 );
