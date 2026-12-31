@@ -2,6 +2,10 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
+/** What can be seen of `text` in `el`; the W-2 list holds a second, hidden copy of a row's texts for other widths. */
+export const shownText = (el: Locator, text: string | RegExp, exact = false): Locator =>
+  el.getByText(text, { exact }).filter({ visible: true });
+
 /** The lowest contrast of any text and any list bullet in `el` with what is behind it (WCAG 2, relative luminance). */
 export async function lowestContrast(el: Locator): Promise<number> {
   return el.evaluate((root) => {
