@@ -14,7 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SSN } from "./pay-222-harness.js";
 import { digits, EIN_A } from "./pay-299-harness.js";
 import { filingId } from "./pay-299b-harness.js";
-import { goTo, type Person, reset316, voidPay } from "./pay-316-harness.js";
+import { addRuns, fileIt, goTo, JUNE, type Person, reset316, voidPay } from "./pay-316-harness.js";
 import { cells, FILING_PAGE, noteOf, tags } from "./pay-316-pr2-fixtures.js";
 import { type El, openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
 import {
@@ -27,7 +27,7 @@ import {
   pat,
   request,
 } from "./pay-317-harness.js";
-import { bounce, has, receives, thenFiled } from "./pay-317-i-harness.js";
+import { bounce, has, listsSay, receives, thenFiled } from "./pay-317-i-harness.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   answerAll,
@@ -180,6 +180,29 @@ describe("print, give, record", () => {
 });
 
 describe("somebody who has a W-2", () => {
+  it("their W-2 here is the one they got, not the one that was filed: nobody is told to print it", async () => {
+    const e = await ann(env);
+    // 5,123.47 posted on the 8th; the email failed, and she left.
+    await receives(env, e, "online, the notice bounced, and she left");
+    await goTo(env, 10);
+    await addRuns(env, e, [JUNE]);
+    // Filed with 6,123.47 on the 12th; that run is voided on the 14th.
+    await fileIt(env);
+    await goTo(env, 14);
+    await voidPay(env, e, JUNE);
+    await goTo(env, 15);
+    // The ordinary print is open: it would be the copy she was sent.
+    expect(await listsSay(env, e)).toEqual({ canPrint: true, canMarkPaper: true });
+    const p = await open();
+    const when = T.WHEN.by(T.DUE);
+    expect(times(p.root, T.T115([`${e.name} (email failed January 8, 2027)`], when))).toBe(1);
+    expect(seen(p.root)).not.toContain("Give them a paper copy within 30 days.");
+    expect(seen(docs(p, e.name))).toContain(T.T112(e.name, when));
+    expect(times(p.root, T.T116)).toBe(1);
+    expect(buttons(p.root, "Mark handed on paper")).toEqual([]);
+    expect(seen(docs(p, e.name))).not.toMatch(/Print packet|Print corrected|Mark given/);
+  });
+
   it.each([
     ["on paper", "on paper", "electronic Given on paper 8 Jan 2027"],
     ["online", "online", "electronic Online since 8 Jan 2027"],
