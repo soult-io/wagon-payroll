@@ -29,6 +29,8 @@ export interface AsFiledFacts {
   yearFiled: boolean;
   hasFiledRows: boolean;
   inLatestRevision: boolean;
+  /** In an earlier revision of the filing and not in the latest one. */
+  onlyInEarlierRevision?: boolean;
   delivered: boolean;
   revisionsAgree: boolean;
   /** The W-2 of now can be given and matches the filing: the ordinary print is right. */
@@ -51,6 +53,7 @@ function filingRefusal(f: AsFiledFacts): AsFiledRefusal | null {
   if (!f.yearFiled) return "w2_year_not_filed";
   if (f.delivered) return "w2_already_given";
   if (!f.hasFiledRows) return "w2_filed_unreadable";
+  if (f.onlyInEarlierRevision) return "w2_revisions_differ";
   if (!f.inLatestRevision) return "w2_not_in_filing";
   if (!f.revisionsAgree) return "w2_revisions_differ";
   if (f.matchesNow) return "w2_matches_filing";

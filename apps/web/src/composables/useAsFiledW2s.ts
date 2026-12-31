@@ -101,7 +101,8 @@ export function useAsFiledW2s(page: PageState) {
       const row = rowsById.value.get(entry.employeeId);
       if (!row || page.isForSupport(row)) return [];
       const notice = page.undelivered.value.find((u) => u.employeeId === entry.employeeId);
-      return [givenDiffersCopy(entry, row, { dueDate, today: day, failedOn: notice?.failedOn })];
+      const failedOn = notice?.failedOn;
+      return [givenDiffersCopy(entry, row, { year: year.value, dueDate, today: day, failedOn })];
     });
   });
   const givenAsFiled = computed(
@@ -182,7 +183,14 @@ export function useAsFiledW2s(page: PageState) {
     differingIds: computed(
       () => new Set((lists.value.givenDiffers ?? []).map((e) => e.employeeId)),
     ),
-    anyDiffering: computed(() => differing.value.length > 0),
+    /** Whoever has a W-2 while the latest record of the filing no longer has it: for support. */
+    changedIds: computed(
+      () =>
+        new Set(
+          (lists.value.givenDiffers ?? []).filter((e) => e.recordChanged).map((e) => e.employeeId),
+        ),
+    ),
+    anyDiffering: computed(() => differing.value.some((c) => c.differs)),
     isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>
       differing.value.some((c) => c.employeeId === row.employeeId),
     /** The server keeps the ordinary print open, on either channel. */

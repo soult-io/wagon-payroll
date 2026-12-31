@@ -98,7 +98,8 @@ function neededBy(
   for (const [employeeId, { facts, now }] of filing.people) {
     const own = prints.filter((p) => p.employeeId === employeeId);
     const print = own.at(-1);
-    const isDue = facts.inLatestRevision && now !== "matches";
+    const inFiling = facts.inLatestRevision || facts.onlyInEarlierRevision === true;
+    const isDue = inFiling && now !== "matches";
     if (facts.delivered || !(isDue || print)) continue;
     out.push({
       employeeId,

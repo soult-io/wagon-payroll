@@ -889,11 +889,16 @@ export async function offChannelCutoffs(
   return out;
 }
 
-/** The latest revision of a filed year: every employee in it, and the figures of those whose row passes its hash. */
+/**
+ * The latest revision of a filed year: every employee in it, and the figures of
+ * those whose row passes its hash; and who is only in an earlier one.
+ */
 interface FiledRevision {
   /** Its number; 0: the filing has no figures. */
   number: number;
   employeeIds: Set<number>;
+  /** In an earlier revision and not in this one: nobody can tell which W-2 SSA has. */
+  onlyEarlier: Set<number>;
   /** The hash on each row, whether or not the row passes it. */
   hashes: Map<number, string>;
   figures: Map<number, FrozenFigures>;
@@ -940,11 +945,16 @@ async function filedRevision(db: Pick<Db, "select">, year: number): Promise<File
   const out: FiledRevision = {
     number: rows[0]?.revision ?? 0,
     employeeIds: new Set(),
+    onlyEarlier: new Set(),
     hashes: new Map(),
     figures: new Map(),
   };
+  // Newest first, so the latest revision is complete before an earlier one comes.
   for (const r of rows) {
-    if (r.revision !== rows[0]?.revision) break;
+    if (r.revision !== out.number) {
+      if (!out.employeeIds.has(r.employeeId)) out.onlyEarlier.add(r.employeeId);
+      continue;
+    }
     out.employeeIds.add(r.employeeId);
     out.hashes.set(r.employeeId, r.boxesHash);
     const figures = provenFigures(r.employeeId, year, r);
@@ -981,9 +991,14 @@ export async function filedYearOf(
   };
 }
 
-/** The mismatch of a W-2 whose own figures are not what decides. */
+/**
+ * The mismatch of a W-2 whose own figures are not what decides. PAY-317 (ruling
+ * F10): whoever is only in an earlier revision has a W-2 that differs, whatever
+ * it says now.
+ */
 export function mismatchWithoutFigures(filed: FiledYear, employeeId: number): FiledMismatch {
-  const { employeeIds } = filed.revision;
+  const { employeeIds, onlyEarlier } = filed.revision;
+  if (onlyEarlier.has(employeeId)) return "differs";
   if (employeeIds.size > 0 && !employeeIds.has(employeeId)) return "not_in_filing";
   return filed.einNotRecorded ? "ein_not_recorded" : "differs";
 }

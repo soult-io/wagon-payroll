@@ -77,7 +77,8 @@ export async function filedYearView(
   const ready = figures.filter(canBeGiven);
   const mismatches = await filedMismatches(db, filed, ready);
   const withW2 = new Set(figures.map((f) => f.employeeId));
-  const lost = [...filed.revision.employeeIds].filter((id) => !withW2.has(id));
+  const { employeeIds, onlyEarlier } = filed.revision;
+  const lost = [...employeeIds, ...onlyEarlier].filter((id) => !withW2.has(id));
   const notSent = await notSentOf(db, filed, mismatches, lost);
   // A copy given as filed hides that their W-2 of now is another one.
   const linked = ready.filter((f) => f.inForce?.asFiled).map((f) => ({ ...f, inForce: undefined }));
@@ -97,7 +98,7 @@ export async function filedYearView(
   };
 }
 
-/** Of `mismatches` and `lost` (in the filing, no W-2 now): on electronic delivery and not given a W-2. */
+/** Of `mismatches` and `lost` (in a revision of the filing, no W-2 now): on electronic delivery and not given a W-2. */
 async function notSentOf(
   db: Db,
   filed: FiledYear,

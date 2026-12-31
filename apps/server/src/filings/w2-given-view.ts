@@ -13,6 +13,7 @@ import { type GivenDiffersEntry, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/
 import { employerOnW2s } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { canBeGiven, type ReadableW2Figures, type W2Figures } from "./annual.js";
+import { linksInForceOf } from "./w2-as-filed-link.js";
 import { heldW2 } from "./w2-as-filed-policy.js";
 import {
   type CopyContext,
@@ -85,29 +86,46 @@ async function givenDiffersOf(
 ): Promise<GivenDiffersEntry[]> {
   const filed = year < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, year);
   if (filed === null) return [];
+  const changed = await givenAndOnlyEarlier(db, filed);
   const differing = await whoDiffers(db, filed, figures, rows, corrections);
-  if (differing.length === 0) return [];
+  const ids = [...new Set([...differing, ...changed.keys()])];
+  if (ids.length === 0) return [];
   const employer = await employerOnW2s(db, year);
   const { filing } = employer.history;
   if (filing === null) return [];
-  const of = (id: number) => rows.get(id) ?? [];
-  const inHand = differing.flatMap((f) => of(f.employeeId).filter(isInHand));
+  const of = (id: number) => changed.get(id) ?? rows.get(id) ?? [];
+  const now = new Map(figures.map((f) => [f.employeeId, f]));
+  const inHand = ids.flatMap((id) => of(id).filter(isInHand));
   const ctx = await copyContext(db, year, employer, filing.filedOn, inHand);
   const failed = await failedNotices(db, inHand);
-  return differing
-    .map((f) => {
-      const own = of(f.employeeId);
+  return ids
+    .map((employeeId) => {
+      const own = of(employeeId);
+      const f = now.get(employeeId);
       const bounced = hasBounced(own, failed);
-      const asFiled = filed.revision.figures.get(f.employeeId) ?? null;
+      const asFiled = filed.revision.figures.get(employeeId) ?? null;
       const reached = copiesReached(own, failed, bounced);
       return {
-        employeeId: f.employeeId,
+        employeeId,
         has: heldW2(reached.map((r) => copyFactsOf(ctx, r, own, asFiled))),
         bounced,
-        canReprint: isSameReprint(ctx, f, own, copies.get(f.employeeId)),
+        canReprint: f !== undefined && isSameReprint(ctx, f, own, copies.get(employeeId)),
+        ...(changed.has(employeeId) ? { recordChanged: true as const } : {}),
       };
     })
     .sort((a, b) => a.employeeId - b.employeeId);
+}
+
+/**
+ * PAY-317 (ruling F10): given a W-2, not one printed as filed, and only in an
+ * earlier revision of the filing; with their copies. Whatever their W-2 is now.
+ */
+async function givenAndOnlyEarlier(db: ReadDb, { taxYear, revision }: FiledYear): Promise<Rows> {
+  const ids = [...revision.onlyEarlier];
+  if (ids.length === 0) return new Map();
+  const rows = await furnishingRowsByEmployee(db, ids, taxYear);
+  const asFiled = await linksInForceOf(db, ids, taxYear);
+  return new Map([...rows].filter(([id, own]) => isDelivered(own) && !asFiled.has(id)));
 }
 
 /** Given a W-2, but not as it was filed, and their next copy would be neither the filed one nor owed. */
@@ -117,7 +135,7 @@ async function whoDiffers(
   figures: readonly ReadableW2Figures[],
   rows: Rows,
   corrections: ReadonlyMap<number, EmployerCorrection>,
-): Promise<ReadableW2Figures[]> {
+): Promise<number[]> {
   const given = figures.filter(
     (f) =>
       !f.inForce?.asFiled &&
@@ -127,9 +145,9 @@ async function whoDiffers(
   if (given.length === 0) return [];
   const mismatches = await filedMismatches(db, filed, given);
   const asFiled = await withFiledFigures(db, filed, given);
-  return given.filter(
-    ({ employeeId }) => mismatches.get(employeeId) === "differs" && !asFiled.has(employeeId),
-  );
+  return given
+    .map((f) => f.employeeId)
+    .filter((id) => mismatches.get(id) === "differs" && !asFiled.has(id));
 }
 
 /** The postings among `rows` whose email failed. Mail and row are written in one transaction, so at one time. */

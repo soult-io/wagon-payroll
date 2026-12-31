@@ -144,6 +144,7 @@ import {
   givenAsFiledText,
   NEEDS_FILED_TAG,
   printedAsFiledText,
+  recordChangedText,
   undeliveredTexts,
 } from "../../lib/w2-as-filed-rows";
 import {
@@ -472,10 +473,19 @@ const asFiled = useAsFiledW2s({
   isForSupport,
   reload: reloadW2List,
 });
-const { task: asFiledTask, due: asFiledDue, notInList, anyDiffering, differingIds } = asFiled;
+const {
+  task: asFiledTask,
+  due: asFiledDue,
+  notInList,
+  anyDiffering,
+  differingIds,
+  changedIds,
+} = asFiled;
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
 const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
+const needsCheck = (row: W2FiguresRow): boolean =>
+  needsCheckBeforeGiving(row) || givenOf(row)?.checkFirst === true;
 /** The filed W-2 can't be printed, and neither can the one of now: the row gives the reason. */
 function isRefused(row: W2FiguresRow): boolean {
   const entry = actionsOf(row)?.entry;
@@ -1586,7 +1596,7 @@ onMounted(async () => {
           data-testid="w2-undelivered-notices"
         >
           <p
-            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds })"
+            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds })"
             :key="text"
             class="undelivered"
           >
@@ -1624,6 +1634,7 @@ onMounted(async () => {
                 <span class="muted small block">Paper copy</span>
                 <span v-if="row.paperHandedOn">Handed {{ longDate(row.paperHandedOn) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
+                <span v-else-if="changedIds.has(row.employeeId)">{{ recordChangedText(row.legalName, filing.year) }}</span>
                 <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
                 <Button
                   v-else
@@ -1890,7 +1901,7 @@ onMounted(async () => {
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheckBeforeGiving(data) || givenOf(data)?.differs"
+                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheck(data) || givenOf(data)?.differs"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1911,7 +1922,7 @@ onMounted(async () => {
                     severity="warn"
                   />
                   <Tag
-                    v-else-if="needsCheckBeforeGiving(data)"
+                    v-else-if="needsCheck(data)"
                     :value="CHECK_BEFORE_GIVING_TAG"
                     severity="warn"
                   />

@@ -120,6 +120,8 @@ export interface GivenCopy {
   reissued: boolean;
   /** The W-2 here is another one. */
   differs: boolean;
+  /** Checks says not to give out a W-2 yet, on either channel. */
+  checkFirst: boolean;
   needsFiled: boolean;
 }
 
@@ -142,6 +144,7 @@ export function givenAsFiledCopy(e: GivenAsFiledEntry): GivenCopy {
     canReprint: !e.recordChanged,
     reissued: true,
     differs: e.differsNow,
+    checkFirst: false,
     needsFiled: false,
   };
 }
@@ -200,21 +203,28 @@ function givenDiffersText(
   }
 }
 
+/** The latest record of the filing no longer has them: the reason and the next step, everywhere. */
+export const recordChangedText = (name: string, year: number): string =>
+  asFiledRefusalLine("w2_revisions_differ", { name, year });
+
 /** An employee who has another W-2, while the one here differs from the filing. */
 export function givenDiffersCopy(
   e: GivenDiffersEntry,
   row: Pick<W2FiguresRow, "legalName" | "furnished">,
-  due: DueContext & { failedOn: string | undefined },
+  due: DueContext & { year: number; failedOn: string | undefined },
 ): GivenCopy {
+  const { legalName } = row;
+  const changed = e.recordChanged === true;
   return {
     employeeId: e.employeeId,
-    legalName: row.legalName,
-    text: givenDiffersText(e, row.legalName, due),
-    isAboutReprint: true,
-    canReprint: e.has === "filed" && e.canReprint && !e.bounced,
+    legalName,
+    text: changed ? recordChangedText(legalName, due.year) : givenDiffersText(e, legalName, due),
+    isAboutReprint: !changed,
+    canReprint: !changed && e.has === "filed" && e.canReprint && !e.bounced,
     reissued: row.furnished === "paper",
-    differs: true,
-    needsFiled: e.bounced || e.has === "different_before",
+    differs: !changed,
+    checkFirst: changed,
+    needsFiled: !changed && (e.bounced || e.has === "different_before"),
   };
 }
 
@@ -264,6 +274,7 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
  * The employees whose "your W-2 is ready" email failed. In a filed year (from
  * 2026) those whose W-2 can't be printed here have their own paragraph, and so
  * have the `differing`: their packet could be a copy other than the filed one.
+ * The `changed` are for support, each with the reason.
  */
 export function undeliveredTexts(
   notices: readonly UndeliveredNotice[],
@@ -271,15 +282,23 @@ export function undeliveredTexts(
     year,
     filed,
     differing,
+    changed,
     dueDate,
     today,
-  }: DueContext & { year: number; filed: boolean; differing: ReadonlySet<number> },
+  }: DueContext & {
+    year: number;
+    filed: boolean;
+    differing: ReadonlySet<number>;
+    changed: ReadonlySet<number>;
+  },
 ): string[] {
+  const forSupport = notices.filter((u) => changed.has(u.employeeId));
+  const rest = notices.filter((u) => !changed.has(u.employeeId));
   const refused = filed
-    ? notices.filter((u) => u.canPrint === false || differing.has(u.employeeId))
+    ? rest.filter((u) => u.canPrint === false || differing.has(u.employeeId))
     : [];
   const others = undeliveredNoticesText(
-    failedNames(notices.filter((u) => !refused.includes(u))),
+    failedNames(rest.filter((u) => !refused.includes(u))),
     year,
   );
   const failedOn = refused.map((u) => u.failedOn);
@@ -288,6 +307,7 @@ export function undeliveredTexts(
     ...(refused.length === 0
       ? []
       : [cantPrintUndelivered(refused, { year, by: bouncedBy(dueDate, failedOn, today) })]),
+    ...forSupport.map((u) => recordChangedText(u.legalName, year)),
   ];
 }
 
