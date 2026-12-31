@@ -765,7 +765,9 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
       ["2027-01-13", "2027-02-02", T.WHEN.late],
       ["2026-12-30", "2027-01-25", T.WHEN.by("January 29, 2027")],
       ["2026-12-30", "2027-01-29", T.WHEN.today],
-      ["2026-12-30", "2027-01-30", T.WHEN.late],
+      ["2026-12-30", "2027-01-30", T.WHEN.over],
+      ["2027-01-13", "2027-02-12", T.WHEN.late],
+      ["2027-01-13", "2027-02-13", T.WHEN.over],
       ["2027-01-02", "2027-01-25", T.WHEN.by("February 1, 2027")],
       ["2027-01-01", "2027-01-25", T.WHEN.by("January 31, 2027")],
     ];
@@ -817,7 +819,7 @@ describe("employees who have a W-2, and whose W-2 here differs from the filing",
       for (const [day, when] of [
         ["2027-01-25", T.WHEN.by("January 29, 2027")],
         ["2027-01-29", T.WHEN.today],
-        ["2027-01-30", T.WHEN.late],
+        ["2027-01-30", T.WHEN.over],
       ] as const) {
         today(day);
         expect(times((await open(list)).root, T.T115(who, when))).toBe(1);
