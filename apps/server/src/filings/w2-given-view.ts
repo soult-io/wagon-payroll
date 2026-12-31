@@ -86,7 +86,7 @@ async function givenDiffersOf(
 ): Promise<GivenDiffersEntry[]> {
   const filed = year < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, year);
   if (filed === null) return [];
-  const changed = await givenAndOnlyEarlier(db, filed);
+  const changed = await givenAndRecordChanged(db, filed);
   const differing = await whoDiffers(db, filed, figures, rows, corrections);
   const ids = [...new Set([...differing, ...changed.keys()])];
   if (ids.length === 0) return [];
@@ -117,11 +117,12 @@ async function givenDiffersOf(
 }
 
 /**
- * PAY-317 (ruling F10): given a W-2, not one printed as filed, and only in an
- * earlier revision of the filing; with their copies. Whatever their W-2 is now.
+ * PAY-317, PAY-303: given a W-2, not one printed as filed, and the revisions of
+ * the filing don't agree on it (revisionsDisagree); with their copies. Whatever
+ * their W-2 is now.
  */
-async function givenAndOnlyEarlier(db: ReadDb, { taxYear, revision }: FiledYear): Promise<Rows> {
-  const ids = [...revision.onlyEarlier];
+async function givenAndRecordChanged(db: ReadDb, { taxYear, revision }: FiledYear): Promise<Rows> {
+  const ids = [...revision.onlyEarlier, ...revision.conflicting];
   if (ids.length === 0) return new Map();
   const rows = await furnishingRowsByEmployee(db, ids, taxYear);
   const asFiled = await linksInForceOf(db, ids, taxYear);

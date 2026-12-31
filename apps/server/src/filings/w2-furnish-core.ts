@@ -811,11 +811,12 @@ function heldVerdict(
  * none any more, and an earlier release can have recorded one that Copy A lacks.
  */
 function matchesFiled(
-  employeeId: number,
   taxYear: number,
-  current: W2HashFigures,
-  filed: FrozenFigures | undefined,
+  current: CopyFigures & { employeeId: number },
+  revision: FiledRevision,
 ): boolean {
+  const { employeeId } = current;
+  const filed = agreedFigures(revision, employeeId);
   if (filed === undefined) return false;
   return sameButEmployer(employeeId, taxYear, current, filed, blankStates(current));
 }
@@ -836,6 +837,17 @@ export function sameButEmployer(
   const hash = (f: W2HashFigures) =>
     w2FiguresHash(employeeId, taxYear, { ...withoutNumbers(f, states), employer: undefined });
   return hash(a) === hash(b);
+}
+
+/** The same apart from box c and the state numbers that are blank on either one. */
+function sameWhereFilled(
+  employeeId: number,
+  taxYear: number,
+  a: W2HashFigures,
+  b: W2HashFigures,
+): boolean {
+  const blank = new Set([...blankStates(a), ...blankStates(b)]);
+  return sameButEmployer(employeeId, taxYear, a, b, blank);
 }
 
 /**
@@ -891,7 +903,7 @@ export async function offChannelCutoffs(
 
 /**
  * The latest revision of a filed year: every employee in it, and the figures of
- * those whose row passes its hash; and who is only in an earlier one.
+ * those whose row passes its hash; and for whom an earlier one says something else.
  */
 interface FiledRevision {
   /** Its number; 0: the filing has no figures. */
@@ -899,20 +911,14 @@ interface FiledRevision {
   employeeIds: Set<number>;
   /** In an earlier revision and not in this one: nobody can tell which W-2 SSA has. */
   onlyEarlier: Set<number>;
+  /**
+   * PAY-303: in conflict. They are in this revision, and an earlier one has other
+   * boxes, state lines or EIN for them: nobody can tell either. Empty before 2026.
+   */
+  conflicting: Set<number>;
   /** The hash on each row, whether or not the row passes it. */
   hashes: Map<number, string>;
   figures: Map<number, FrozenFigures>;
-}
-
-/**
- * The figures on file of a filed year, by employee. One is missing when there
- * is no row for the employee or it fails its hash: then nobody can tell.
- */
-async function figuresAsFiled(
-  db: Pick<Db, "select">,
-  year: number,
-): Promise<Map<number, FrozenFigures>> {
-  return (await filedRevision(db, year)).figures;
 }
 
 export type FiledRow = typeof w2FiledFigures.$inferSelect;
@@ -940,27 +946,62 @@ export async function yearFiledRows(
   return rows.map((r) => r.row);
 }
 
+/** The same W-2 on two rows of the filing: figures and hash version. */
+export function sameFiledFigures(a: FiledRow, b: FiledRow): boolean {
+  return a.boxesHash === b.boxesHash && a.hashVersion === b.hashVersion;
+}
+
+/** Two rows of one employee have the same boxes, state lines and EIN. One that fails its hash proves nothing. */
+function sameFiledDetails(a: FiledRow, b: FiledRow): boolean {
+  if (sameFiledFigures(a, b)) return true;
+  const { employeeId, taxYear } = a;
+  const [first, second] = [a, b].map((r) => provenFigures(employeeId, taxYear, r));
+  return !!first && !!second && sameWhereFilled(employeeId, taxYear, first, second);
+}
+
 async function filedRevision(db: Pick<Db, "select">, year: number): Promise<FiledRevision> {
   const rows = await yearFiledRows(db, null, year);
   const out: FiledRevision = {
     number: rows[0]?.revision ?? 0,
     employeeIds: new Set(),
     onlyEarlier: new Set(),
+    conflicting: new Set(),
     hashes: new Map(),
     figures: new Map(),
   };
+  const latest = new Map<number, FiledRow>();
   // Newest first, so the latest revision is complete before an earlier one comes.
   for (const r of rows) {
     if (r.revision !== out.number) {
-      if (!out.employeeIds.has(r.employeeId)) out.onlyEarlier.add(r.employeeId);
+      const last = latest.get(r.employeeId);
+      if (last === undefined) out.onlyEarlier.add(r.employeeId);
+      else if (year >= W2_CONSENT_GATE_FROM_TAX_YEAR && !sameFiledDetails(r, last))
+        out.conflicting.add(r.employeeId);
       continue;
     }
+    latest.set(r.employeeId, r);
     out.employeeIds.add(r.employeeId);
     out.hashes.set(r.employeeId, r.boxesHash);
     const figures = provenFigures(r.employeeId, year, r);
     if (figures !== null) out.figures.set(r.employeeId, figures);
   }
   return out;
+}
+
+/** The revisions of the filing don't agree on the employee's W-2, so nobody can tell which one SSA has. */
+export function revisionsDisagree(
+  { onlyEarlier, conflicting }: FiledRevision,
+  employeeId: number,
+): boolean {
+  return onlyEarlier.has(employeeId) || conflicting.has(employeeId);
+}
+
+/** What a W-2 has to match; undefined: not in the latest revision, unreadable, or in conflict. */
+function agreedFigures(
+  { figures, conflicting }: FiledRevision,
+  employeeId: number,
+): FrozenFigures | undefined {
+  return conflicting.has(employeeId) ? undefined : figures.get(employeeId);
 }
 
 /** PAY-317: the filing on record no longer has the W-2 with this hash for the employee. */
@@ -992,13 +1033,13 @@ export async function filedYearOf(
 }
 
 /**
- * The mismatch of a W-2 whose own figures are not what decides. PAY-317 (ruling
- * F10): whoever is only in an earlier revision has a W-2 that differs, whatever
- * it says now.
+ * The mismatch of a W-2 whose own figures are not what decides. PAY-317, PAY-303:
+ * where the revisions of the filing don't agree on it, a W-2 differs, whatever it
+ * says now.
  */
 export function mismatchWithoutFigures(filed: FiledYear, employeeId: number): FiledMismatch {
-  const { employeeIds, onlyEarlier } = filed.revision;
-  if (onlyEarlier.has(employeeId)) return "differs";
+  const { employeeIds } = filed.revision;
+  if (revisionsDisagree(filed.revision, employeeId)) return "differs";
   if (employeeIds.size > 0 && !employeeIds.has(employeeId)) return "not_in_filing";
   return filed.einNotRecorded ? "ein_not_recorded" : "differs";
 }
@@ -1032,7 +1073,7 @@ function matchesAsFiled(
   view: (figures: W2HashFigures) => W2HashFigures = (figures) => figures,
 ): boolean {
   const { taxYear, revision } = filed;
-  const asFiled = revision.figures.get(f.employeeId);
+  const asFiled = agreedFigures(revision, f.employeeId);
   const posted = postedFigures(taxYear, f, frozen);
   if (!asFiled || !posted || filed.einNotRecorded) return false;
   const blank = blankStates(asFiled);
@@ -1151,7 +1192,7 @@ function firstCopyRule(
  * The employees whose next copy (the one in force, else the W-2 of now) has the
  * filed figures. Left out: box c, a state number that is blank on either of the
  * two (state corrections don't go to SSA), and the EIN when nobody recorded
- * which one was filed.
+ * which one was filed. Nobody in conflict (agreedFigures).
  */
 export async function withFiledFigures(
   db: Pick<Db, "select">,
@@ -1163,11 +1204,10 @@ export async function withFiledFigures(
   const frozen = await frozenOfYear(db, taxYear, withCopy);
   const view = (f: W2HashFigures) => (filed.einNotRecorded ? { ...f, einDigest: null } : f);
   const matches = (f: CopyFigures & { employeeId: number }) => {
-    const asFiled = revision.figures.get(f.employeeId);
+    const asFiled = agreedFigures(revision, f.employeeId);
     const next = postedFigures(taxYear, f, frozen);
     if (!asFiled || !next) return false;
-    const blank = new Set([...blankStates(asFiled), ...blankStates(next)]);
-    return sameButEmployer(f.employeeId, taxYear, view(next), view(asFiled), blank);
+    return sameWhereFilled(f.employeeId, taxYear, view(next), view(asFiled));
   };
   return new Set(figures.filter(matches).map((f) => f.employeeId));
 }
@@ -1334,16 +1374,14 @@ export async function filedEmployerCorrections(
   const verdicts = await correctedForEmployer(db, taxYear, figures, rows, employer);
   const compares = [...verdicts.values()].some((v) => v.owed || v.wrongSince || v.toPost);
   const noEin = compares && (await einNotRecorded(db, taxYear));
-  const filed = compares ? await figuresAsFiled(db, taxYear) : new Map();
+  const revision = compares ? await filedRevision(db, taxYear) : null;
   const out = new Map<number, EmployerCorrection>();
   for (const f of figures) {
     // PAY-317: they have the W-2 as filed; if that one is wrong, it takes a Form W-2c.
     const verdict = f.inForce?.asFiled ? SETTLED : verdicts.get(f.employeeId);
     const kind =
       verdict &&
-      correctionKind(verdict, noEin, () =>
-        matchesFiled(f.employeeId, taxYear, f, filed.get(f.employeeId)),
-      );
+      correctionKind(verdict, noEin, () => revision !== null && matchesFiled(taxYear, f, revision));
     if (kind) out.set(f.employeeId, kind);
   }
   return out;

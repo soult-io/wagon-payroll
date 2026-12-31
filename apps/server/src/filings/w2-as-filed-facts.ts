@@ -24,6 +24,7 @@ import {
   type FurnishingRow,
   furnishingRowsByEmployee,
   isDelivered,
+  sameFiledFigures,
 } from "./w2-furnish-core.js";
 
 type ReadDb = Pick<Db, "select">;
@@ -88,11 +89,6 @@ function statesOf(verified: VerifiedVersion | null, answers: OwnerAnswers): AsFi
     const sent = answers[state];
     return { state, numberBlank, ...(sent ? { sent } : {}) };
   });
-}
-
-/** The same W-2 on two rows of the filing: figures and hash version. */
-export function sameFiledFigures(a: FiledRow, b: FiledRow): boolean {
-  return a.boxesHash === b.boxesHash && a.hashVersion === b.hashVersion;
 }
 
 function identityFacts(row: FiledRow | undefined): Pick<AsFiledFacts, "name" | "ssn" | "ein"> {

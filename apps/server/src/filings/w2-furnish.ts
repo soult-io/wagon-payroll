@@ -66,6 +66,7 @@ import {
   freezeFigures,
   furnishingState,
   hashVersionFor,
+  revisionsDisagree,
   heldCopy,
   isCorrected,
   latestGivenCopies,
@@ -500,8 +501,9 @@ function viewOf(
 /**
  * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
  * corrected copy is made of it. When the EIN as filed isn't recorded, whoever
- * has a W-2 is sent to support for it, except somebody who is only in an earlier
- * revision of the filing: the EIN isn't their reason.
+ * has a W-2 is sent to support for it, except where the revisions of the filing
+ * don't agree on the W-2: the EIN isn't their reason. PAY-303: nor is one owed to
+ * those in conflict who may print the copy they have again.
  */
 async function differentFromFiled(
   db: Pick<Db, "select">,
@@ -514,10 +516,14 @@ async function differentFromFiled(
   if (filed === null) return new Set();
   const { einNotRecorded: isEinUnknown, revision } = filed;
   const isForEin = (id: number) =>
-    isEinUnknown && !revision.onlyEarlier.has(id) && isDelivered(rows.get(id) ?? []);
+    isEinUnknown && !revisionsDisagree(revision, id) && isDelivered(rows.get(id) ?? []);
   const copies = await ordinaryCopies(db, year, figures, rows, corrections);
-  const ids = figures.map((f) => f.employeeId);
-  return new Set(ids.filter((id) => copies.get(id)?.print === "w2_not_as_filed" && !isForEin(id)));
+  const isDifferent = (id: number) => {
+    const print = copies.get(id)?.print;
+    if (print === "ok") return revision.conflicting.has(id);
+    return print === "w2_not_as_filed" && !isForEin(id);
+  };
+  return new Set(figures.map((f) => f.employeeId).filter(isDifferent));
 }
 
 /** R8: furnishing fields for every W-2 of the year, by employee. */
@@ -554,13 +560,33 @@ export async function furnishingViews(
   );
 }
 
+interface W2Notice {
+  employeeId: number;
+  status: string;
+  createdAt: Date | null;
+}
+
+/** `notice` was sent and was written after `failed`, to the same employee. */
+function settles(notice: W2Notice, failed: W2Notice): boolean {
+  return (
+    notice.status === "sent" &&
+    notice.employeeId === failed.employeeId &&
+    notice.createdAt !== null &&
+    failed.createdAt !== null &&
+    notice.createdAt.getTime() > failed.createdAt.getTime()
+  );
+}
+
 /**
  * PAY-208 (26 CFR 31.6051-1(j)(5)(ii)): employees whose CONSENTED notice for
  * `year` (the w2_available legal notice or a corrected w2_changed notice —
  * both carry the IMPORTANT subject) ended 'failed' in the outbox, with the
  * company-local date of the failed attempt (N4). An employee drops off once
  * a paper_handed or admin_print furnishing of the year is recorded AFTER
- * that failure (by the time of the record: a paper copy can carry an earlier day). Names only: no address, no amounts. Sorted by name.
+ * that failure (by the time of the record: a paper copy can carry an earlier day).
+ * PAY-303: also once a notice of the year that was written later was sent; the
+ * last attempt says nothing here, because a failed one can be tried again after
+ * that. Names only: no address, no amounts. Sorted by name.
  */
 export async function undeliveredW2Notices(
   db: Pick<Db, "select">,
@@ -568,18 +594,19 @@ export async function undeliveredW2Notices(
   appTz: string,
 ): Promise<{ employeeId: number; legalName: string; failedOn: string }[]> {
   const important = "IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your";
-  const failures = await db
+  const notices = await db
     .select({
       employeeId: employees.id,
       legalName: employees.legalName,
       lastAttemptAt: emailOutbox.lastAttemptAt,
       createdAt: emailOutbox.createdAt,
+      status: emailOutbox.status,
     })
     .from(emailOutbox)
     .innerJoin(employees, eq(employees.userId, emailOutbox.userId))
     .where(
       and(
-        eq(emailOutbox.status, "failed"),
+        inArray(emailOutbox.status, ["failed", "sent"]),
         inArray(emailOutbox.eventType, [EVENT_TYPE.w2Available, EVENT_TYPE.w2Changed]),
         or(
           like(emailOutbox.subject, `${important} ${year} W-2 from %`),
@@ -587,6 +614,9 @@ export async function undeliveredW2Notices(
         ),
       ),
     );
+  const failures = notices.filter(
+    (n) => n.status === "failed" && !notices.some((later) => settles(later, n)),
+  );
   if (failures.length === 0) return [];
   const latest = new Map<number, { legalName: string; at: Date }>();
   for (const f of failures) {

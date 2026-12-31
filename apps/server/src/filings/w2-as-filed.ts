@@ -33,7 +33,7 @@ import {
   type W2Identity,
 } from "./annual.js";
 import { type Deps, errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
-import { asFiledYear, sameFiledFigures, verifiedRow } from "./w2-as-filed-facts.js";
+import { asFiledYear, verifiedRow } from "./w2-as-filed-facts.js";
 import {
   type AsFiledLink,
   AsFiledWriteError,
@@ -62,7 +62,13 @@ import {
   VersionUnreadableError,
   w2InputAsFiled,
 } from "./w2-frozen.js";
-import { type FiledRow, yearFiledRows, furnishingRows, isDelivered } from "./w2-furnish-core.js";
+import {
+  type FiledRow,
+  yearFiledRows,
+  furnishingRows,
+  isDelivered,
+  sameFiledFigures,
+} from "./w2-furnish-core.js";
 
 /** The PDF link of a print works for the admin who made it, on that day, while the filing stands. */
 export class W2PrintEndedError extends Error {
