@@ -4,15 +4,12 @@
  * the latest copy reached the employee, and what is still to do.
  */
 import Tag from "primevue/tag";
-import type { W2FiguresRow } from "../lib/api";
-import { RECONSENT_TAG } from "../lib/w2-filing";
 
 defineProps<{
-  row: W2FiguresRow;
+  /** electronic or paper. */
+  channel: { value: string; severity: string };
   text: string;
   isMuted: boolean;
-  /** The note at the top names the employee. */
-  isNamed: boolean;
   /** What is still to do; null: nothing. */
   todo: string | null;
 }>();
@@ -20,13 +17,7 @@ defineProps<{
 
 <template>
   <div class="delivery">
-    <!-- PAY-208 (S9): consentOutdated = paper until they agree again. -->
-    <Tag v-if="row.consentOutdated" :value="RECONSENT_TAG" severity="warn" />
-    <Tag
-      v-else
-      :value="row.consented ? 'electronic' : 'paper'"
-      :severity="row.consented && !isNamed ? 'success' : 'secondary'"
-    />
+    <Tag :value="channel.value" :severity="channel.severity" />
     <span class="block" :class="{ muted: isMuted }">{{ text }}</span>
     <Tag v-if="todo" :value="todo" severity="warn" />
   </div>

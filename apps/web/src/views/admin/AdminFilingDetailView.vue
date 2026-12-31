@@ -614,11 +614,17 @@ function todoOf(row: W2FiguresRow): string | null {
   if (givenOf(row)?.needsFiled) return NEEDS_FILED_TAG;
   return isOwedOnPaper(row) ? "Corrected copy needed" : null;
 }
+/** The delivery channel, as a tag. PAY-208 (S9): consentOutdated = paper until they agree again. */
+function channelOf(row: W2FiguresRow) {
+  if (row.consentOutdated) return { value: "paper — needs to agree again", severity: "warn" };
+  if (!row.consented) return { value: "paper", severity: "secondary" };
+  return { value: "electronic", severity: isNotSent(row) ? "secondary" : "success" };
+}
 /** What the Delivery and Documents cells show; on a phone they are under the name. */
 function deliveryOf(row: W2FiguresRow) {
   const text = furnishedText(row);
   const isMuted = text === NOT_YET_GIVEN;
-  return { row, text, isMuted, isNamed: isNotSent(row), todo: todoOf(row) };
+  return { channel: channelOf(row), text, isMuted, todo: todoOf(row) };
 }
 function documentsOf(row: W2FiguresRow) {
   return {
