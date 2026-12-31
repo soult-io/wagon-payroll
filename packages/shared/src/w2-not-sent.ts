@@ -277,10 +277,17 @@ const KIND_ORDER: readonly BlockKind[] = [
   "support",
 ];
 
-function kindOf({ reason, asFiled }: W2NotSentEmployee): BlockKind {
-  if (asFiled?.canPrint) return reason === "differs" ? "print" : reason;
+/** The employee is named with the reason and support alone, without steps. */
+export function isSupportOnly({ asFiled }: Pick<W2NotSentEmployee, "asFiled">): boolean {
+  if (asFiled?.canPrint) return false;
   const why = asFiled?.reason;
-  return why === "w2_revisions_differ" || why === "w2_changed_after_filing" ? "support" : reason;
+  return why === "w2_revisions_differ" || why === "w2_changed_after_filing";
+}
+
+function kindOf(employee: W2NotSentEmployee): BlockKind {
+  const { reason, asFiled } = employee;
+  if (asFiled?.canPrint) return reason === "differs" ? "print" : reason;
+  return isSupportOnly(employee) ? "support" : reason;
 }
 
 function whyOfKind(

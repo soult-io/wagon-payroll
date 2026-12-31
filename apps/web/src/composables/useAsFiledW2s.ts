@@ -23,6 +23,7 @@ import {
   type GivenCopy,
   givenAsFiledCopy,
   givenDiffersCopy,
+  isRecordChanged,
   NOT_IN_LIST_ID,
 } from "../lib/w2-as-filed-rows";
 import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
@@ -194,11 +195,13 @@ export function useAsFiledW2s(page: PageState) {
     differingIds: computed(
       () => new Set((lists.value.givenDiffers ?? []).map((e) => e.employeeId)),
     ),
-    /** Whoever has a W-2 while the latest record of the filing no longer has it: for support. */
+    /** Whoever the page sends to support because the record of the filing changed (isRecordChanged). */
     changedIds: computed(
       () =>
         new Set(
-          (lists.value.givenDiffers ?? []).filter((e) => e.recordChanged).map((e) => e.employeeId),
+          [...(lists.value.givenDiffers ?? []), ...(lists.value.asFiled ?? [])]
+            .filter(isRecordChanged)
+            .map((e) => e.employeeId),
         ),
     ),
     anyDiffering: computed(() => differing.value.some((c) => c.differs)),

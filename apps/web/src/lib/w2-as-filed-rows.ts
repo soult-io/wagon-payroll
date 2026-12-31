@@ -203,7 +203,16 @@ function givenDiffersText(
   }
 }
 
-/** The latest record of the filing no longer has them: the reason and the next step, everywhere. */
+/**
+ * Our record of their filed W-2 was changed later, or no longer has them, and
+ * the W-2 here can't be printed for them: only support can say what is right.
+ */
+export function isRecordChanged(e: GivenDiffersEntry | AsFiledEntry): boolean {
+  if ("legalName" in e) return e.reason === "w2_revisions_differ" && e.ordinary !== true;
+  return e.recordChanged === true;
+}
+
+/** The text for isRecordChanged: the reason and the next step, everywhere. */
 export const recordChangedText = (name: string, year: number): string =>
   asFiledRefusalLine("w2_revisions_differ", { name, year });
 
@@ -214,7 +223,7 @@ export function givenDiffersCopy(
   due: DueContext & { year: number; failedOn: string | undefined },
 ): GivenCopy {
   const { legalName } = row;
-  const changed = e.recordChanged === true;
+  const changed = isRecordChanged(e);
   return {
     employeeId: e.employeeId,
     legalName,
@@ -248,12 +257,16 @@ export function notInListTexts(
     entries.length === 1
       ? `${names} was in our record of the W-2s you filed, but this app has no ${year} W-2 for them now. We have no record that we sent them one or that you marked one as given.`
       : `${names} were in our record of the W-2s you filed, but this app has no ${year} W-2s for them now. We have no record that we sent them one or that you marked one as given.`;
-  return entries.some((e) => e.canPrint)
-    ? [
-        who,
-        `Select Print W-2 as filed, give or mail the copies, then select Mark given on paper. ${doThis(phase, dueDate)}`,
-      ]
-    : [who];
+  const printable = entries.filter((e) => e.canPrint);
+  if (printable.length === 0) return [who];
+  const select =
+    entries.length === 1
+      ? "Select"
+      : `For ${joinLabels(printable.map((e) => e.legalName))}, select`;
+  return [
+    who,
+    `${select} Print W-2 as filed, give or mail the copies, then select Mark given on paper. ${doThis(phase, dueDate)}`,
+  ];
 }
 
 function cantPrintUndelivered(
