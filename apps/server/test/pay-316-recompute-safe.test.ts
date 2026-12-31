@@ -1,0 +1,116 @@
+/**
+ * PAY-316 PR 1 — `recomputeSafe` of the W-2 list (ruling T3): "Recompute
+ * worksheet" stores a new revision with every employee's figures of now, so it
+ * is offered only when nothing but missing employees would change.
+ * payroll-calc-auditor, fail-first on fc4c1ef1; rules, amounts and days in
+ * pay-316-harness.ts. The implementer may not edit this file. Synthetic data
+ * only.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type Env222, setPii, UNREADABLE } from "./pay-222-harness.js";
+import { caRun, noLogin, openFiling, typeNumber, yearMismatch } from "./pay-222-p2-pr2-harness.js";
+import { previewHash } from "./pay-236-harness.js";
+import {
+  addRuns,
+  boot316,
+  damageFiledRow,
+  electronic,
+  fileEinNotRecorded,
+  fileIt,
+  goTo,
+  JUNE,
+  loseFiledRows,
+  MARCH,
+  onPaper,
+  type Person,
+  reset316,
+  theList,
+  voidPay,
+} from "./pay-316-harness.js";
+
+let env: Env222;
+beforeAll(async () => {
+  env = await boot316();
+}, 180_000);
+afterAll(async () => env.close());
+beforeEach(async () => reset316(env));
+
+interface Cast {
+  ann: Person;
+  bob: Person;
+  pat: Person;
+  id: number;
+}
+/** Bob (online) and Pat (paper) are in the filing with the same runs; Ann is not. */
+async function filed(how: (env: Env222) => Promise<number> = fileIt): Promise<Cast> {
+  const ann = await electronic(env, "Ann Online", []);
+  const bob = await electronic(env, "Bob Matches", [MARCH, JUNE]);
+  const pat = await onPaper(env, "Pat Paper", [MARCH]);
+  await typeNumber(env);
+  await noLogin(env, "Cal Paper", [caRun()]);
+  const id = await how(env);
+  await goTo(env, 14);
+  return { ann, bob, pat, id };
+}
+const safe = async () => (await theList(env)).recomputeSafe;
+
+describe("7. recomputeSafe", () => {
+  it.each([
+    ["on the electronic channel", true],
+    ["on paper", false],
+  ])("true: only an employee %s is missing from the filing", async (_n, isOnline) => {
+    const { ann } = await filed();
+    if (isOnline) await addRuns(env, ann, [MARCH]);
+    else await noLogin(env, "Newt Later", [MARCH]);
+    expect(await safe()).toBe(true);
+  });
+
+  it.each([
+    ["an electronic W-2 differs", ({ bob }) => voidPay(env, bob, JUNE)],
+    ["a paper W-2 differs", ({ pat }) => addRuns(env, pat, [JUNE])],
+    ["an electronic employee of the filing has no W-2 now", ({ bob }) => voidPay(env, bob)],
+    ["a paper employee of the filing has no W-2 now", ({ pat }) => voidPay(env, pat)],
+    [
+      "a W-2 that matches is on hold",
+      ({ bob }) => setPii(env, bob.employeeId, { taxId: UNREADABLE }),
+    ],
+    [
+      "the missing employee's W-2 is on hold",
+      ({ ann }) => setPii(env, ann.employeeId, { taxId: UNREADABLE }),
+    ],
+    [
+      "the whole year is on hold",
+      async () => {
+        await yearMismatch(env);
+        expect((await theList(env)).yearIssues).toHaveLength(1);
+      },
+    ],
+    ["a row of the filing fails its hash", ({ pat }) => damageFiledRow(env, pat)],
+    ["the filing has no figures", () => loseFiledRows(env)],
+  ] as [string, (c: Cast) => Promise<unknown>][])(
+    "false: somebody is missing, and %s",
+    async (_n, spoil) => {
+      const cast = await filed();
+      await addRuns(env, cast.ann, [MARCH]);
+      await spoil(cast);
+      expect(await safe()).toBe(false);
+    },
+  );
+
+  it("false: somebody is missing, and the EIN as filed is not recorded", async () => {
+    const { ann } = await filed(fileEinNotRecorded);
+    await addRuns(env, ann, [MARCH]);
+    expect(await safe()).toBe(false);
+  });
+
+  it("false: two W-2s changed by the same amount in opposite directions, so the W-3 totals are as filed", async () => {
+    const { ann, bob, pat, id } = await filed();
+    await voidPay(env, bob, JUNE);
+    await addRuns(env, pat, [JUNE]);
+    // Nothing on the W-3 shows it.
+    expect(await previewHash(env as never, id)).toBe((await openFiling(env, id)).worksheetHash);
+    await addRuns(env, ann, [MARCH]);
+    expect(await safe()).toBe(false);
+  });
+});

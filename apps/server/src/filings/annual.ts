@@ -94,18 +94,22 @@ import {
   differsOnlyInEin,
   type EinMark,
   type FurnishingRow,
-  filedCopyCheck,
+  filedMismatchOf,
+  filedYearOf,
   furnishCurrent,
   furnishingRows,
   furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
+  hasCopyWithNewEin,
   hashVersionFor,
   type InForceCopy,
   isCorrected,
+  lastCopyInHand,
   latestGivenCopies,
   type W2HashFigures,
   w2FiguresHash,
+  wasGiven,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
@@ -2010,17 +2014,6 @@ interface YearRun {
 }
 
 /**
- * The employee was given the year's W-2, so no first notice is due. PAY-295
- * (federal SME B1): on the electronic channel only a posting with its notice
- * or a paper copy handed over counts; an opened print packet, a download
- * without a notice and a backfill row prove neither.
- */
-function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: boolean): boolean {
-  if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
-  return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
-}
-
-/**
  * PAY-295: which legal notice a year run owes an electronic recipient whose
  * W-2 is ready. "ready": w2_available. An earlier copy with other figures
  * makes it a corrected W-2: in an open year the daily reconcile sends that
@@ -2028,7 +2021,8 @@ function wasGiven(rows: readonly FurnishingRow[], year: number, electronic: bool
  * so the run sends this one ("changed"). Once the year is filed, a W-2 that
  * differs from the filing goes to nobody ("skipped", not "held": it may never
  * match again, so it must not keep the year un-notified; waitingOnline still
- * looks at it daily). A late consent (`run` null) is always "ready".
+ * looks at it daily). PAY-316: the same goes for a late consent (`run` null),
+ * except for a copy they have with a corrected EIN (hasCopyWithNewEin).
  */
 async function legalNoticeKind(
   tx: Db,
@@ -2037,13 +2031,19 @@ async function legalNoticeKind(
   rows: readonly FurnishingRow[],
   run: YearRun | null,
 ): Promise<"ready" | "changed" | "skipped"> {
-  if (run === null || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
-  const filed = await filedCopyCheck(tx, year, figures);
-  if (filed === "differs") return "skipped";
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return "ready";
+  const mismatch = await filedMismatchOf(tx, year, figures);
+  if (run === null) {
+    const postable = mismatch === null || (await hasCopyWithNewEin(tx, year, figures, rows));
+    return postable ? "ready" : "skipped";
+  }
+  if (mismatch !== null) return "skipped";
   const hash = copyHash(figures.employeeId, year, figures);
   if (!isCorrected(countedRows(rows, figures), hash, hashVersionFor(year))) return "ready";
   const owed =
-    filed === "matches" && !wasGiven(rows, year, true) && !pastLastNotice(year, run.today);
+    (await filedYearOf(tx, year)) !== null &&
+    !wasGiven(rows, year, true) &&
+    !pastLastNotice(year, run.today);
   return owed ? "changed" : "skipped";
 }
 
@@ -2070,7 +2070,7 @@ function pastLastNotice(year: number, today: string): boolean {
 }
 
 /** The W-2 is not on hold: readable, no block, and any copy in force passes its check. */
-function canBeGiven(f: W2Figures): f is ReadableW2Figures {
+export function canBeGiven(f: W2Figures): f is ReadableW2Figures {
   return f.box1Cents !== null && !isW2Blocked(f) && !f.inForce?.unverified;
 }
 
@@ -2339,6 +2339,19 @@ export async function yearW2BlockCodes(
 }
 
 /**
+ * PAY-316 (federal SME R13): the W-2 doesn't match the filing and the employee
+ * has no copy yet, so they don't get a first one online.
+ */
+export async function firstCopyRefused(
+  db: Pick<Db, "select">,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<boolean> {
+  if ((await filedMismatchOf(db, year, figures)) === null) return false;
+  return lastCopyInHand(await furnishingRows(db, figures.employeeId, year)) === null;
+}
+
+/**
  * PAY-162 (D2): the employee's W-2 for the year can be downloaded — it
  * computes, is not blocked, and the year's official form is bundled. A bare
  * boolean: no reason codes reach the employee.
@@ -2360,7 +2373,8 @@ export async function myW2FormCount(
   if (!hasTemplate(year, "fw2")) return null;
   try {
     const figures = await employeeW2Figures(db, employeeId, year);
-    return canBeGiven(figures) ? figures.formCount : null;
+    if (!canBeGiven(figures)) return null;
+    return (await firstCopyRefused(db, year, figures)) ? null : figures.formCount;
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||

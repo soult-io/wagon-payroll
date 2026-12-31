@@ -32,7 +32,7 @@ import {
   w2FurnishedFigures,
   w2Furnishings,
 } from "@payroll/db";
-import type { GivenCopy } from "@payroll/shared";
+import { type GivenCopy, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import { storedEnteredStateIds } from "../company/state-ids.js";
 import { einNotRecorded } from "../company/w2-ein.js";
 import {
@@ -884,6 +884,12 @@ export async function offChannelCutoffs(
   return out;
 }
 
+/** The latest revision of a filed year: every employee in it, and the figures of those whose row passes its hash. */
+interface FiledRevision {
+  employeeIds: Set<number>;
+  figures: Map<number, FrozenFigures>;
+}
+
 /**
  * The figures on file of a filed year, by employee. One is missing when there
  * is no row for the employee or it fails its hash: then nobody can tell.
@@ -892,6 +898,10 @@ async function figuresAsFiled(
   db: Pick<Db, "select">,
   year: number,
 ): Promise<Map<number, FrozenFigures>> {
+  return (await filedRevision(db, year)).figures;
+}
+
+async function filedRevision(db: Pick<Db, "select">, year: number): Promise<FiledRevision> {
   const rows = await db
     .select({
       revision: w2FiledFigures.revision,
@@ -909,43 +919,142 @@ async function figuresAsFiled(
       ),
     )
     .orderBy(desc(w2FiledFigures.revision));
-  const out = new Map<number, FrozenFigures>();
+  const out: FiledRevision = { employeeIds: new Set(), figures: new Map() };
   for (const r of rows) {
     if (r.revision !== rows[0]?.revision) break;
+    out.employeeIds.add(r.employeeId);
     const figures = provenFigures(r.employeeId, year, r);
-    if (figures !== null) out.set(r.employeeId, figures);
+    if (figures !== null) out.figures.set(r.employeeId, figures);
   }
   return out;
 }
 
 /**
- * PAY-295 (federal SME 2026-12-30): whether the W-2 a year run would post
- * matches the filing. That is the copy in force when there is one: a print
- * alone doesn't prove that the employee has it, so another EIN on it is not
- * excused here. Left out: box c, and a state number where the filing has none
- * (state corrections don't go to SSA). "differs" also when nobody can tell: no
- * figures on file for the employee, an EIN that wasn't recorded, or a copy that
- * fails its hash.
+ * PAY-316: why the W-2 of an employee can't go out as the one that was filed.
+ * "not_in_filing": the filing has W-2s, but none for them. "ein_not_recorded":
+ * nobody can say with which EIN it was filed. "differs": anything else, also
+ * when nobody can tell (no figures on file, or a row or copy that fails its hash).
  */
-export async function filedCopyCheck(
+export type FiledMismatch = "not_in_filing" | "ein_not_recorded" | "differs";
+
+/** What the W-2s of a filed year are compared with. */
+export interface FiledYear {
+  taxYear: number;
+  revision: FiledRevision;
+  einNotRecorded: boolean;
+}
+
+/** null: the year's W-2/W-3 is not marked filed. */
+export async function filedYearOf(
   db: Pick<Db, "select">,
   taxYear: number,
-  current: CopyFigures & { employeeId: number },
-): Promise<"not_filed" | "matches" | "differs"> {
-  if ((await employerOnW2s(db, taxYear)).history.filing === null) return "not_filed";
-  const { employeeId, inForce } = current;
-  const filed = (await figuresAsFiled(db, taxYear)).get(employeeId);
-  const posted = inForce
-    ? frozenOf(
-        taxYear,
-        { employeeId, boxesHash: inForce.boxesHash },
-        await frozenOfYear(db, taxYear, [employeeId]),
-      )
-    : current;
-  if (!filed || !posted || (await einNotRecorded(db, taxYear))) return "differs";
-  return sameButEmployer(employeeId, taxYear, posted, filed, blankStates(filed))
-    ? "matches"
-    : "differs";
+): Promise<FiledYear | null> {
+  if ((await employerOnW2s(db, taxYear)).history.filing === null) return null;
+  return {
+    taxYear,
+    revision: await filedRevision(db, taxYear),
+    einNotRecorded: await einNotRecorded(db, taxYear),
+  };
+}
+
+/** The mismatch of a W-2 whose own figures are not what decides. */
+export function mismatchWithoutFigures(filed: FiledYear, employeeId: number): FiledMismatch {
+  const { employeeIds } = filed.revision;
+  if (employeeIds.size > 0 && !employeeIds.has(employeeId)) return "not_in_filing";
+  return filed.einNotRecorded ? "ein_not_recorded" : "differs";
+}
+
+/**
+ * PAY-295 (federal SME 2026-12-30), PAY-316: the employees whose W-2 doesn't
+ * match the filing, and why. Compared is the W-2 that would be posted: the copy
+ * in force when there is one. A print alone doesn't prove that the employee has
+ * it, so another EIN on it is not excused here. Left out: box c, and a state
+ * number where the filing has none (state corrections don't go to SSA).
+ */
+export async function filedMismatches(
+  db: Pick<Db, "select">,
+  filed: FiledYear,
+  figures: readonly (CopyFigures & { employeeId: number })[],
+): Promise<Map<number, FiledMismatch>> {
+  const { taxYear, revision } = filed;
+  const withCopy = figures.filter((f) => f.inForce).map((f) => f.employeeId);
+  const frozen = await frozenOfYear(db, taxYear, withCopy);
+  const matches = (f: CopyFigures & { employeeId: number }): boolean => {
+    const asFiled = revision.figures.get(f.employeeId);
+    const posted = postedFigures(taxYear, f, frozen);
+    if (!asFiled || !posted || filed.einNotRecorded) return false;
+    return sameButEmployer(f.employeeId, taxYear, posted, asFiled, blankStates(asFiled));
+  };
+  return new Map(
+    figures
+      .filter((f) => !matches(f))
+      .map((f) => [f.employeeId, mismatchWithoutFigures(filed, f.employeeId)]),
+  );
+}
+
+/** The figures of the W-2 that would be posted; null: the copy in force fails its hash. */
+function postedFigures(
+  taxYear: number,
+  f: CopyFigures & { employeeId: number },
+  frozen: readonly FrozenRow[],
+): W2HashFigures | null {
+  if (!f.inForce) return f;
+  const { employeeId, inForce } = f;
+  return frozenOf(taxYear, { employeeId, boxesHash: inForce.boxesHash }, frozen);
+}
+
+/** The FiledMismatch of one employee; null: it matches, the year is not filed, or it is before 2026. */
+export async function filedMismatchOf(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  figures: CopyFigures & { employeeId: number },
+): Promise<FiledMismatch | null> {
+  if (taxYear < W2_CONSENT_GATE_FROM_TAX_YEAR) return null;
+  const filed = await filedYearOf(db, taxYear);
+  if (filed === null) return null;
+  return (await filedMismatches(db, filed, [figures])).get(figures.employeeId) ?? null;
+}
+
+/**
+ * The employee was given the year's W-2, so no first notice is due. PAY-295
+ * (federal SME B1): on the electronic channel only a posting with its notice
+ * or a paper copy handed over counts; an opened print packet, a download
+ * without a notice and a backfill row prove neither.
+ */
+export function wasGiven(
+  rows: readonly { method: string }[],
+  year: number,
+  electronic: boolean,
+): boolean {
+  if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
+  return rows.some((r) => r.method === "portal_notice" || r.method === "paper_handed");
+}
+
+/** PAY-316: the last copy that was posted, handed over or downloaded; a print or backfill alone is none. */
+export function lastCopyInHand(rows: readonly FurnishingRow[]): FurnishingRow | null {
+  return latestRow(rows.filter((r) => r.method === "paper_handed" || ONLINE_METHODS.has(r.method)));
+}
+
+/**
+ * PAY-304 (ruling 84): the W-2 in force is a copy the employee has, and only its
+ * EIN, corrected after the filing, isn't as filed. It may still be posted.
+ */
+export async function hasCopyWithNewEin(
+  db: Pick<Db, "select">,
+  taxYear: number,
+  figures: CopyFigures & { employeeId: number },
+  rows: readonly FurnishingRow[],
+): Promise<boolean> {
+  const { employeeId, inForce } = figures;
+  const hasIt = (r: FurnishingRow) =>
+    r.boxesHash === inForce?.boxesHash && lastCopyInHand([r]) !== null;
+  if (!rows.some(hasIt)) return false;
+  const filed = await filedYearOf(db, taxYear);
+  const asFiled = filed?.revision.figures.get(employeeId);
+  const posted = postedFigures(taxYear, figures, await frozenOfYear(db, taxYear, [employeeId]));
+  if (!asFiled || !posted || filed?.einNotRecorded) return false;
+  const noEin = (f: W2HashFigures) => ({ ...f, einDigest: null });
+  return sameButEmployer(employeeId, taxYear, noEin(posted), noEin(asFiled), blankStates(asFiled));
 }
 
 /**

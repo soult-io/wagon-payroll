@@ -69,6 +69,8 @@ import { formatCents, stateIdReleaseBody } from "@payroll/shared";
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import type { FiledMismatch } from "../filings/w2-furnish-core.js";
+import { filedYearView } from "../filings/w2-not-sent.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
 import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
@@ -78,6 +80,7 @@ import {
   FrozenFiguresRaceError,
   type FurnishingView,
   furnishAndRender,
+  W2NotAsFiledError,
   furnishingViews,
   markFurnishedOnPaper,
 } from "../filings/w2-furnish.js";
@@ -136,6 +139,7 @@ function listRow(
   furnishing: FurnishingView | undefined,
   versions: AdminW2VersionView[] | undefined,
   employerFlag: EmployerFlag | undefined,
+  filedMismatch: FiledMismatch | undefined,
 ) {
   const { employeeId, legalName, issues } = f;
   const boxes = f.box1Cents === null ? NULL_BOXES : w2BoxStrings(f);
@@ -162,6 +166,7 @@ function listRow(
     versions: versions ?? [],
     // PAY-304: nobody can tell which employer name and address their W-2 shows.
     ...employerFlag,
+    ...(filedMismatch && { filedMismatch }),
   };
 }
 
@@ -192,6 +197,7 @@ function serviceError(
   if (block) return reply.code(409).send(block);
   // PAY-223: a state ID re-entered mid-record rolled the furnishing back; retry.
   if (err instanceof FrozenFiguresRaceError) return reply.code(409).send({ error: "w2_not_ready" });
+  if (err instanceof W2NotAsFiledError) return reply.code(409).send({ error: "w2_not_as_filed" });
   if (err instanceof FilingServiceError) {
     const status = err.code === "not_found" ? 404 : err.code === "invalid_input" ? 400 : 409;
     return reply.code(status).send({ error: err.code, message: err.message });
@@ -259,6 +265,9 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const employer = await employerOnW2s(db, q.data.year);
     const versions = await adminW2Versions({ db, config }, q.data.year, figures, employer);
     const flags = await employerFlags(db, ids, q.data.year, employer);
+    // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
+    const compared = { figures, yearIssues };
+    const asFiled = await filedYearView({ db, config }, q.data.year, compared);
     return {
       year: q.data.year,
       available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
@@ -273,8 +282,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
           flags.get(f.employeeId),
+          asFiled.mismatches.get(f.employeeId),
         ),
       ),
+      notSent: asFiled.notSent,
+      recomputeSafe: asFiled.recomputeSafe,
       yearIssues,
       notified: (await notifiedYears(db)).includes(q.data.year),
       stateChecks,

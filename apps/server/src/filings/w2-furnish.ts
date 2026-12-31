@@ -37,6 +37,7 @@ import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
   employeeW2Figures,
+  firstCopyRefused,
   FormNotAvailableError,
   isW2Available,
   isW2Blocked,
@@ -57,7 +58,9 @@ import {
   countedRows,
   electronicW2AccessThrough,
   employerCorrectionOf,
+  type FiledMismatch,
   filedEmployerCorrections,
+  filedMismatchOf,
   type FurnishingRow,
   furnishingRows,
   furnishingRowsByEmployee,
@@ -66,6 +69,7 @@ import {
   hashVersionFor,
   heldCopy,
   isCorrected,
+  lastCopyInHand,
   latestGivenCopies,
   latestRow,
   ONLINE_METHODS,
@@ -74,6 +78,7 @@ import {
   recordFurnishing,
   showsStateNumber,
   w2FiguresHash,
+  wasGiven,
 } from "./w2-furnish-core.js";
 import {
   frozenW2Input,
@@ -198,9 +203,10 @@ export async function furnishAndRender(
       // PAY-208: the January gate on the company-local date, like the list.
       { requireBundledForm: true, today: localDate(new Date(), deps.config.appTz) },
     );
+    await assertMayGoOut(tx, year, boxes, furnishing.method);
     const earlier =
       furnishing.method === "employee_download"
-        ? await copyUntilCorrected(tx, employeeId, year, boxes)
+        ? await copyToKeep(tx, employeeId, year, boxes)
         : null;
     if (furnishing.formerEmployee) {
       const hash = earlier?.boxesHash ?? copyHash(employeeId, year, boxes);
@@ -222,6 +228,43 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/** PAY-316: an electronic employee's W-2 doesn't match the filing, so it isn't printed or marked as given. */
+export class W2NotAsFiledError extends Error {
+  constructor() {
+    super("W-2 does not match the filing");
+    this.name = "W2NotAsFiledError";
+  }
+}
+
+/** PAY-316: refuses a first download, or a print, of a W-2 that doesn't match the filing. */
+async function assertMayGoOut(
+  tx: Tx,
+  year: number,
+  figures: ReadableW2Figures,
+  method: "employee_download" | "admin_print",
+): Promise<void> {
+  if (method === "admin_print") return assertAsFiled(tx, year, figures, ["not_in_filing"]);
+  if (await firstCopyRefused(tx, year, figures)) throw new W2BlockedError([]);
+}
+
+/**
+ * PAY-316: throws W2NotAsFiledError for an employee whom the year run skips
+ * because their W-2 doesn't match the filing (w2-not-sent.ts), unless the
+ * reason is one of `allowed`. The caller holds the employee lock.
+ */
+async function assertAsFiled(
+  tx: Tx,
+  year: number,
+  figures: ReadableW2Figures,
+  allowed: readonly FiledMismatch[],
+): Promise<void> {
+  const { employeeId } = figures;
+  if (!(await electronicW2Channel(tx, [employeeId], year)).has(employeeId)) return;
+  if (wasGiven(await furnishingRows(tx, employeeId, year), year, true)) return;
+  const mismatch = await filedMismatchOf(tx, year, figures);
+  if (mismatch !== null && !allowed.includes(mismatch)) throw new W2NotAsFiledError();
 }
 
 /** PAY-217: the W-2 with this hash went online (figuresWentOnline), or W2NotAvailableError. */
@@ -298,6 +341,7 @@ export async function markFurnishedOnPaper(
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
     if (figures.inForce?.unverified) throw new W2BlockedError([]);
+    await assertAsFiled(tx, year, figures, []);
     const { corrected, inserted } = await furnishCurrent(tx, {
       employeeId,
       taxYear: year,
@@ -562,7 +606,7 @@ export async function onlineHash(
   return (await onlineCopy(db, employeeId, year))?.boxesHash ?? null;
 }
 
-/** The W-2 the employee gets online: the one they keep for now (copyUntilCorrected), else their W-2 of now. */
+/** The W-2 the employee gets online: the one they keep for now (copyToKeep), else their W-2 of now. */
 async function onlineCopy(
   db: Pick<Db, "select">,
   employeeId: number,
@@ -570,11 +614,47 @@ async function onlineCopy(
 ): Promise<{ boxesHash: string; corrected: boolean } | null> {
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
-  const earlier = await copyUntilCorrected(db, employeeId, year, figures);
+  const earlier = await copyToKeep(db, employeeId, year, figures);
   if (earlier) return earlier;
   const boxesHash = copyHash(employeeId, year, figures);
   const rows = countedRows(await furnishingRows(db, employeeId, year), figures);
   return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
+}
+
+/** The given copy the employee keeps online instead of their W-2 of now; null: none. */
+async function copyToKeep(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<{ boxesHash: string; corrected: boolean } | null> {
+  return (
+    (await copyUntilCorrected(db, employeeId, year, figures)) ??
+    (await copyBeforeMismatch(db, employeeId, year, figures))
+  );
+}
+
+/**
+ * PAY-316 (federal SME R13): once the W-2 of now doesn't match the filing, an
+ * employee keeps the last copy they have, marked as it was last given: an error
+ * found after the filing is corrected with a Form W-2c. A former employee only
+ * gets what went online (PAY-217), so nothing changes for them.
+ */
+async function copyBeforeMismatch(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<{ boxesHash: string; corrected: boolean } | null> {
+  const copy = lastCopyInHand(await furnishingRows(db, employeeId, year));
+  if (copy === null || (await filedMismatchOf(db, year, figures)) === null) return null;
+  const [employee] = await db
+    .select({ status: employees.status })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  if (employee?.status === "terminated") return null;
+  return { boxesHash: copy.boxesHash, corrected: copy.corrected };
 }
 
 /**

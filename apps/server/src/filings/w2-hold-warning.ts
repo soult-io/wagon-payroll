@@ -7,7 +7,7 @@
  */
 
 import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
-import { employees, payrollRuns, w2Furnishings } from "@payroll/db";
+import { employees, payrollRuns } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifications";
 import {
@@ -34,7 +34,13 @@ import {
   w2FiguresWithYearIssues,
 } from "./annual.js";
 import { AnnualFiguresDefectError, type W2Issue, type W2IssueCode } from "./w2-boxes.js";
-import { type GivenW2, showsStateNumber } from "./w2-furnish-core.js";
+import { electronicW2Channel } from "./w2-consent.js";
+import {
+  furnishingRowsByEmployee,
+  type GivenW2,
+  showsStateNumber,
+  wasGiven,
+} from "./w2-furnish-core.js";
 import { w2w3Filed } from "./w2-furnish.js";
 import { givenCopiesOf, stateNumbersGiven } from "./w2-state-release.js";
 import { statesEverReleased } from "./w2-state-release-core.js";
@@ -62,7 +68,7 @@ export interface W2HoldStatus {
     legalName: string;
     issues: { code: W2IssueCode; state?: string }[];
   }[];
-  /** W-2 employees paid in the year who have no W-2 furnishing on record. */
+  /** W-2 employees paid in the year who were not given its W-2. */
   owed: number;
   /** The year's "your W-2 is ready" email already went out. */
   notified: boolean;
@@ -89,7 +95,7 @@ export function w2TargetDate(year: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Ids of the W-2 employees paid in the year without any furnishing row for it. */
+/** Ids of the W-2 employees paid in the year who were not given its W-2 (wasGiven). */
 async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
   const paid = await db
     .selectDistinct({ id: payrollRuns.employeeId })
@@ -103,13 +109,10 @@ async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
         lte(payrollRuns.payDate, `${year}-12-31`),
       ),
     );
-  const furnished = await db
-    .selectDistinct({ id: w2Furnishings.employeeId })
-    .from(w2Furnishings)
-    .where(eq(w2Furnishings.taxYear, year));
-  const owed = new Set(paid.map((r) => r.id));
-  for (const { id } of furnished) owed.delete(id);
-  return owed;
+  const ids = paid.map((r) => r.id);
+  const rows = await furnishingRowsByEmployee(db, ids, year);
+  const electronic = await electronicW2Channel(db, ids, year);
+  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], year, electronic.has(id))));
 }
 
 /**
