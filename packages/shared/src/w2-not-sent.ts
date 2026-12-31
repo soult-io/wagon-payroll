@@ -65,6 +65,7 @@ export interface W2NotSentBlock<E extends W2NotSentEmployee = W2NotSentEmployee>
   /** Their names; null when everybody has the same reason. */
   heading: string | null;
   why: string[];
+  /** []: `why` says what to do. */
   steps: string[];
 }
 
@@ -260,14 +261,38 @@ function refusalsOf(block: readonly W2NotSentEmployee[], year: number): string[]
   );
 }
 
-/** What the employees of one block have in common; "print": as filed, from the app. */
-type BlockKind = "not_in_filing" | "ein_not_recorded" | "print" | "differs";
+/**
+ * What the employees of one block have in common. "print": as filed, from the
+ * app. "support": nobody can tell which W-2 is right, so support comes before
+ * any copy is given out.
+ */
+type BlockKind = "not_in_filing" | "ein_not_recorded" | "print" | "differs" | "support";
 
 /** SSA is waiting for the W-2s that were left out too, so they come first. */
-const KIND_ORDER: readonly BlockKind[] = ["not_in_filing", "ein_not_recorded", "print", "differs"];
+const KIND_ORDER: readonly BlockKind[] = [
+  "not_in_filing",
+  "ein_not_recorded",
+  "print",
+  "differs",
+  "support",
+];
 
-const kindOf = ({ reason, asFiled }: W2NotSentEmployee): BlockKind =>
-  reason === "differs" && asFiled?.canPrint ? "print" : reason;
+function kindOf({ reason, asFiled }: W2NotSentEmployee): BlockKind {
+  if (asFiled?.canPrint) return reason === "differs" ? "print" : reason;
+  const why = asFiled?.reason;
+  return why === "w2_revisions_differ" || why === "w2_changed_after_filing" ? "support" : reason;
+}
+
+function whyOfKind(
+  kind: BlockKind,
+  block: readonly W2NotSentEmployee[],
+  year: number,
+  place: Place,
+): string[] {
+  if (kind === "support") return refusalsOf(block, year);
+  const why = whyOf(kind === "print" ? "differs" : kind, block, year, place);
+  return kind === "differs" ? [...why, ...refusalsOf(block, year)] : why;
+}
 
 function stepsOf(
   kind: BlockKind,
@@ -275,6 +300,7 @@ function stepsOf(
   d: W2NotSent,
   place: Place,
 ): string[] {
+  if (kind === "support") return [];
   if (kind === "not_in_filing") return leftOutSteps(block.length === 1, d, place);
   return kind === "print" ? printAsFiledSteps(block, place) : giveFiledW2Steps(block, place);
 }
@@ -287,10 +313,7 @@ function blocksOf<E extends W2NotSentEmployee>(d: W2NotSent<E>, place: Place): W
   return groups.map(({ kind, block }) => ({
     employees: block,
     heading: groups.length > 1 ? joinLabels(block.map((e) => e.legalName)) : null,
-    why: [
-      ...whyOf(kind === "print" ? "differs" : kind, block, d.year, place),
-      ...(kind === "differs" ? refusalsOf(block, d.year) : []),
-    ],
+    why: whyOfKind(kind, block, d.year, place),
     steps: stepsOf(kind, block, d, place),
   }));
 }

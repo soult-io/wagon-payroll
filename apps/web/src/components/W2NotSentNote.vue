@@ -39,10 +39,10 @@ const withoutRow = (employees: readonly W2NotSentRow[]): AsFiledActions[] =>
     <p v-if="note.names"><strong>{{ note.names }}</strong></p>
     <p>{{ note.when }} {{ note.paper }}</p>
     <p>{{ note.record }}</p>
-    <template v-for="block in note.blocks" :key="block.steps[0]">
+    <template v-for="block in note.blocks" :key="block.employees[0]?.employeeId">
       <h4 v-if="block.heading">{{ block.heading }}</h4>
       <p v-for="text in block.why" :key="text">{{ text }}</p>
-      <ol>
+      <ol v-if="block.steps.length">
         <li v-for="step in block.steps" :key="step">{{ step }}</li>
       </ol>
       <W2AsFiledActions

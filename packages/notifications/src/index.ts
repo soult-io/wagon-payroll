@@ -1467,12 +1467,14 @@ export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): Rende
 function notSentBlockHtml({ heading, why, steps }: W2NotSentBlock): string {
   const names = heading === null ? "" : `<p><strong>${escapeHtml(heading)}</strong></p>`;
   const items = steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
-  return `${names}${paragraphs(why)}<ol>${items}</ol>`;
+  return `${names}${paragraphs(why)}${items === "" ? "" : `<ol>${items}</ol>`}`;
 }
 
 function notSentBlockText({ heading, why, steps }: W2NotSentBlock): string {
   const list = steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-  return [...(heading === null ? [] : [heading]), ...why, list].join("\n\n");
+  return [...(heading === null ? [] : [heading]), ...why, ...(list === "" ? [] : [list])].join(
+    "\n\n",
+  );
 }
 
 /**
