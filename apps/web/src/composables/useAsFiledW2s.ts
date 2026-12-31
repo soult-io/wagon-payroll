@@ -56,17 +56,26 @@ interface Lists {
   givenDiffers?: GivenDiffersEntry[];
 }
 
-/** The first of these elements that is on the page gets the focus. */
+/** The first of these elements that is rendered gets the focus. */
 function focusFirst(ids: readonly string[]): void {
-  const found = ids.find((id) => document.getElementById(id));
-  if (found !== undefined) document.getElementById(found)?.focus();
+  for (const id of ids) {
+    const element = document.getElementById(id);
+    if (element === null || element.getClientRects().length === 0) continue;
+    element.focus();
+    return;
+  }
 }
+
+/** The same button is in Documents and, on a phone, under the name: the one that was used comes first. */
+const OTHER_PLACE = { documents: "name", name: "documents", top: "top" } as const;
 
 export function useAsFiledW2s(page: PageState) {
   const { toIso } = useDates();
   const notify = useNotify();
   const lists = ref<Lists>({});
   const task = ref<AsFiledTask | null>(null);
+  /** How many windows were opened so far. */
+  let openedCount = 0;
 
   const year = computed(() => page.filing.value?.year ?? 0);
   const today = computed(() => toIso(new Date()) ?? page.filing.value?.dueDate ?? "");
@@ -135,6 +144,7 @@ export function useAsFiledW2s(page: PageState) {
   function open(kind: AsFiledTask["kind"], entry: AsFiledEntry, place: AsFiledPlace): void {
     if (task.value !== null) return;
     const { employeeId } = entry;
+    openedCount += 1;
     task.value = {
       kind,
       entry,
@@ -149,22 +159,23 @@ export function useAsFiledW2s(page: PageState) {
     task.value = null;
     if (closed === null) return;
     const { kind, entry, place, hasRow, isNamed } = closed;
-    const button = (action: AsFiledTask["kind"]) =>
-      asFiledButtonId(action, place, entry.employeeId);
+    const buttons = (action: AsFiledTask["kind"]) =>
+      [place, OTHER_PLACE[place]].map((at) => asFiledButtonId(action, at, entry.employeeId));
+    const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
+    const headings = [...(hasRow ? ["w2-employees"] : messages), "filing-filed"];
     if (outcome === "cancelled") {
-      focusFirst([button(kind)]);
+      focusFirst([...buttons(kind), ...headings]);
       return;
     }
+    const openedBefore = openedCount;
     if (outcome === "given") notify.success(givenToast(entry.legalName, year.value));
     await page.reload();
     await nextTick();
-    // Another window opened meanwhile, and has the focus.
-    if (task.value !== null) return;
-    const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
+    // Another window was opened meanwhile: it has the focus, or gave it back when it closed.
+    if (openedCount !== openedBefore) return;
     focusFirst([
-      ...(outcome === "given" ? [] : [button("given"), button("print")]),
-      ...(hasRow ? ["w2-employees"] : messages),
-      "filing-filed",
+      ...(outcome === "given" ? [] : [...buttons("given"), ...buttons("print")]),
+      ...headings,
     ]);
   }
 

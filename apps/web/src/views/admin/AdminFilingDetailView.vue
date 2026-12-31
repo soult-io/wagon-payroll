@@ -484,6 +484,9 @@ const {
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
 const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
+/** When a former employee got the paper copy; the W-2 given as filed counts too, also while the W-2 is on hold. */
+const paperHandedOn = (row: FormerEmployeeW2Access): string | null =>
+  row.paperHandedOn ?? asFiled.givenAsFiled.value.get(row.employeeId)?.on ?? null;
 const needsCheck = (row: W2FiguresRow): boolean =>
   needsCheckBeforeGiving(row) || givenOf(row)?.checkFirst === true;
 /** The filed W-2 can't be printed, and neither can the one of now: the row gives the reason. */
@@ -1632,7 +1635,7 @@ onMounted(async () => {
               </div>
               <div class="former-cell">
                 <span class="muted small block">Paper copy</span>
-                <span v-if="row.paperHandedOn">Handed {{ longDate(row.paperHandedOn) }}</span>
+                <span v-if="paperHandedOn(row)">Handed {{ longDate(paperHandedOn(row)) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
                 <span v-else-if="changedIds.has(row.employeeId)">{{ recordChangedText(row.legalName, filing.year) }}</span>
                 <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
