@@ -47,6 +47,9 @@ import {
   text,
 } from "./pay-316-pr2-page.js";
 
+import { T1, T5, T6, T73, T100, T110 } from "./pay-317-page-copy.js";
+import { differs, listWith, offer, showsOnly } from "./pay-317-page-driver.js";
+
 let pages: Pages;
 beforeAll(async () => {
   pages = await openPages();
@@ -236,27 +239,40 @@ describe("a named employee counts in no banner that says they got it", () => {
 });
 
 describe("paper employees of a filed year", () => {
-  const paperRow = (reason?: Reason, over: Over = {}): List => ({
-    w2s: [row(PAT, { ...(reason && { filedMismatch: reason }), ...over })],
-    notSent: [],
-    recomputeSafe: false,
-    einNotRecorded: reason === "ein_not_recorded",
-  });
+  const paperRow = (reason?: Reason, over: Over = {}): List => {
+    const r = row(PAT, { ...(reason && { filedMismatch: reason }), ...over });
+    const given = over.furnished === "paper" || over.furnished === "online";
+    return listWith([r], {
+      einNotRecorded: reason === "ein_not_recorded",
+      // PAY-317: a W-2 that differs is printed as it was filed, or somebody has one already.
+      ...(reason === "ein_not_recorded" && {
+        asFiled: [offer(r, { reason: "w2_identity_not_recorded", ordinary: true })],
+      }),
+      ...(reason === "differs" &&
+        over.employerCorrectionBlocked !== true &&
+        (given ? { givenDiffers: [differs(r, "unknown")] } : { asFiled: [offer(r)] })),
+    });
+  };
   const GIVEN = { corrected: true, furnished: "paper", furnishedOn: "2027-01-08" };
 
   // W2 and G5: the warning stands above the buttons, also for somebody who left electronic delivery.
+  // PAY-317: the print as filed takes the place of the ordinary one.
   it.each([
-    ["nothing given yet", {}, "Print packet"],
-    ["already given on paper", GIVEN, "Print corrected W-2"],
-    ["printed before, then left electronic delivery", CHANGED, "Print corrected W-2"],
-  ])("differs, %s: the warning comes first, the buttons stay", async (_n, over, label) => {
+    ["nothing given yet", {}],
+    [
+      "printed before, then left electronic delivery",
+      { furnished: "printed", furnishedOn: "2027-01-08" },
+    ],
+  ])("differs, %s: the warning, and only the print as filed", async (_n, over) => {
     const p = await show(paperRow("differs", over));
-    const docs = docsOf(p, PAT);
-    const mark = over === CHANGED ? " Mark given on paper" : "";
-    expect(text(docs)).toBe(`${PENDING.PAPER_D} Download Copy D ${label}${mark}`);
-    expect(pressable(docs, label).map((e) => described(p, e))).toEqual([
-      PENDING.PAPER_D,
-      PENDING.PAPER_D,
+    showsOnly(docsOf(p, PAT), [
+      ...byTag(docsOf(p, PAT), "p")
+        .map(text)
+        .filter((t) => PENDING.PAPER_D.includes(t)),
+      T5,
+      T1,
+      "Download Copy D",
+      T6,
     ]);
     expect(noteOf(p)).toBeUndefined();
     expect(saysWrongly(PENDING.PAPER_D)).toEqual([]);
@@ -302,9 +318,9 @@ describe("paper employees of a filed year", () => {
     expect(text(c.Delivery)).toBe("paper Not yet given");
   });
 
-  it("G-3: already given on paper: the tag too", async () => {
+  it("already given on paper: PAY-317's tag instead", async () => {
     const c = cells(await show(paperRow("differs", GIVEN)), PAT);
-    expect(tags(c.Checks)).toEqual([[PAPER_TAG, "warn"]]);
+    expect(tags(c.Checks)).toEqual([[T73, "warn"]]);
   });
 
   it("G-3: other check tags stay", async () => {
@@ -326,10 +342,10 @@ describe("paper employees of a filed year", () => {
       const p = await show(paperRow(reason));
       const at = whole.indexOf(second);
       expect(at).toBeGreaterThan(0);
-      expect(byTag(docsOf(p, PAT), "p").map(text)).toEqual([
-        whole.slice(0, at).trim(),
-        whole.slice(at),
-      ]);
+      const paragraphs = byTag(docsOf(p, PAT), "p").map(text);
+      const first = paragraphs.indexOf(whole.slice(0, at).trim());
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(paragraphs[first + 1]).toBe(whole.slice(at));
       expect(columnStyle(p, "Documents")).toContain("min(24rem, 75vw)");
     },
   );
@@ -348,13 +364,17 @@ describe("paper employees of a filed year", () => {
     expect(text(c.Checks)).toBe("No problems found");
   });
 
-  it.each(["differs", "not_in_filing"] as Reason[])(
-    "guard: an electronic employee who was given a W-2, %s: no new text",
-    async (reason) => {
+  it.each([
+    ["not_in_filing", "Download Copy D Print packet", "No problems found"],
+    // PAY-317, 1.8: they may have the filed one, and this one isn't printed.
+    ["differs", `${T110(PAT)} Download Copy D ${ROW.D}`, T73],
+  ] as [Reason, string, string][])(
+    "an electronic employee who was given a W-2, %s",
+    async (reason, documents, checks) => {
       const given = { consented: true, furnished: "online", furnishedOn: "2027-01-08" };
       const c = cells(await show(paperRow(reason, given)), PAT);
-      expect(text(c.Documents)).toBe("Download Copy D Print packet");
-      expect(text(c.Checks)).toBe("No problems found");
+      expect(text(c.Documents)).toBe(documents);
+      expect(text(c.Checks)).toBe(checks);
       expect(text(c.Delivery)).toBe("electronic Online since 8 Jan 2027");
       expect(tags(c.Delivery)).toEqual([["electronic", "success"]]);
     },
@@ -506,17 +526,17 @@ describe("a W-2 of the year is on hold", () => {
     );
   });
 
-  describe("W4: the whole year is on hold, filed: the text of before, contact support first", () => {
+  describe("W4: the whole year is on hold, filed: contact support first, with the one exception (PAY-317, T100)", () => {
     const TOLD = `Employees already got the "your W-2 is ready" email for 2026`;
-    const WAIT = `Some 2026 W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing. Don't file yet, and contact support before you hand out any 2026 W-2s. ${TOLD}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`;
-    const YEAR_ONLY = `The California tax on your 2026 W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out 2026 W-2s yet. You'll find the details under "W-2s that need attention" below. ${TOLD} and can still download their W-2s, so contact support soon.`;
+    const WAIT = `Some 2026 W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing. Don't file yet, and contact support before you hand out any 2026 W-2s. ${T100} ${TOLD}. Anyone whose W-2 is on hold can't download it until it's fixed, so fix the items below soon.`;
+    const YEAR_ONLY = `The California tax on your 2026 W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out 2026 W-2s yet. ${T100} You'll find the details under "W-2s that need attention" below. ${TOLD} and can still download their W-2s, so contact support soon.`;
     const yearIssues = [{ code: "reconciliation_mismatch", severity: "block", state: "CA" }];
 
     it.each([
       ["a state's tax doesn't match, and a W-2 is on hold too", [held], { yearIssues }, WAIT],
       ["a state's tax doesn't match", [row(PAT)], { yearIssues }, YEAR_ONLY],
       ["the form isn't in the app, and a W-2 is on hold", [held], { formAvailable: false }, WAIT],
-    ] as [string, Row[], Over, string][])("guard: %s", async (_n, w2s, over, want) => {
+    ] as [string, Row[], Over, string][])("%s", async (_n, w2s, over, want) => {
       expect(banner(await show({ w2s, notSent: [], ...over }))).toBe(want);
     });
   });

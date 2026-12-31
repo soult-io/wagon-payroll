@@ -23,6 +23,7 @@ import {
   reset316,
 } from "./pay-316-harness.js";
 import { DUE, join, PENDING, type Phase, saysWrongly } from "./pay-316-pr2-copy.js";
+import { T92, T93, T101 } from "./pay-317-page-copy.js";
 
 const CTX = { companyName: "Test Co", brandName: "Wagon Payroll", appUrl: "https://pay.example" };
 interface Held {
@@ -138,7 +139,7 @@ describe("3.3: the year's notices are still to come", () => {
   function lateText(yes: string[], no: string[], noEin: boolean): string[] {
     const withLogin = noEin
       ? PENDING.EIN_LATE_NAMES(join(yes))
-      : `${join(yes)} should already have a W-2. A W-2 on hold can't be printed, so fix the hold today. If the W-2 then matches what you sent, we email them if their Delivery shows electronic; print the others' copies.`;
+      : `${join(yes)} should already have a W-2. ${T93} If the W-2 then matches what you sent, we email them if their Delivery shows electronic; print the others' copies.`;
     const [who, w2] = noLoginOf(no);
     return [
       PAPER("now"),
@@ -163,7 +164,7 @@ describe("3.3: the year's notices are still to come", () => {
       no.length > 0
         ? `${who}, so we won't email them. Fix the hold. If ${w2} then matches what you sent, print it and give or mail it by ${DUE}.`
         : "",
-      "A W-2 on hold can't be printed, so fix the hold first.",
+      T92,
       noEin
         ? ""
         : `If it's fixed only on ${DUE} and the W-2 matches what you sent, print it and give it to ${them} that day, even if their Delivery shows electronic.`,
@@ -205,10 +206,12 @@ describe("what stays", () => {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
   it.each([true, false])(
-    "guard: every W-2 waits (EIN not recorded: %s): as in an open year, so no advice to give any out",
+    "every W-2 waits (EIN not recorded: %s): as in an open year, with the one exception (PAY-317, T101)",
     (einNotRecorded) => {
       const filed = every({ waitAll: true, filed: true, einNotRecorded });
-      expect(filed).toBe(every({ waitAll: true }));
+      const wait = "Contact support before you hand out any 2026 W-2s.";
+      expect(filed.split(`${wait} ${T101}`)).toHaveLength(filed.split(wait).length);
+      expect(filed.replaceAll(` ${T101}`, "")).toBe(every({ waitAll: true }));
       expect(filed).toContain("Contact support before you hand out any 2026 W-2s.");
       expect(filed).not.toContain("If you didn't send SSA a W-2 for an employee");
     },

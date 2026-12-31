@@ -15,7 +15,7 @@
 
 import { expect } from "vitest";
 import { inviteAndOnboard } from "./flow-helpers.js";
-import { type Env222, mailOf, setBanned, visible } from "./pay-222-harness.js";
+import { type Env222, mailOf, readablePii, setBanned, visible } from "./pay-222-harness.js";
 import {
   addRuns,
   boot316,
@@ -76,6 +76,13 @@ export function markerOf(m: Mail): string {
   return found[0];
 }
 
+/** With an SSN on file when the W-2 can be printed as it was filed (PAY-317). */
+async function hired(env: Env222, w: Situation["people"][number]): Promise<Person> {
+  const p = await electronic(env, w.name, w.reason === "not_in_filing" ? [] : [MARCH]);
+  if (w.asFiled === "print") await readablePii(env, p.employeeId);
+  return p;
+}
+
 /**
  * The people of a situation, by name, each changed as their reason says. Pat,
  * on paper, is in the filing when nobody else would be; her W-2 differs when
@@ -84,7 +91,7 @@ export function markerOf(m: Mail): string {
 export async function make(env: Env222, s: Situation): Promise<Record<string, Person>> {
   const out: Record<string, Person> = {};
   for (const p of s.people) {
-    out[p.name] = await electronic(env, p.name, p.reason === "not_in_filing" ? [] : [MARCH]);
+    out[p.name] = await hired(env, p);
   }
   const missing = s.people.every((p) => p.reason === "not_in_filing");
   const pat = missing ? await onPaper(env, "Pat Paper") : null;
