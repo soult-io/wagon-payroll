@@ -2,7 +2,7 @@
  * PAY-317, ruling F10 — an employee who is in an earlier record of the filing
  * and not in the latest one: nobody can tell which W-2 SSA has, so no new W-2
  * goes out by any route, the owner is sent to support, and the copy the
- * employee has stays theirs (contract section 14, D1 to D5; 2026 General
+ * employee has stays theirs (contract section 14, D1 to D6; 2026 General
  * Instructions for Forms W-2 and W-3, p. 27 and 28,
  * https://www.irs.gov/pub/irs-pdf/iw2w3.pdf).
  * Independent test author; contract, amounts and days in pay-317-harness.ts.
@@ -50,9 +50,17 @@ import {
   withdraw,
 } from "./pay-316-harness.js";
 import { emailParts, noteText, ROW, type Situation, who } from "./pay-316-pr2-copy.js";
-import { cells, DAY, FILING_PAGE, noteOf } from "./pay-316-pr2-fixtures.js";
+import { cells, DAY, FILING_PAGE, noteOf, type Row, row } from "./pay-316-pr2-fixtures.js";
 import { bodyOfMail, mailsOfA, send } from "./pay-316-pr2-harness.js";
-import { openPages, type Page, type Pages, text } from "./pay-316-pr2-page.js";
+import {
+  all,
+  byTestId,
+  type El,
+  openPages,
+  type Page,
+  type Pages,
+  text,
+} from "./pay-316-pr2-page.js";
 import {
   ann,
   arrays,
@@ -87,6 +95,7 @@ import {
 import {
   bothRefuse,
   bothWork,
+  bounce,
   differing,
   entry,
   type How,
@@ -96,7 +105,18 @@ import {
   rowOf,
 } from "./pay-317-i-harness.js";
 import * as T from "./pay-317-page-copy.js";
-import { apart, buttons, docs, seen, underName } from "./pay-317-page-driver.js";
+import {
+  apart,
+  buttons,
+  copiesAgree,
+  differs,
+  docs,
+  listWith,
+  seen,
+  show,
+  times,
+  world,
+} from "./pay-317-page-driver.js";
 import { consentViaApi } from "./w2-consent-fixture.js";
 import type { FxRun } from "./w2-state-oracle.js";
 
@@ -267,6 +287,9 @@ describe("K. no W-2 now", () => {
 
 // ------------------------------------------------------------------ she has a W-2
 
+/** Her entry of the list of those whose W-2 may not be the filed one. */
+const CHANGED = { recordChanged: true };
+
 describe.each(HOWS)("K. she has the W-2 of revision 1, %s", (how: How) => {
   const has = async (again: readonly FxRun[]): Promise<Person> => {
     const p = await ann(env);
@@ -277,8 +300,7 @@ describe.each(HOWS)("K. she has the W-2 of revision 1, %s", (how: How) => {
 
   it("paid another amount: no new W-2, and nobody can say whether hers is right", async () => {
     const p = await has(BOTH);
-    if (how !== HOWS[2]) expect(await differing(env, p)).toEqual(entry(p, "unknown"));
-    else expect(await differing(env, p)).toMatchObject({ bounced: true, canReprint: false });
+    expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: how === HOWS[2] });
     expect(await offered(env, p)).toBeUndefined();
     expect(await notSent(env)).toEqual([]);
     expect((await theList(env)).recomputeSafe).toBe(false);
@@ -293,9 +315,7 @@ describe.each(HOWS)("K. she has the W-2 of revision 1, %s", (how: How) => {
 
   it("paid as in revision 1 again: the same copy can be printed again, without a mark", async () => {
     const p = await has([MARCH]);
-    if (how !== HOWS[2]) {
-      expect(await differing(env, p)).toEqual(entry(p, "unknown", { canReprint: true }));
-    }
+    expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: how === HOWS[2] });
     expect(await mismatch(env, p)).toBe("differs");
     await bothWork(env, p, {});
   });
@@ -323,6 +343,7 @@ describe("K. she has a W-2, more cases", () => {
       await receives(env, p, "online");
       await leftOut(p, again);
       await leaves(env, p);
+      expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: false });
       const former = (await lists(env)).formerEmployeeAccess;
       expect(former.map((e) => [e.employeeId, e.canMarkPaper])).toEqual([[p.employeeId, possible]]);
       expect(answer(await download(env, p))).toEqual(
@@ -345,6 +366,49 @@ describe("K. she has a W-2, more cases", () => {
   });
 });
 
+describe("K. recordChanged is said of nobody else", () => {
+  it.each([
+    ["on paper", "on paper"],
+    ["online", "online"],
+  ] as [string, How][])("given %s, in the only revision, then other pay", async (_n, how) => {
+    const p = await ann(env);
+    await receives(env, p, how);
+    await fileIt(env);
+    await goTo(env, 14);
+    await addRuns(env, p, [JUNE]);
+    expect(await differing(env, p)).toStrictEqual(entry(p, "filed"));
+  });
+
+  it("given, and in revision 3 again, then other pay", async () => {
+    const p = await ann(env);
+    await receives(env, p, "on paper");
+    const { id } = await leftOut(p, [MARCH]);
+    await recompute(env as never, id);
+    expect((await lists(env)).givenDiffers).toEqual([]);
+    await addRuns(env, p, [JUNE]);
+    expect(await differing(env, p)).toStrictEqual(entry(p, "filed"));
+  });
+
+  it("given, and in no revision", async () => {
+    const p = await ann(env);
+    await receives(env, p, "on paper");
+    await goTo(env, 9);
+    await voidPay(env, p);
+    await bob();
+    await fileIt(env);
+    await goTo(env, 14);
+    await addRuns(env, p, BOTH);
+    expect(await mismatch(env, p)).toBe("not_in_filing");
+    expect((await lists(env)).givenDiffers).toEqual([]);
+  });
+
+  it.each(WHO)("%s, %s, and never given a W-2", async (_c, _n, make, runs) => {
+    const p = await make(env);
+    await leftOut(p, runs);
+    expect((await lists(env)).givenDiffers).toEqual([]);
+  });
+});
+
 describe("K. she only downloaded the W-2 of revision 1", () => {
   it.each(AGAIN)("%s: she keeps that copy, and no new one goes out", async (_n, again) => {
     const p = await ann(env);
@@ -352,6 +416,7 @@ describe("K. she only downloaded the W-2 of revision 1", () => {
     await give(env, p, "employee_download");
     await leftOut(p, again);
     expect(await offered(env, p)).toEqual(refused(p));
+    expect(await differing(env, p)).toBeUndefined();
     expect(await notSent(env)).toEqual([named(p, "differs")]);
     await noNewW2(p);
     expect(await amounts(await download(env, p))).toEqual([AS_FILED]);
@@ -549,13 +614,22 @@ describe("K. the page and the email", () => {
         return { status: res.statusCode, body: res.json() as unknown };
       },
     });
-  /** No way to print or record a W-2 in her row, only Copy D. */
+  const ANY_COPY = [
+    T.T1,
+    T.T3,
+    T.T72,
+    "Print packet",
+    "Print corrected W-2",
+    "Mark handed on paper",
+  ];
+  /** No way to print or record a W-2 in these places. */
+  function noCopy(places: readonly (El | undefined)[]): void {
+    for (const place of places)
+      for (const label of ANY_COPY) expect(buttons(place, label), label).toEqual([]);
+  }
+  /** Nor in her row, only Copy D. */
   function noButton(p: Page, name: string): void {
-    for (const cell of Object.values(cells(p, name))) {
-      for (const label of [T.T1, T.T3, T.T72, "Print packet", "Print corrected W-2"]) {
-        expect(buttons(cell, label), label).toEqual([]);
-      }
-    }
+    noCopy(Object.values(cells(p, name)));
     expect(buttons(docs(p, name), "Download Copy D").length).toBeGreaterThan(0);
   }
   const support = (name: string) => T.refusal(DIFFERENT, name);
@@ -567,7 +641,7 @@ describe("K. the page and the email", () => {
     expect(noteOf(p)).toBeUndefined();
     expect(seen(docs(p, e.name))).toContain(support(e.name));
     expect(seen(docs(p, e.name))).toContain(ROW.D);
-    expect(seen(underName(p, e.name))).toContain(support(e.name));
+    copiesAgree(p);
     noButton(p, e.name);
   });
 
@@ -623,16 +697,93 @@ describe("K. the page and the email", () => {
     },
   );
 
-  it.each([
-    ["on paper", "on paper"],
-    ["online", "online"],
-  ] as [string, How][])("she was given one %s: compare, then support", async (_n, how) => {
-    const e = await ann(env);
-    await receives(env, e, how);
-    await leftOut(e, BOTH);
-    const p = await open();
-    expect(noteOf(p)).toBeUndefined();
-    expect(seen(docs(p, e.name))).toContain(T.T110(e.name));
-    noButton(p, e.name);
+  /** T107, T108, T110, T112, T113, T115 and T116: what to compare, or which copies to give out. */
+  const OTHER_ADVICE =
+    /copies B, C and 2|Compare it with|may be different too|are the ones you filed|didn't arrive|older W-2|don't need to give|paper copy within 30 days/;
+  /** `place` says this about her, once, and nothing of the other texts. */
+  function onlySupport(place: El | undefined, name: string): void {
+    expect(times(place, support(name))).toBe(1);
+    expect(seen(place).replace(support(name), "")).not.toMatch(OTHER_ADVICE);
+  }
+  const bouncedNote = (p: Page) => byTestId(p.root, "w2-undelivered-notices");
+  const formerItem = (p: Page, name: string): El | undefined => {
+    const list = byTestId(p.root, "w2-former-access");
+    return (list ? all(list, (e) => e.props.role === "listitem") : []).find((e) =>
+      seen(e).includes(name),
+    );
+  };
+
+  interface Way {
+    how: How;
+    left?: true;
+    bounced?: true;
+    former?: true;
+  }
+  const WAYS: [string, Way][] = [
+    ["on paper", { how: "on paper" }],
+    ["online", { how: "online" }],
+    ["online, and the notice bounced", { how: "online", bounced: true }],
+    ["online, and she left", { how: "online", left: true, former: true }],
+    [
+      "online, the notice bounced, and she left",
+      { how: HOWS[2] as How, bounced: true, former: true },
+    ],
+  ];
+  const GIVEN_WAYS = WAYS.flatMap(([name, way]) =>
+    AGAIN.map(([pay, runs]) => [name, pay, way, runs] as const),
+  );
+  it.each(GIVEN_WAYS)(
+    "she was given one %s, %s: the reason and support in every place, and no copy to print or record",
+    async (_n, _pay, { how, left, bounced, former }, runs) => {
+      const e = await ann(env);
+      await receives(env, e, how);
+      if (bounced && how === "online") await bounce(env, e);
+      await leftOut(e, runs);
+      if (left) await leaves(env, e);
+      const p = await open();
+      expect(noteOf(p)).toBeUndefined();
+      onlySupport(docs(p, e.name), e.name);
+      noButton(p, e.name);
+      copiesAgree(p);
+
+      expect(bouncedNote(p) !== undefined, "the bounced message").toBe(bounced === true);
+      if (bounced) onlySupport(bouncedNote(p), e.name);
+      expect(formerItem(p, e.name) !== undefined, "among those who left").toBe(former === true);
+      if (former) onlySupport(formerItem(p, e.name), e.name);
+      noCopy([bouncedNote(p), formerItem(p, e.name)]);
+    },
+  );
+
+  it("two notices bounced, one of them hers: each employee gets their own text", async () => {
+    await goTo(env, 15);
+    const online = { consented: true, furnished: "online", furnishedOn: "2027-01-08" };
+    const people = ["Ann Online", "Lee Park"].map((n) =>
+      row(n, { filedMismatch: "differs", ...online }),
+    ) as [Row, Row];
+    const [her, lee] = people;
+    const p = await show(
+      pages,
+      world(
+        listWith(people, {
+          givenDiffers: [
+            differs(her, null, { bounced: true, recordChanged: true }),
+            differs(lee, null, { bounced: true }),
+          ],
+          undeliveredNotices: people.map(({ employeeId, legalName }) => ({
+            employeeId,
+            legalName,
+            failedOn: "2027-01-13",
+            canPrint: false,
+          })),
+        }),
+      ),
+    );
+    const when = T.WHEN.by(T.DUE);
+    const place = bouncedNote(p);
+    expect(times(place, T.T115(["Lee Park (email failed January 13, 2027)"], when))).toBe(1);
+    expect(times(place, support(her.legalName))).toBe(1);
+    onlySupport(docs(p, her.legalName), her.legalName);
+    expect(seen(docs(p, lee.legalName))).toContain(T.T112(lee.legalName, when));
+    expect(seen(p.root)).not.toContain(support(lee.legalName));
   });
 });

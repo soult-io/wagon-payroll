@@ -124,6 +124,8 @@ export interface GivenDiffers {
   has: "filed" | "different_before" | "unknown" | null;
   bounced: boolean;
   canReprint: boolean;
+  /** Given a W-2, and left out of the latest record of the filing; no key for anybody else. */
+  recordChanged?: true;
 }
 interface Lists {
   w2s: (Record<string, unknown> & { employeeId: number })[];
