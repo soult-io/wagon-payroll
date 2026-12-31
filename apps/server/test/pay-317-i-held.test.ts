@@ -291,14 +291,14 @@ describe("I. more about a W-2 she has", () => {
   }
   it("72. she was given today's figures after the filing: that copy again", async () => {
     const p = await gotLater();
-    expect(await differing(env, p)).toEqual(entry(p, "unknown", { canReprint: true }));
+    expect(await differing(env, p)).toEqual(entry(p, "unknown", { changedAfter: true }));
     await bothWork(env, p, { runs: BOTH });
   });
 
   it("72. and the amount changed again: refused", async () => {
     const p = await gotLater();
     await addRuns(env, p, [AUGUST]);
-    expect(await differing(env, p)).toEqual(entry(p, "unknown"));
+    expect(await differing(env, p)).toEqual(entry(p, "unknown", { changedAfter: true }));
     await bothRefuse(env, p);
   });
 

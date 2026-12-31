@@ -384,6 +384,7 @@ describe("D2 figures that come back to an earlier hash are furnished again", () 
           ],
           // PAY-208 (2.2b): no issued year waiting for January.
           upcomingYear: null,
+          ownCopyGiven: [],
         },
       });
     });
@@ -877,7 +878,7 @@ describe("D9 after consent is withdrawn", () => {
       bfRows: ["backfill"],
       listed: {
         // PAY-208 (2.2b): no issued year waiting for January -> upcomingYear null.
-        consented: { w2s: [row(true)], upcomingYear: null },
+        consented: { w2s: [row(true)], upcomingYear: null, ownCopyGiven: [] },
         withdrawnDownloaded: {
           w2s: [
             row(
@@ -886,8 +887,9 @@ describe("D9 after consent is withdrawn", () => {
             ),
           ],
           upcomingYear: null,
+          ownCopyGiven: [],
         },
-        withdrawnBackfillOnly: { w2s: [row(false)], upcomingYear: null },
+        withdrawnBackfillOnly: { w2s: [row(false)], upcomingYear: null, ownCopyGiven: [] },
       },
       pdfs: { consented: 200, withdrawnDownloaded: 200, withdrawnBackfillOnly: 409 },
       afterWindowDownloadable: false,

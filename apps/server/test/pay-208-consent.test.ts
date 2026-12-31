@@ -816,7 +816,12 @@ describe("U 2.2b upcomingYear: the consent prompt is reachable before January (O
       get: get.statusCode,
       post: post.statusCode,
       consented: (post.json() as ConsentBody).consented,
-    }).toEqual({ list: { w2s: [], upcomingYear: 2026 }, get: 200, post: 200, consented: true });
+    }).toEqual({
+      list: { w2s: [], upcomingYear: 2026, ownCopyGiven: [] },
+      get: 200,
+      post: 200,
+      consented: true,
+    });
   });
 
   it("U2 2025 + 2026: w2s [2025], upcomingYear 2026", async () => {
@@ -828,6 +833,10 @@ describe("U 2.2b upcomingYear: the consent prompt is reachable before January (O
   });
 
   it("U3 no issued runs: upcomingYear null", async () => {
-    expect(await myRows(env, noRuns)).toEqual({ w2s: [], upcomingYear: null });
+    expect(await myRows(env, noRuns)).toEqual({
+      w2s: [],
+      upcomingYear: null,
+      ownCopyGiven: [],
+    });
   });
 });

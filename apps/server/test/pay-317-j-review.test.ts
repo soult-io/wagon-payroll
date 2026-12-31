@@ -494,7 +494,7 @@ describe("10.4. a copy that was posted after the filing", () => {
       await change(p);
       await posts(env, 14);
       await addRuns(env, p, [JUNE]);
-      expect(await differing(env, p)).toEqual(entry(p, "unknown"));
+      expect(await differing(env, p)).toEqual(entry(p, "unknown", { changedAfter: true }));
     },
   );
 

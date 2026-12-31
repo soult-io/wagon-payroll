@@ -254,6 +254,7 @@ describe("D2 employee W-2 list carries ready per year, no reason codes", () => {
       ],
       // PAY-208 (2.2b): no issued year waiting for January.
       upcomingYear: null,
+      ownCopyGiven: [],
     });
   });
 
@@ -276,6 +277,7 @@ describe("D2 employee W-2 list carries ready per year, no reason codes", () => {
       ],
       // PAY-208 (2.2b): no issued year waiting for January.
       upcomingYear: null,
+      ownCopyGiven: [],
     });
   });
 });
