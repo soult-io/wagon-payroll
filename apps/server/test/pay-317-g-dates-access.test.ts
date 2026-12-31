@@ -192,7 +192,8 @@ describe("G. 49. the PDF link", () => {
     const printId = await printed(env, p);
     await ended(p, printId, { headers: env.admin2 });
     await ended(other, printId);
-    await ended(p, printId, { year: 2027 });
+    const of2025 = { ...printPayload(), taxYear: 2025 };
+    await ended(p, await insertAudit(env, p.employeeId, PRINTED, of2025));
     await ended(p, printId + 1000);
     await setClock(env, "2027-01-15T22:59:00Z");
     expect((await openLink(env, p, printId)).statusCode, "23:59 in Madrid").toBe(200);
@@ -438,9 +439,33 @@ describe("G. 57. no answer may be stored", () => {
     } finally {
       await env.t.pglite.exec(`ALTER TABLE away RENAME TO ${table}`);
     }
-    // Whatever stops the link has the answer of an ended one.
-    expect(res.statusCode).toBeGreaterThanOrEqual(_n === "the PDF link" ? 410 : 500);
+    expect(res.statusCode).toBe(500);
     expect(res.headers["cache-control"]).toBe("no-store");
+  });
+});
+
+describe("G. 49. the database fails behind the PDF link", () => {
+  it("500 with one body, whatever failed, and not the answer of an ended link", async () => {
+    const p = await annDiffers(env);
+    const printId = await printed(env, p);
+    const bodies: unknown[] = [];
+    for (const table of ["w2_filed_figures", "audit_events"]) {
+      await env.t.pglite.exec(`ALTER TABLE ${table} RENAME TO away`);
+      try {
+        const res = await openLink(env, p, printId);
+        expect([table, res.statusCode, res.headers["cache-control"]]).toEqual([
+          table,
+          500,
+          "no-store",
+        ]);
+        expect(res.body).not.toMatch(/w2_|audit_events|select|relation|query|params/i);
+        bodies.push(res.json());
+      } finally {
+        await env.t.pglite.exec(`ALTER TABLE away RENAME TO ${table}`);
+      }
+    }
+    expect(bodies[0]).toEqual(bodies[1]);
+    expect((await openLink(env, p, printId)).statusCode).toBe(200);
   });
 });
 

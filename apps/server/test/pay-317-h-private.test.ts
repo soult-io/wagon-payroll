@@ -15,7 +15,7 @@ import { caRun, pdf, typeNumber, w3Url } from "./pay-222-p2-pr2-harness.js";
 import { expFrozen, expHash, insertFrozen } from "./pay-223-harness.js";
 import { digits, EIN_A, EIN_B } from "./pay-299-harness.js";
 import { failWrite } from "./pay-299b-harness.js";
-import { clearMail, got, notifiedYear } from "./pay-295-harness.js";
+import { clearMail, got, notifiedYear, oneNotice } from "./pay-295-harness.js";
 import { BOX, sqlBox } from "./pay-304e-harness.js";
 import {
   addRuns,
@@ -52,10 +52,12 @@ import {
   GIVEN,
   insertLink,
   linked,
+  look,
   markGiven,
   NAME_NEW,
   nothing,
   openLink,
+  packetLook,
   pastGuard,
   pat,
   PRINTED,
@@ -66,6 +68,7 @@ import {
   reset317,
   said,
   SSN_NEW,
+  versionCopyD,
   VIAS,
 } from "./pay-317-harness.js";
 import { list } from "./w2-state-harness.js";
@@ -209,14 +212,11 @@ async function californian(): Promise<Person> {
 }
 
 describe("H. 54. the details", () => {
-  const last = (masked: unknown) => String(masked).replaceAll(/[^0-9A-Za-z]/g, "");
-
   it("every value of the filing, with the last digits only, and no audit event", async () => {
     const p = await californian();
     const res = await nothing(env, () => details(env, p));
     expect(res.statusCode, res.body).toBe(200);
-    const body = res.json() as { stateLines: { numberMasked: string }[] };
-    expect(body).toEqual({
+    expect(res.json()).toEqual({
       revision: 1,
       corrected: false,
       ask: CA_ASK,
@@ -234,7 +234,7 @@ describe("H. 54. the details", () => {
       stateLines: [
         {
           state: "CA",
-          numberMasked: expect.any(String),
+          numberMasked: "••••5544",
           box16: "5123.47",
           box17: "187.31",
           form: 1,
@@ -244,7 +244,6 @@ describe("H. 54. the details", () => {
       employeeAddress: ADDRESS,
       employer: { name: BOX.A.name, address: BOX.A.address },
     });
-    expect(last(body.stateLines[0]?.numberMasked)).toBe("5544");
     expect(shows([res.body], SECRETS)).toEqual([]);
   });
 
@@ -259,9 +258,10 @@ describe("H. 54. the details", () => {
     await typeNumber(env, number, "GA");
     await filedThen(env, p);
     const res = await details(env, p);
-    const { stateLines } = res.json() as { stateLines?: { numberMasked: string }[] };
-    expect(stateLines).toHaveLength(1);
-    expect(last(stateLines?.[0]?.numberMasked)).toBe(want);
+    const { stateLines } = res.json() as { stateLines?: unknown[] };
+    expect(stateLines).toEqual([
+      expect.objectContaining({ state: "GA", numberMasked: `••••${want}` }),
+    ]);
   });
 
   it("the 21st call in a minute: 429", async () => {
@@ -426,6 +426,69 @@ describe("H. 58. an event that doesn't fit its copy puts the W-2 on hold", () =>
     expect(answer(await print(env, p))).toEqual([409, "w2_not_ready"]);
     const row = (await theList(env)).w2s.find((r) => r.employeeId === p.employeeId);
     expect(row?.blocked).toBe(true);
+  });
+});
+
+describe("H. 58. an event that can't be used holds only its own employee", () => {
+  const change = (sql: string) => pastGuard(env, "audit_events", sql);
+  /** The event of Ann of this kind gets this payload. */
+  const payload = (action: string, after: string) => (p: Person) =>
+    change(
+      `UPDATE audit_events SET after = ${after} WHERE action = '${action}' AND entity_id = '${p.employeeId}'`,
+    );
+  const SPOILT = [
+    [
+      "the print's event is missing",
+      (p) =>
+        change(
+          `DELETE FROM audit_events WHERE action = '${PRINTED}' AND entity_id = '${p.employeeId}'`,
+        ),
+    ],
+    ["the mark's payload is a text", payload(GIVEN, `'"synthetic"'::jsonb`)],
+    ["the mark's payload is empty", payload(GIVEN, "'{}'::jsonb")],
+    ["the mark names no copy", payload(GIVEN, "after - 'furnishingId'")],
+    ["the mark names its print by a word", payload(GIVEN, `after || '{"printId": "one"}'`)],
+    ["the mark's revision is a word", payload(GIVEN, `after || '{"revision": "one"}'`)],
+    ["the print doesn't say whether it was marked", payload(PRINTED, "after - 'corrected'")],
+    ["the print's address date is no date", payload(PRINTED, `after || '{"addressAsOf": "x"}'`)],
+  ] as [string, (p: Person) => Promise<unknown>][];
+
+  it.each(SPOILT)("%s (inserted)", async (_n, spoil) => {
+    const p = await ann(env);
+    const cara = await ann(env, [MARCH], "Cara Linked");
+    const bob = await ann(env, [MARCH], "Bob Matches");
+    await notifiedYear(env);
+    await filedThen(env, p);
+    for (const x of [p, cara]) await insertLink(env, x);
+    // Without the link, the W-2 of now would go out, with today's name.
+    await voidPay(env, p, JUNE);
+    await approved(env, p, "legal_name", NAME_NEW);
+    await approved(env, p, "tax_id", SSN_NEW);
+    await spoil(p);
+
+    // theList expects a 200.
+    const rows = (await theList(env)).w2s;
+    expect(rows.map((r) => [r.employeeId, r.blocked]).sort()).toEqual([
+      [p.employeeId, true],
+      [cara.employeeId, false],
+      [bob.employeeId, false],
+    ]);
+    const { givenAsFiled } = await arrays(env);
+    expect(givenAsFiled.map((e) => e.employeeId)).toEqual([cara.employeeId]);
+
+    expect(answer(await download(env, p))).toEqual([409, "w2_not_ready"]);
+    expect(answer(await print(env, p))).toEqual([409, "w2_not_ready"]);
+    // Copy D of the copy she was given: whatever it answers, not today's name or SSN.
+    const copy = await versionCopyD(env, p);
+    const words = copy.statusCode === 200 ? (await look(copy)).pages.flat() : [copy.body];
+    expect(words.join(" ")).not.toMatch(new RegExp(`Nora|Renamed|${SSN_NEW}`));
+
+    expect(await look(await download(env, cara))).toEqual(packetLook(cara));
+    expect(await look(await print(env, cara))).toEqual(packetLook(cara));
+    await clearMail(env);
+    await twoRuns(env);
+    expect(await got(env, p)).toEqual({ mails: [], rows: ["paper_handed"] });
+    expect(await got(env, bob)).toEqual(oneNotice());
   });
 });
 

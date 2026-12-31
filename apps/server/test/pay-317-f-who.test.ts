@@ -48,6 +48,7 @@ import {
   handed,
   leaves,
   look,
+  markGiven,
   NAME_NEW,
   nothing,
   offered,
@@ -60,7 +61,9 @@ import {
   recorded,
   refusesBoth,
   request,
+  type Res,
   reset317,
+  said,
   SSN_NEW,
   typeSsn,
 } from "./pay-317-harness.js";
@@ -218,13 +221,22 @@ describe("F. refused, and nothing is written", () => {
     }
   });
 
-  it("39. a year that isn't over: refused", async () => {
+  it("39. a year that isn't over: refused as the packet is", async () => {
     const p = await annDiffers(env);
     for (const act of [
       () => details(env, p, { year: 2027 }),
       () => confirm(env, p, {}, { year: 2027 }),
+      () => openLink(env, p, 1, { year: 2027 }),
+      () => markGiven(env, p, 1, "2027-01-15", {}, { year: 2027 }),
+      () => print(env, p, 2027),
     ]) {
-      expect((await nothing(env, act)).statusCode).toBe(409);
+      expect(said(await nothing<Res>(env, act as () => Promise<Res>))).toEqual([
+        409,
+        {
+          error: "invalid_transition",
+          message: "W-2 for 2027 becomes available on 2028-01-01",
+        },
+      ]);
     }
   });
 

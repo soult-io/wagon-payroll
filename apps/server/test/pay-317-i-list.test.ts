@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ADDRESS, setPii, SSN, UNREADABLE } from "./pay-222-harness.js";
+import { recompute } from "./pay-236-harness.js";
 import { EIN_B, givePaper } from "./pay-299-harness.js";
 import { typo } from "./pay-299b-harness.js";
 import { type Label, type Reasons, save } from "./pay-304e-harness.js";
@@ -31,17 +32,27 @@ import {
 import {
   ann,
   approved,
+  arrays,
   AUGUST,
   boot317,
+  copyDLook,
   type Env317,
+  events,
   leaves,
   linked,
+  look,
+  markGiven,
   NAME_NEW,
   nothing,
+  packetLook,
   pastGuard,
+  refusesBoth,
+  REPRINTED,
   reset317,
+  said,
   SSN_NEW,
   typeSsn,
+  versionCopyD,
   VIAS,
 } from "./pay-317-harness.js";
 import {
@@ -52,6 +63,7 @@ import {
   insertGiven,
   lists,
   posts,
+  rowOf,
   thenFiled,
 } from "./pay-317-i-harness.js";
 
@@ -216,6 +228,84 @@ describe("I. 79. whom a notice didn't reach, and whether the packet can be print
     const p = await bouncedAnn([]);
     await voidPay(env, p);
     expect(await named(p)).toEqual([line(p, false)]);
+  });
+});
+
+describe("I. 79. the same, for somebody with the copy as filed", () => {
+  /** Handed over on the 15th; a notice to her failed on the 16th. */
+  async function linkedAndNamed(via: (typeof VIAS)[number]) {
+    const p = await ann(env);
+    const id = await thenFiled(env, p);
+    await linked(env, p, via);
+    await env.t.pglite.query(
+      `INSERT INTO email_outbox (user_id, event_type, subject, body_html, status, last_attempt_at)
+       VALUES ($1, 'w2_available',
+         'IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your 2026 W-2 from Example Corp',
+         'synthetic', 'failed', '2027-01-16T11:00:00Z')`,
+      [p.userId],
+    );
+    await goTo(env, 17);
+    return { p, id };
+  }
+  const canPrint = async (p: Person) =>
+    (await lists(env)).undeliveredNotices.map((e) => [e.employeeId === p.employeeId, e.canPrint]);
+
+  it.each(VIAS)("the packet reprints it: it can (%s)", async (via) => {
+    const { p } = await linkedAndNamed(via);
+    expect(await canPrint(p)).toEqual([[true, true]]);
+    expect(await look(await print(env, p))).toEqual(packetLook(p));
+  });
+
+  it.each(VIAS)("the filing's record changed since: it can't (%s)", async (via) => {
+    const { p, id } = await linkedAndNamed(via);
+    await recompute(env as never, id);
+    expect(await canPrint(p)).toEqual([[true, false]]);
+    expect(answer(await nothing(env, () => print(env, p)))).toEqual([409, "w2_revisions_differ"]);
+  });
+});
+
+describe("I. a later copy was recorded after the one as filed", () => {
+  it.each(VIAS)("the later one counts; the first keeps its name and mark (%s)", async (via) => {
+    const p = await ann(env);
+    await thenFiled(env, p);
+    const { printId } = await linked(env, p, via);
+    await goTo(env, 17);
+    await approved(env, p, "legal_name", NAME_NEW);
+    await goTo(env, 18);
+    await insertGiven(env, p, {
+      runs: BOTH,
+      method: "paper_handed",
+      on: "2027-01-18",
+      corrected: true,
+    });
+
+    const { asFiled, givenAsFiled } = await arrays(env);
+    expect([asFiled, givenAsFiled]).toEqual([[], []]);
+    expect(await differing(env, p)).toEqual(entry(p, "unknown", { canReprint: true }));
+    expect(await rowOf(env, p)).toMatchObject({
+      filedMismatch: "differs",
+      furnished: "paper",
+      furnishedOn: "2027-01-18",
+      versions: [
+        { version: 1, kind: "original", postedOn: "2027-01-15", via: "paper", current: false },
+        { version: 2, kind: "corrected", postedOn: "2027-01-18", via: "paper", current: true },
+      ],
+    });
+
+    const later = { runs: BOTH, name: NAME_NEW };
+    expect(await look(await download(env, p))).toEqual(
+      packetLook(p, { ...later, corrected: true }),
+    );
+    expect(await look(await versionCopyD(env, p, 1))).toEqual(copyDLook(p));
+    expect(await look(await versionCopyD(env, p, 2))).toEqual(copyDLook(p, later));
+    await refusesBoth(env, p, { error: "w2_already_given" });
+    if (via === "by the routes") {
+      // The same mark again is still answered, and writes nothing.
+      const again = await nothing(env, () => markGiven(env, p, printId, "2027-01-15"));
+      expect(said(again)).toEqual([200, { furnished: "paper", corrected: false }]);
+    }
+    expect(await look(await print(env, p))).toEqual(packetLook(p, { ...later, corrected: true }));
+    expect(await events(env, REPRINTED, p)).toEqual([]);
   });
 });
 
