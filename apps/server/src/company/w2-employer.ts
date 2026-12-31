@@ -16,8 +16,9 @@
  * what the year's W-2s print and are never corrected for box c. The same goes
  * for a change made past the app, seen as two events that do not follow on.
  *
- * Nothing here is logged. Names and addresses go to PDFs and frozen figures
- * only, never to an API body.
+ * Nothing here is logged. Names and addresses go to PDFs, frozen figures, the
+ * record of a W-2 printed as filed, and the admin's comparison before that print
+ * (PAY-317), to no other API body.
  */
 
 import { sql } from "drizzle-orm";
@@ -255,6 +256,33 @@ export async function employerOnW2s(db: ReadDb, year: number): Promise<YearEmplo
     savesUntilFiled,
     savesByFilingDate: savesUntilFiled.filter(byThen),
   };
+}
+
+/** A save after the filing: recorded after it, or on a later day. */
+function isAfterFiling({ filedOn, event }: Filing, s: Save): boolean {
+  const day = localDate(s.at, appTz());
+  // Without the event nobody can tell which came first on the day itself.
+  return event ? s.id > event.id || day > filedOn : day >= filedOn;
+}
+
+/**
+ * PAY-317: may a W-2 as filed show `shown`? "ask": nobody recorded what was filed,
+ * so the owner has to compare it. "refuse": our records say that the value on file
+ * may not be the filed one: it changed since, was called wrong, or a save can't be
+ * read. A year that isn't filed is "refuse" too.
+ */
+export function employerForPrint(year: YearEmployer): "known" | "ask" | "refuse" {
+  const { notKnown, shown, history } = year;
+  const { filing, saves } = history;
+  if (filing === null) return "refuse";
+  if (!notKnown) return "known";
+  const isDoubtful = (s: Save) => {
+    const { before, after, reasons } = s;
+    if (before === null || after === null) return true;
+    if (isAfterFiling(filing, s) && !sameEmployer(before, after)) return true;
+    return PARTS.some((p) => reasons?.[p] === "wrong" && samePart(p, before, shown));
+  };
+  return saves.some(isDoubtful) ? "refuse" : "ask";
 }
 
 /**

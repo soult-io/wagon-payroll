@@ -70,6 +70,7 @@ import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/sh
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import { asFiledView } from "../filings/w2-as-filed-list.js";
 import { givenW2View } from "../filings/w2-given-view.js";
 import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
@@ -190,7 +191,8 @@ function employeeYear(
   return { employeeId, year: q.data.year };
 }
 
-function serviceError(
+/** The answer of a known refusal; anything else is thrown again. */
+export function serviceError(
   err: unknown,
   reply: { code: (n: number) => { send: (b: unknown) => unknown } },
 ) {
@@ -273,6 +275,13 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
     const compared = { figures, yearIssues };
     const asFiled = await filedYearView({ db, config }, q.data.year, compared);
+    // PAY-317: who may need the W-2 as it was filed, and who was given it.
+    const { givenAsFiled, asFiled: needsAsFiled } = await asFiledView(
+      { db, config },
+      q.data.year,
+      figures,
+    );
+    const linked = new Set(givenAsFiled.map((g) => g.employeeId));
     // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
     const given = await givenW2View(db, q.data.year, figures);
     const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
@@ -297,7 +306,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
           flags.get(f.employeeId),
-          asFiled.mismatches.get(f.employeeId),
+          linked.has(f.employeeId) ? undefined : asFiled.mismatches.get(f.employeeId),
         ),
       ),
       notSent: asFiled.notSent,
@@ -325,6 +334,8 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
         canMarkPaper: given.canMarkPaper(f.employeeId),
       })),
       givenDiffers: given.givenDiffers,
+      asFiled: needsAsFiled,
+      givenAsFiled,
     };
   });
 

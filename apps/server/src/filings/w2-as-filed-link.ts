@@ -213,6 +213,21 @@ export async function printEventsOf(
   });
 }
 
+/**
+ * The first day the copies of `print` can have been handed over: that of the first
+ * print with this revision and mark, by any admin. `prints`: all of one employee-year.
+ */
+export function earliestDay(
+  prints: readonly PrintEvent[],
+  print: PrintEvent,
+  timeZone: string,
+): string {
+  const alike = prints.filter(
+    (p) => p.revision === print.revision && p.corrected === print.corrected,
+  );
+  return alike.map((p) => localDate(p.at, timeZone)).reduce((a, b) => (b < a ? b : a));
+}
+
 async function eventsOf(db: ReadDb, action: string, employeeIds: readonly number[]) {
   if (employeeIds.length === 0) return [];
   return db

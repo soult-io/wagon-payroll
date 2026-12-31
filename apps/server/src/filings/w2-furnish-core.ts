@@ -1105,10 +1105,14 @@ const both = (outcome: OrdinaryOutcome): Ordinary => ({ print: outcome, mark: ou
 
 /** An employee who was given no W-2 of the filed year yet. */
 function firstCopyRule(mismatch: FiledMismatch | undefined, electronic: boolean): Ordinary {
-  if (mismatch === undefined || !electronic) return both("ok");
+  if (mismatch === undefined) return both("ok");
+  if (mismatch === "differs") return both("w2_not_as_filed");
+  if (!electronic) return both("ok");
   // One who was left out of the filing: the owner prints it to file it.
-  if (mismatch === "not_in_filing") return { print: "ok", mark: "w2_not_as_filed" };
-  return both("w2_not_as_filed");
+  return {
+    print: mismatch === "not_in_filing" ? "ok" : "w2_not_as_filed",
+    mark: "w2_not_as_filed",
+  };
 }
 
 /**

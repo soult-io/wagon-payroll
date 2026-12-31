@@ -14,7 +14,8 @@ import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { queueAdminEmail } from "../notify/admins.js";
 import { templateContext } from "../notify/outbox.js";
-import { annualDueDate } from "./annual.js";
+import { annualDueDate, w2FiguresWithYearIssues } from "./annual.js";
+import { asFiledView } from "./w2-as-filed-list.js";
 import { LAST_DAY_LATE } from "./w2-hold-warning.js";
 import { currentFiledYearView, type NotSentEmployee } from "./w2-not-sent.js";
 
@@ -54,6 +55,26 @@ async function mailedStages(
   return out;
 }
 
+/** Each with whether their W-2 can be printed as it was filed, or why not. */
+async function withAsFiled(
+  deps: { db: Db; config: AppConfig },
+  year: number,
+  notSent: readonly NotSentEmployee[],
+): Promise<NotSentEmployee[]> {
+  const { figures } = await w2FiguresWithYearIssues(deps.db, year);
+  const { asFiled } = await asFiledView(deps, year, figures);
+  const entries = new Map(asFiled.map((e) => [e.employeeId, e]));
+  return notSent.map((employee) => {
+    const entry = entries.get(employee.employeeId);
+    if (entry === undefined) return employee;
+    const { canPrint, reason, state } = entry;
+    return {
+      ...employee,
+      asFiled: { canPrint, ...(reason ? { reason } : {}), ...(state ? { state } : {}) },
+    };
+  });
+}
+
 /** One email per admin about everybody who is due one on `today`, for the tax year before it. */
 export async function sendW2NotSentNotices(
   deps: { db: Db; config: AppConfig },
@@ -61,8 +82,10 @@ export async function sendW2NotSentNotices(
 ): Promise<{ sent: number }> {
   const { db, config } = deps;
   const year = Number(opts.today.slice(0, 4)) - 1;
-  const { notSent, recomputeSafe } = await currentFiledYearView(deps, year);
-  if (notSent.length === 0) return { sent: 0 };
+  const view = await currentFiledYearView(deps, year);
+  if (view.notSent.length === 0) return { sent: 0 };
+  const { recomputeSafe } = view;
+  const notSent = await withAsFiled(deps, year, view.notSent);
   const dueDate = annualDueDate(year);
   const daysLeft = daysUntil(dueDate, opts.today);
   const stage = stageOf(daysLeft);

@@ -428,6 +428,7 @@ export {
 } from "./nec-1099.js";
 
 export {
+  assertW2Printable,
   formatEin,
   pagesWithCorrectedMark,
   prepareW2AdminCopyD,
@@ -442,6 +443,7 @@ export {
   stateIdFitsForm,
   W2FormAmountError,
   W2FormLinesError,
+  W2FormTextError,
   W2StateIdTooLongError,
   type FormAddress,
   type W2EmployeePacketOptions,
