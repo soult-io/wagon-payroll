@@ -185,7 +185,7 @@ export const T72 = "Print this copy again";
 export const T72_NAME = (name: string) => `Print this copy again: ${name}`;
 export const T73 = "Different from what you filed";
 export const T74 =
-  "Our record of the filing changed after you gave them this W-2. One of our two records may be wrong, or you filed a Form W-2c (a corrected W-2) for them. Don't give them another W-2 from this app. Contact support.";
+  "Our record of the filing changed after you gave them this W-2. One of our records may be wrong, or you filed a Form W-2c (a corrected W-2) for them. Don't give them another W-2 from this app. Contact support.";
 
 // ------------------------------------------------------------------ 2.6 refusals
 
@@ -209,6 +209,9 @@ export type Code =
   | "form_not_available"
   | "w2_not_ready"
   | "w2_state_number_not_stored";
+/** PAY-303: also when there are three records, or one leaves them out. */
+export const REVISIONS_DIFFER = (name: string): string =>
+  `Our record of the W-2 you filed for ${name} was changed later, and the details are different. One of our records may be wrong or may leave them out, or you filed a Form W-2c (a corrected W-2). We can't tell which.`;
 /** Reason and next step; null: T76 is the next step. */
 const REFUSALS: Record<Code, (name: string, state: string) => [string, string | null]> = {
   w2_identity_not_recorded: (n) => [
@@ -223,10 +226,7 @@ const REFUSALS: Record<Code, (name: string, state: string) => [string, string | 
     `We can't read our record of the W-2 you filed for ${n}. This is a problem in the app, not something you entered.`,
     null,
   ],
-  w2_revisions_differ: (n) => [
-    `Our record of the W-2 you filed for ${n} was changed later, and the details are different. One of the two records may be wrong, or you filed a Form W-2c (a corrected W-2). We can't tell which.`,
-    "Contact support before you give them a W-2.",
-  ],
+  w2_revisions_differ: (n) => [REVISIONS_DIFFER(n), "Contact support before you give them a W-2."],
   w2_changed_after_filing: (n) => [
     `${n} got a different W-2 from this app after you filed.`,
     "Don't give them another one from this app. Contact support.",

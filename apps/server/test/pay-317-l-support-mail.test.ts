@@ -25,6 +25,7 @@ import {
 import { emailParts, type Phase, subject, type Who } from "./pay-316-pr2-copy.js";
 import { bodyOfMail, EVENT, mailsOfA, send } from "./pay-316-pr2-harness.js";
 import { ann, boot317, type Env317, offered, reset317 } from "./pay-317-harness.js";
+import { T210 } from "./pay-303-a-copy.js";
 import { insertGiven } from "./pay-317-i-harness.js";
 
 let env: Env317;
@@ -89,7 +90,8 @@ async function on(day: string): Promise<Got[]> {
 const bodyFor = (asFiled: AsFiled, phase: Phase): string =>
   emailParts({ people: [{ name: "Ann Online", reason: "differs", asFiled }] }, phase).join(" ");
 const mail = (asFiled: AsFiled, phase: Phase, when: string, reminder = false): Got => ({
-  subject: subject(1, when, reminder),
+  // PAY-303: she is alone in it, and for support.
+  subject: T210(1, when, reminder),
   body: bodyFor(asFiled, phase),
 });
 const bodies = async (day: string): Promise<string[]> => (await on(day)).map((m) => m.body);

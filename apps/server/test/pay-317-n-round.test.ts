@@ -64,6 +64,7 @@ import {
   reset317,
 } from "./pay-317-harness.js";
 import { insertGiven } from "./pay-317-i-harness.js";
+import { T210 } from "./pay-303-a-copy.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   answerAll,
@@ -581,7 +582,7 @@ describe("N. the paper copy of a former employee", () => {
     expect(buttons(p.root, HANDED)).toEqual([]);
   });
 
-  it("guard: left out of the latest record of the filing: that reason", async () => {
+  it("left out of the latest record of the filing: that reason", async () => {
     const p = await open(LEFT_OUT);
     expect(paperCopy(p, ANN)).toBe(T.refusal(LEFT_OUT, ANN));
     expect(buttons(p.root, HANDED)).toEqual([]);
@@ -681,7 +682,8 @@ describe("N. the email about two employees", () => {
   });
 
   const aboutOne = {
-    subject: subject(1, "due in 15 days"),
+    // PAY-303: one alone, and for support.
+    subject: T210(1, "due in 15 days"),
     body: (name: string) =>
       emailParts({ people: [{ name, reason: "differs", asFiled: GOT_ANOTHER }] }, "before").join(
         " ",
@@ -712,7 +714,7 @@ describe("N. the email about two employees", () => {
     },
   );
 
-  describe("guard: the last line says only the reason of each, two names", () => {
+  describe("the last line says only the reason of each, two names", () => {
     async function reasonsOnly(): Promise<void> {
       const { rows } = await env.t.pglite.query<{ body: string }>(
         `UPDATE email_outbox
