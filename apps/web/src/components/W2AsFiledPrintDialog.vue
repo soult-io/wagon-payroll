@@ -113,10 +113,7 @@ async function answer(id: string, value: Answer | undefined): Promise<void> {
   if (!guided) return;
   const mayGoOn = value === "yes";
   status.value = statusText({ question: false, guidance: !mayGoOn, warning: mayGoOn });
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  document
-    .getElementById(`as-filed-guidance-${id}`)
-    ?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  document.getElementById(`as-filed-guidance-${id}`)?.scrollIntoView({ block: "nearest" });
 }
 
 /** Goes to the first open question; true when there is none. */
@@ -203,7 +200,7 @@ const onHidden = (): void =>
           <div v-for="detail in detailRows(details)" :key="detail.label">
             <dt>{{ detail.label }}</dt>
             <dd>
-              <span v-for="(line, i) in detail.lines" :key="i" class="line"><MaskedText :text="line" /></span>
+              <div v-for="(line, i) in detail.lines" :key="i" class="line"><MaskedText :text="line" /></div>
             </dd>
           </div>
         </dl>
@@ -274,7 +271,6 @@ dt {
   font-weight: 600;
 }
 .line {
-  display: block;
   /* The hidden text of a mask stays inside its line. */
   position: relative;
 }

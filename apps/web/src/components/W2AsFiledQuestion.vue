@@ -21,8 +21,9 @@ const guidance = computed(() =>
   answer.value === undefined ? undefined : props.question.guidance[answer.value],
 );
 const describedBy = computed(() => {
-  const { list, shown, help } = props.question;
+  const { before, list, shown, help } = props.question;
   const ids = [
+    before === null ? "" : id("before"),
     list.length > 0 ? id("list") : "",
     shown.length > 0 ? id("shown") : "",
     help === null ? "" : id("help"),
@@ -34,7 +35,7 @@ const describedBy = computed(() => {
 
 <template>
   <section class="stack question">
-    <p v-if="question.before">{{ question.before }}</p>
+    <p v-if="question.before" :id="id('before')">{{ question.before }}</p>
     <h3 :id="id('title')">{{ question.title }}</h3>
     <ul v-if="question.list.length" :id="id('list')">
       <li v-for="item in question.list" :key="item">{{ item }}</li>

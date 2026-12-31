@@ -83,7 +83,11 @@ export function useAsFiledW2s(page: PageState) {
   const actions = computed(() => {
     const out = new Map<number, AsFiledActions>();
     for (const entry of lists.value.asFiled ?? []) {
-      const named = namedIds.value.has(entry.employeeId);
+      const { employeeId } = entry;
+      // "Contact support" stands in the row already.
+      const named =
+        namedIds.value.has(employeeId) ||
+        rowsById.value.get(employeeId)?.employerCorrectionBlocked === true;
       const shown = asFiledActions(entry, { named, year: year.value });
       if (shown) out.set(entry.employeeId, shown);
     }

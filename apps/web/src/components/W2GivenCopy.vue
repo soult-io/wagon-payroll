@@ -25,7 +25,10 @@ const textId = computed(() => `w2-given-${props.place}-${props.copy.employeeId}`
 const reissuedId = computed(() => `w2-reissued-${props.place}-${props.copy.employeeId}`);
 const helpIds = computed(
   () =>
-    [props.copy.text ? textId.value : "", props.copy.reissued ? reissuedId.value : ""]
+    [
+      props.copy.text && props.copy.isAboutReprint ? textId.value : "",
+      props.copy.reissued ? reissuedId.value : "",
+    ]
       .filter(Boolean)
       .join(" ") || undefined,
 );

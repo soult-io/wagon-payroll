@@ -111,6 +111,8 @@ export interface GivenCopy {
   employeeId: number;
   legalName: string;
   text: string | null;
+  /** The text is about the copy to print again, so a screen reader says it with that button. */
+  isAboutReprint: boolean;
   /** The copy they have can be printed again. */
   canReprint: boolean;
   /** They were given it on paper, so a second one takes a mark by hand. */
@@ -135,6 +137,7 @@ export function givenAsFiledCopy(e: GivenAsFiledEntry): GivenCopy {
     employeeId: e.employeeId,
     legalName: e.legalName,
     text: e.recordChanged ? RECORD_CHANGED : differing,
+    isAboutReprint: false,
     canReprint: !e.recordChanged,
     reissued: true,
     differs: e.differsNow,
@@ -211,6 +214,7 @@ export function givenDiffersCopy(
     employeeId: e.employeeId,
     legalName: row.legalName,
     text: givenDiffersText(e, row.legalName, due),
+    isAboutReprint: true,
     canReprint: e.has === "filed" && e.canReprint && !e.bounced,
     reissued: row.furnished === "paper",
     differs: true,

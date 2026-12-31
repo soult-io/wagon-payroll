@@ -511,9 +511,11 @@ const paperPrint = computed<PaperPrint>(() => {
 function isForSupport(
   row: Pick<
     W2FiguresRow,
-    "correctionToFurnish" | "employerCorrectionOwed" | "employerCorrectionBlocked"
+    "employeeId" | "correctionToFurnish" | "employerCorrectionOwed" | "employerCorrectionBlocked"
   >,
 ): boolean {
+  // The W-2 as filed is no new copy of the W-2 here, so none of this is about it.
+  if (asFiled.actions.value.get(row.employeeId)?.canPrint) return false;
   return (
     (einNotRecorded.value && (row.correctionToFurnish || row.employerCorrectionOwed === true)) ||
     row.employerCorrectionBlocked === true
