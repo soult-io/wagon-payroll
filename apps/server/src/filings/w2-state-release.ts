@@ -28,14 +28,15 @@ import {
   sendW2AvailableNotices,
   type W2Figures,
   w2FiguresWithYearIssues,
+  withCopyHolds,
 } from "./annual.js";
 import { type Deps, errorClass, FILING_CLOSE_LOCK } from "./shared.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
-  furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
   latestGivenCopies,
+  notGivenOf,
   showsStateNumber,
   withGivenEmployer,
 } from "./w2-furnish-core.js";
@@ -101,21 +102,21 @@ export function stateNumbersGiven(
 
 /**
  * Per released state, how many W-2s with its number left blank are not on
- * hold and have no furnishing on record (a count only).
+ * hold and not on record as given: those the hold warning names (a count only).
  */
 export async function releasedWithoutRecord(
   db: ReadDb,
   year: number,
 ): Promise<Map<string, number>> {
   const { figures } = await w2FiguresWithYearIssues(db, year);
-  const released = figures.filter(
+  const released = withCopyHolds(year, figures).filter(
     (f) => !isW2Blocked(f) && f.issues.some((i) => i.code === "state_id_released"),
   );
   const ids = released.map((f) => f.employeeId);
-  const given = await furnishingRowsByEmployee(db, ids, year);
+  const owed = await notGivenOf(db, ids, year);
   const counts = new Map<string, number>();
   for (const f of released) {
-    if (given.has(f.employeeId)) continue;
+    if (!owed.has(f.employeeId)) continue;
     for (const { code, state } of f.issues) {
       if (code !== "state_id_released" || state === undefined) continue;
       counts.set(state, (counts.get(state) ?? 0) + 1);

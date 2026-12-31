@@ -145,5 +145,10 @@ export function useNotify() {
     });
   }
 
-  return { success, info, stickyInfo, error, errorMessage };
+  /** An error that tells the admin what to do next: stays until closed (no `life`). */
+  function stickyError(summary: string, detail: string) {
+    toast.add({ severity: "error", summary, detail });
+  }
+
+  return { success, info, stickyInfo, error, stickyError, errorMessage };
 }

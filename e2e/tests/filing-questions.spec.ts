@@ -41,7 +41,7 @@ const NOT_NEEDED =
 const CANT_TELL =
   'We can\'t tell whether that was recorded. Close this window and reload the page. If it says "Filed" at the top, it was recorded.';
 const COMPARE =
-  "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b shows a different EIN, don't give it out. Contact support.";
+  "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b or any amount is different, don't give it out. Contact support.";
 
 type Answer = { status: number; json: object } | "offline";
 interface Setup {

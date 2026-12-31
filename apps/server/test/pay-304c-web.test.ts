@@ -1000,8 +1000,10 @@ describe("a filed year whose EIN is not known", () => {
     expect(notRecorded.CHANGED_W2_TAG).toBe("W-2 changed: contact support");
     expect(notRecorded.DONT_PRINT_TEXT).toBe("Don't print a new copy. Contact support.");
     expect(notRecorded.CONTACT_SUPPORT_TEXT).toBe("Contact support");
-    expect(notRecorded.COMPARE_BEFORE_GIVING).toBe(
-      "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b shows a different EIN, don't give it out. Contact support.",
+    // PAY-316 T6 and W3: from 2026; an earlier year keeps the old text (pay-316-pr2-rows-web.test.ts).
+    const compare = notRecorded.COMPARE_BEFORE_GIVING as string | ((year: number) => string);
+    expect(typeof compare === "function" ? compare(2026) : compare).toBe(
+      "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b or any amount is different, don't give it out. Contact support.",
     );
   });
 });

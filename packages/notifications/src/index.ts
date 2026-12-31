@@ -17,11 +17,17 @@ import {
   joinLabels,
   longIsoDate,
   PAYSLIPS_NAV_LABEL,
+  duePhase,
   releasedSsaText,
   W2_CARD_HEADING,
+  W2_CONSENT_GATE_FROM_TAX_YEAR,
   type W2Contact,
+  type W2NotSent,
+  type W2NotSentBlock,
   w2cWhenNumberArrivesText,
+  w2NotSentEmail,
 } from "@payroll/shared";
+import { filedClearsText, filedHeldText, filedPrintText, filedW2Texts } from "./w2-filed-hold.js";
 
 export const EVENT_TYPE = {
   payrollDraftReady: "payroll_draft_ready",
@@ -84,6 +90,11 @@ export const EVENT_TYPE = {
    * before and after the W-2 due date (admin; toggleable, default on).
    */
   w2HoldWarning: "w2_hold_warning",
+  /**
+   * PAY-316 — a filed year's W-2s that the app doesn't send because they don't
+   * match the filing (admin). Always on: it reports a duty that isn't met.
+   */
+  w2NotSent: "w2_not_sent",
   /**
    * PAY-11 — the year notice of an employee's W-2. PAY-208 (OD6, 26 CFR
    * 31.6051-1(j)(5)(i)): always on — for a consenter it is the legal notice
@@ -150,6 +161,7 @@ export const EVENT_AUDIENCE: Partial<Record<EventType, EventAudience>> = {
   [EVENT_TYPE.taxFilingDue]: "admin",
   [EVENT_TYPE.taxTablesMissing]: "admin",
   [EVENT_TYPE.w2HoldWarning]: "admin",
+  [EVENT_TYPE.w2NotSent]: "admin",
   [EVENT_TYPE.payslipIssued]: "w2",
   [EVENT_TYPE.contractorInvoiceReviewed]: "contractor",
   [EVENT_TYPE.contractorInvoicePaid]: "contractor",
@@ -1153,6 +1165,8 @@ export interface W2HoldWarningData {
   missing?: readonly { state: string; names: readonly string[]; owed: readonly string[] }[];
   /** The year's W-2/W-3 is marked filed. */
   filed?: boolean;
+  /** PAY-316: filed, and nobody can say with which EIN. */
+  einNotRecorded?: boolean;
   /** Any W-2 of the year is on hold, owed or not. */
   anyHeld?: boolean;
 }
@@ -1266,18 +1280,29 @@ function w2HoldClearsText(d: W2HoldWarningData): string {
   return `When a hold clears, we email that employee within a day ${online}. ${print} by ${due}. If a hold clears only on ${due}, print the W-2 and give it to them that day, even if their Delivery shows electronic.`;
 }
 
+/**
+ * PAY-316: from 2026, once the year is filed, a W-2 goes out only if it matches
+ * the filing (w2-filed-hold.ts). While every W-2 waits, none may go out at all.
+ */
+function mustMatchFiling(d: W2HoldWarningData): boolean {
+  return d.filed === true && !d.waitAll && d.taxYear >= W2_CONSENT_GATE_FROM_TAX_YEAR;
+}
+
 /** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */
 function w2HoldSteps(d: W2HoldWarningData): string[] {
   const year = d.taxYear;
   const due = longIsoDate(d.dueDate);
   const late = d.daysLeft < 0;
+  const asFiled = mustMatchFiling(d);
   const steps: string[] = [];
   if (d.notified && d.yearReasons.length === 0) {
     steps.push(
-      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. ${w2HoldClearsText(d)}`,
+      `The "your W-2 is ready" email for ${year} already went out, so this affects only the employees named above. ${asFiled ? filedClearsText(d) : w2HoldClearsText(d)}`,
     );
   }
-  if (d.waitAll) {
+  if (asFiled) {
+    steps.push(d.notified ? filedPrintText(d) : filedHeldText(d), ...filedW2Texts(d));
+  } else if (d.waitAll) {
     steps.push(`We don't mail paper W-2s. Contact support before you hand out any ${year} W-2s.`);
   } else {
     const print =
@@ -1426,6 +1451,57 @@ export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): Rende
     `Open Tax filings ${open}: ${url}`,
   ].join("\n\n");
   return email(ctx, `${what}, ${dueIn(d.daysLeft)}`, html, text);
+}
+
+// ---------------------------------------------------------------------------
+// PAY-316 — a filed year's W-2s that are not sent (admin)
+// ---------------------------------------------------------------------------
+
+function notSentBlockHtml({ heading, why, steps }: W2NotSentBlock): string {
+  const names = heading === null ? "" : `<p><strong>${escapeHtml(heading)}</strong></p>`;
+  const items = steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+  return `${names}${paragraphs(why)}<ol>${items}</ol>`;
+}
+
+function notSentBlockText({ heading, why, steps }: W2NotSentBlock): string {
+  const list = steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
+  return [...(heading === null ? [] : [heading]), ...why, list].join("\n\n");
+}
+
+/**
+ * Admin: who didn't get their W-2 because it doesn't match the filing, and what
+ * to do by the due date. The sentences are those of the W-2/W-3 page. Names,
+ * year, dates and reasons only — never an amount, SSN, EIN, address or hash.
+ */
+export function w2NotSent(
+  ctx: TemplateContext,
+  data: Omit<W2NotSent, "phase"> & {
+    /** Calendar days until dueDate; negative when late. */
+    daysLeft: number;
+    /** Everybody in it was mailed about before, for the same reason. */
+    reminder: boolean;
+  },
+): RenderedEmail {
+  const { year, daysLeft } = data;
+  const n = data.employees.length;
+  const { before, blocks, after } = w2NotSentEmail({ ...data, phase: duePhase(daysLeft) });
+  const whose = n === 1 ? `1 employee their ${year} W-2` : `${n} employees their ${year} W-2s`;
+  const url = w2FilingUrl(ctx, year);
+  const open = `and select the W-2/W-3 row for ${year}.`;
+  const html = [
+    paragraphs(before),
+    ...blocks.map(notSentBlockHtml),
+    paragraphs(after),
+    `<p><a href="${escapeHtml(url)}">Open Tax filings</a> ${open}</p>`,
+  ].join("");
+  const text = [
+    ...before,
+    ...blocks.map(notSentBlockText),
+    ...after,
+    `Open Tax filings ${open} ${url}`,
+  ].join("\n\n");
+  const give = data.reminder ? "Reminder: give" : "Give";
+  return email(ctx, `${give} ${whose}, ${dueIn(daysLeft)}`, html, text);
 }
 
 // ---------------------------------------------------------------------------

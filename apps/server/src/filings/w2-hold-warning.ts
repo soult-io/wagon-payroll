@@ -11,6 +11,7 @@ import { employees, payrollRuns } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import { EVENT_TYPE, w2HoldWarning as tplW2HoldWarning } from "@payroll/notifications";
 import {
+  daysUntil,
   figuresUnreadableText,
   formNotAvailableText,
   isStateIdBlockCode,
@@ -22,6 +23,7 @@ import {
   stateName,
   w2IssueText,
 } from "@payroll/shared";
+import { einNotRecorded } from "../company/w2-ein.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { sendAdminEmailOnce } from "../notify/admins.js";
@@ -33,21 +35,15 @@ import {
   notifiedYears,
   type W2Figures,
   w2FiguresWithYearIssues,
+  withCopyHolds,
 } from "./annual.js";
 import { AnnualFiguresDefectError, type W2Issue, type W2IssueCode } from "./w2-boxes.js";
-import { electronicW2Channel } from "./w2-consent.js";
-import {
-  furnishingRowsByEmployee,
-  type GivenW2,
-  showsStateNumber,
-  wasGiven,
-} from "./w2-furnish-core.js";
+import { type GivenW2, notGivenOf, showsStateNumber } from "./w2-furnish-core.js";
 import { w2w3Filed } from "./w2-furnish.js";
 import { givenCopiesOf, stateNumbersGiven } from "./w2-state-release.js";
 import { statesEverReleased } from "./w2-state-release-core.js";
 
 const W2_HOLD_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('w2_hold_warning'))`;
-const DAY_MS = 86_400_000;
 /** The IRS penalty tier for a W-2 up to 30 days late ends here; so do the emails. */
 const LAST_DAY_LATE = 30;
 
@@ -110,10 +106,11 @@ async function owedEmployeeIds(db: Db, year: number): Promise<Set<number>> {
         lte(payrollRuns.payDate, `${year}-12-31`),
       ),
     );
-  const ids = paid.map((r) => r.id);
-  const rows = await furnishingRowsByEmployee(db, ids, year);
-  const electronic = await electronicW2Channel(db, ids, year);
-  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], year, electronic.has(id))));
+  return notGivenOf(
+    db,
+    paid.map((r) => r.id),
+    year,
+  );
 }
 
 /**
@@ -208,7 +205,7 @@ interface HoldDetails {
   waitAll: boolean;
   /** The held employees who have a login. */
   loginIds: Set<number>;
-  /** Any W-2 of the year is on hold, owed or not. */
+  /** Any W-2 of the year is on hold, owed or not, so the year can't be filed yet. */
   anyHeld: boolean;
   /** The state numbers that held employees have on a given copy. */
   numbersGiven: StateNumberGiven[];
@@ -218,7 +215,8 @@ interface HoldDetails {
 async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
   const owed = await owedEmployeeIds(db, year);
   if (owed.size === 0 && (await statesEverReleased(db, year)).size === 0) return null;
-  const { figures, reasons } = await yearFigures(db, year);
+  const { figures: ofFiling, reasons } = await yearFigures(db, year);
+  const figures = withCopyHolds(year, ofFiling);
   // PAY-222 part 2 (R1): a blocked W-2 holds only its own employee, so one
   // who already has the W-2 holds nobody, before or after the year notice.
   const held = figures.filter((f) => isW2Blocked(f) && owed.has(f.employeeId));
@@ -235,7 +233,7 @@ async function holdDetails(db: Db, year: number): Promise<HoldDetails | null> {
       db,
       held.map((f) => f.employeeId),
     ),
-    anyHeld: reasons.length > 0 || figures.some(isW2Blocked),
+    anyHeld: reasons.length > 0 || ofFiling.some(isW2Blocked),
     numbersGiven: stateNumbersGiven(year, held, await givenCopiesOf(db, year, held)),
     missing,
   };
@@ -310,7 +308,7 @@ export async function sendW2HoldWarnings(
   const { db, config } = deps;
   const year = Number(opts.today.slice(0, 4)) - 1;
   const dueDate = annualDueDate(year);
-  const daysLeft = Math.round((Date.parse(dueDate) - Date.parse(opts.today)) / DAY_MS);
+  const daysLeft = daysUntil(dueDate, opts.today);
   const stage = w2HoldStage(daysLeft);
   if (stage === null) return { sent: 0 };
   const details = await holdDetails(db, year);
@@ -337,6 +335,7 @@ export async function sendW2HoldWarnings(
     offers: releaseOffers(held, numbersGiven),
     missing: missing.map((m) => ({ ...m, state: stateName(m.state) })),
     filed,
+    einNotRecorded: await einNotRecorded(db, year),
     anyHeld,
   });
   const sent = await sendAdminEmailOnce(db, {

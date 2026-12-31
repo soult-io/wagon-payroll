@@ -8,7 +8,7 @@
 import { inArray } from "drizzle-orm";
 import { employees } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
-import { W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
+import { type FiledMismatch, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
 import { localDate } from "../payroll/run-dates.js";
@@ -22,7 +22,6 @@ import {
 import { AnnualFiguresDefectError, type W2Issue } from "./w2-boxes.js";
 import {
   electronicNotGiven,
-  type FiledMismatch,
   type FiledYear,
   filedMismatches,
   filedYearOf,
@@ -117,14 +116,21 @@ function byNameThenId(a: NotSentEmployee, b: NotSentEmployee): number {
   return a.employeeId - b.employeeId;
 }
 
-/** The employees of a filed year whom the year run doesn't send their W-2 (FiledYearView.notSent). */
-export async function notSentEmployees(deps: Deps, year: number): Promise<NotSentEmployee[]> {
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return [];
+/** filedYearView with the year's own figures. */
+export async function currentFiledYearView(deps: Deps, year: number): Promise<FiledYearView> {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return NOTHING;
   try {
-    return (await filedYearView(deps, year, await w2FiguresWithYearIssues(deps.db, year))).notSent;
+    return await filedYearView(deps, year, await w2FiguresWithYearIssues(deps.db, year));
   } catch (err) {
     // The whole year is on hold: the hold warning says so.
-    if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) return [];
+    if (err instanceof MissingTaxConfigError || err instanceof AnnualFiguresDefectError) {
+      return NOTHING;
+    }
     throw err;
   }
+}
+
+/** The employees of a filed year whom the year run doesn't send their W-2 (FiledYearView.notSent). */
+export async function notSentEmployees(deps: Deps, year: number): Promise<NotSentEmployee[]> {
+  return (await currentFiledYearView(deps, year)).notSent;
 }

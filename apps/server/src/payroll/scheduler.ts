@@ -40,6 +40,7 @@ import {
 } from "../filings/w2-furnish.js";
 import { backfillFiledW2Figures } from "../filings/w2-filed.js";
 import { sendW2HoldWarnings } from "../filings/w2-hold-warning.js";
+import { sendW2NotSentNotices } from "../filings/w2-not-sent-notice.js";
 import { sendW2TermsUpdateNotices } from "../filings/w2-consent.js";
 import { errorClass } from "../filings/shared.js";
 
@@ -136,8 +137,9 @@ function annualStep<T>(name: string, step: () => Promise<T>): Promise<T | null> 
  * PAY-11: annual forms (940 + W-2/W-3) fold into the daily deposit tick —
  * year-end row sync, the PAY-206 W-2 furnishing backfill and corrections,
  * then the once-per-year W-2 availability notices. All idempotent. PAY-206
- * review round D5: no step's failure blocks the year notice. Last (PAY-222):
- * the W-2 hold warning to admins, for the company-local date `today`.
+ * review round D5: no step's failure blocks the year notice. Last, for the
+ * company-local date `today`: the emails to admins about W-2s on hold (PAY-222)
+ * and about W-2s that don't match the filing (PAY-316).
  */
 export async function annualTick(
   deps: { db: Db; config: AppConfig },
@@ -183,13 +185,20 @@ export async function annualTick(
   if (w2Notices && w2Notices.sent > 0) {
     console.log(`[filings] W-2 notices: ${JSON.stringify(w2Notices)}`);
   }
-  // PAY-222: after the notices, so a notice sent today is not reported as held.
-  const today = opts.today ?? localDate(new Date(), config.appTz);
-  const holds = await annualStep("W-2 hold warnings", () =>
-    sendW2HoldWarnings({ db, config }, { today }),
-  );
+  await w2AdminSteps({ db, config }, opts.today ?? localDate(new Date(), config.appTz));
+}
+
+/** The emails to admins about W-2s; after the notices, so a W-2 sent today is not reported. */
+async function w2AdminSteps(deps: { db: Db; config: AppConfig }, today: string): Promise<void> {
+  const holds = await annualStep("W-2 hold warnings", () => sendW2HoldWarnings(deps, { today }));
   if (holds && holds.sent > 0) {
     console.log(`[filings] W-2 hold warnings: ${JSON.stringify(holds)}`);
+  }
+  const notSent = await annualStep("W-2 not-sent notices", () =>
+    sendW2NotSentNotices(deps, { today }),
+  );
+  if (notSent && notSent.sent > 0) {
+    console.log(`[filings] W-2 not-sent notices: ${JSON.stringify(notSent)}`);
   }
 }
 

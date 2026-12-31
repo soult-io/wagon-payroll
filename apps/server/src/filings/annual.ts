@@ -88,7 +88,6 @@ import { decryptField, fieldKey } from "../crypto/field-encryption.js";
 import { lockEmployee } from "../payroll/locks.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
 import {
-  copyFormCount,
   copyHash,
   countedRows,
   differsInEinOrBlanks,
@@ -108,7 +107,6 @@ import {
   type InForceCopy,
   isCorrected,
   latestGivenCopies,
-  onlineAfterFiling,
   type W2HashFigures,
   w2FiguresHash,
   wasGiven,
@@ -576,6 +574,18 @@ export type ReadableW2Figures = W2Figures & W2BoxesCents;
 /** True when any block issue stands (the W-2 cannot be issued). */
 export function isW2Blocked(f: Pick<W2Figures, "issues">): boolean {
   return f.issues.some((i) => i.severity === "block");
+}
+
+/**
+ * PAY-316: with a block on each W-2 whose copy in force can't be read
+ * (InForceCopy.unverified), for the owner's list and emails. That copy holds
+ * its own employee only: the W-3 and "Mark as filed" use the figures of now, so
+ * they decide on the figures without it. No change before 2026.
+ */
+export function withCopyHolds(year: number, figures: readonly W2Figures[]): W2Figures[] {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return [...figures];
+  const hold: W2Issue = { code: "given_copy_unreadable", severity: "block" };
+  return figures.map((f) => (f.inForce?.unverified ? { ...f, issues: [...f.issues, hold] } : f));
 }
 
 /** The block issue codes of the given W-2s, deduplicated, in first-seen order. */
@@ -2256,7 +2266,7 @@ export async function furnishAfterConsent(
   for (const year of years) {
     try {
       const recipient = (await w2RecipientsForYear(db, year, employeeId))[0];
-      if (!recipient || (await myW2FormCount(db, employeeId, year)) === null) continue;
+      if (!recipient || !(await isMyW2Ready(db, employeeId, year))) continue;
       // C-L5: the year's notice went out — recorded as notified, or (a run
       // still in progress) this employee's notice is already queued. A year
       // not yet noticed at all is left to the run (T15b).
@@ -2339,38 +2349,21 @@ export async function yearW2BlockCodes(
 }
 
 /**
- * PAY-162 (D2): the employee's W-2 for the year can be downloaded — it
- * computes, is not blocked, and the year's official form is bundled. A bare
- * boolean: no reason codes reach the employee.
+ * PAY-162 (D2): the employee's W-2 of now can go out — it computes, is not on
+ * hold, and the year's official form is bundled. A bare boolean: no reason
+ * codes. Whether they can download one: myW2FormCount (w2-furnish.ts).
  */
 export async function isMyW2Ready(db: Db, employeeId: number, year: number): Promise<boolean> {
-  return (await myW2FormCount(db, employeeId, year)) !== null;
-}
-
-/**
- * Spec 24 (PAY-116) PR-4 (S3): the number of W-2 forms of a ready W-2 (the
- * isMyW2Ready test), else null. A count only — a W-2 that is not ready never
- * reveals one (no states, no reasons).
- */
-export async function myW2FormCount(
-  db: Db,
-  employeeId: number,
-  year: number,
-): Promise<number | null> {
-  if (!hasTemplate(year, "fw2")) return null;
+  if (!hasTemplate(year, "fw2")) return false;
   try {
-    const figures = await employeeW2Figures(db, employeeId, year);
-    if (!canBeGiven(figures)) return null;
-    const online = await onlineAfterFiling(db, year, figures);
-    if (online === "refused") return null;
-    return online === "now" ? figures.formCount : await copyFormCount(db, online);
+    return canBeGiven(await employeeW2Figures(db, employeeId, year));
   } catch (err) {
     if (
       err instanceof MissingTaxConfigError ||
       err instanceof AnnualFiguresDefectError ||
       (err instanceof FilingServiceError && err.code === "not_found")
     ) {
-      return null;
+      return false;
     }
     throw err;
   }

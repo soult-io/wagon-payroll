@@ -4,8 +4,15 @@
  * never with an amount.
  */
 
-import { hidesW2Totals, longIsoDate, STATE_ID_MIN_YEAR, stateName } from "@payroll/shared";
-import type { W2FiguresRow, W2Issue, W2IssueCode } from "./api";
+import {
+  hidesW2Totals,
+  joinLabels,
+  longIsoDate,
+  STATE_ID_MIN_YEAR,
+  stateName,
+  W2_CONSENT_GATE_FROM_TAX_YEAR,
+} from "@payroll/shared";
+import type { MyW2Year, W2FiguresRow, W2Issue, W2IssueCode } from "./api";
 
 // The sentences are shared with the W-2 hold warning email (PAY-222).
 export {
@@ -39,6 +46,7 @@ const ISSUE_LABEL: Record<W2IssueCode, string> = {
   state_id_too_long: "State number too long",
   ssn_unreadable: "SSN unreadable",
   address_unreadable: "Address unreadable",
+  given_copy_unreadable: "Saved W-2 unreadable",
   state_id_released: "State number left blank",
 };
 
@@ -73,6 +81,22 @@ export function w2IssueKey(issue: W2Issue): string {
 /** A row whose totals cannot be read or are negative (its boxes are withheld). */
 export function hasUnreadableTotals(row: Pick<W2FiguresRow, "issues">): boolean {
   return row.issues.some((i) => hidesW2Totals(i.code));
+}
+
+/**
+ * PAY-316: the W-2 is on hold and holds the W-3 and "Mark as filed" too. A
+ * saved copy that can't be read holds its own employee only: the filing uses
+ * the figures of now, not that copy.
+ */
+export function holdsFiling(row: Pick<W2FiguresRow, "blocked" | "issues">): boolean {
+  if (!row.blocked) return false;
+  const blocks = row.issues.filter((i) => i.severity === "block");
+  return blocks.length === 0 || blocks.some((i) => i.code !== "given_copy_unreadable");
+}
+
+/** PAY-316: the texts of a filed year apply: from 2026, once the W-2/W-3 is marked filed. */
+export function hasFiledTexts(year: number, filed: boolean): boolean {
+  return filed && year >= W2_CONSENT_GATE_FROM_TAX_YEAR;
 }
 
 /**
@@ -134,13 +158,14 @@ function notToldText(year: number): string {
  * state tax check ({States} text, see yearIssueStatesText).
  * PAY-222: W-2s that are not on hold are still due, so the banner says they
  * can go out. With `waitAll` (the other W-2s are unproven) or without `opts`,
- * it says to contact support first.
+ * it says to contact support first. PAY-316: once the year is filed (from
+ * 2026), a W-2 goes out only if it matches what was sent.
  */
 export function w2BlockedText(
   year: number,
   notified: boolean,
   yearOnlyStates?: string,
-  opts?: { dueDate: string; today: string; waitAll: boolean },
+  opts?: { filed?: boolean; dueDate: string; today: string; waitAll: boolean },
 ): string {
   if (yearOnlyStates !== undefined) {
     const body = `The ${yearOnlyStates} tax on your ${year} W-2s doesn't match your issued pay runs. Until that's fixed, you can't download the W-3 or record this filing. Each W-2 can still be downloaded, but don't file or hand out ${year} W-2s yet. You'll find the details under "W-2s that need attention" below.`;
@@ -148,6 +173,9 @@ export function w2BlockedText(
       ? `Employees already got the "your W-2 is ready" email for ${year} and can still download their W-2s, so contact support soon.`
       : notToldText(year);
     return `${body} ${notice}`;
+  }
+  if (opts && !opts.waitAll && hasFiledTexts(year, opts.filed ?? false)) {
+    return `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Before you print any other ${year} W-2, compare it with what you sent to Social Security (SSA). If it doesn't match, don't give it out. A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, give them the employee copies (B, C and 2) with the same amounts and EIN you sent.`;
   }
   const held = `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing`;
   let next = `. Don't file yet, and contact support before you hand out any ${year} W-2s.`;
@@ -181,11 +209,41 @@ export function w2WarningsOnlyText(count: number, year: number): string {
 }
 
 /** The admin W-2 list failed to load. */
-export function w2LoadErrorText(year: number): string {
-  return `We couldn't load the ${year} W-2 list. Reload the page to try again. Until it loads, this page can't show whether any W-2 is on hold.`;
+export function w2LoadErrorText(year: number, filed: boolean): string {
+  const owed = hasFiledTexts(year, filed) ? " or whether an employee still needs one from you" : "";
+  return `We couldn't load the ${year} W-2 list. Reload the page to try again. Until it loads, this page can't show whether any W-2 is on hold${owed}.`;
 }
 
-/** Employee view: their W-2 for the year is not ready to download (ready = false). */
+/**
+ * Employee view: their W-2 for the year is not ready to download (ready = false).
+ * One text for every cause, so it doesn't tell the employee which one it is.
+ */
 export function myW2NotReadyText(year: number): string {
-  return `Your ${year} W-2 isn't ready to download yet. Your employer is still finishing it. Please check back later, or ask your employer if you need it sooner.`;
+  return `You can't download your ${year} W-2 here right now. Please ask your employer about it.`;
+}
+
+/** Employee view: what the message says after they agreed to online W-2s. */
+export function agreedText(
+  w2s: readonly Pick<MyW2Year, "year" | "ready" | "downloadable">[],
+  upcomingYear: number | null,
+): { summary: string; detail: string; sticky: boolean } {
+  const notReady = w2s.filter((w2) => !w2.ready).map((w2) => w2.year);
+  const anyDownloadable = w2s.some((w2) => w2.downloadable);
+  const [only] = notReady;
+  if (only !== undefined) {
+    const years = [...notReady].sort((a, b) => b - a).map(String);
+    const text =
+      years.length === 1
+        ? myW2NotReadyText(only)
+        : `You can't download your ${joinLabels(years)} W-2s here right now. Please ask your employer about them.`;
+    const others = anyDownloadable ? " You can download your other W-2s below." : "";
+    return { summary: "Your agreement is saved", detail: `${text}${others}`, sticky: true };
+  }
+  return {
+    summary: "You'll get your W-2s online",
+    detail: anyDownloadable
+      ? "Your W-2s are ready to download below."
+      : `We'll email you when your ${upcomingYear ?? "next"} W-2 is posted.`,
+    sticky: false,
+  };
 }

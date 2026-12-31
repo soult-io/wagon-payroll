@@ -11,3 +11,4 @@ export * from "./form-940.js";
 export * from "./w2-issues.js";
 export * from "./w2-state-release.js";
 export * from "./filing-answers.js";
+export * from "./w2-not-sent.js";
