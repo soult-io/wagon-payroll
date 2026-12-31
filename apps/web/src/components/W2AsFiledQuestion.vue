@@ -121,11 +121,4 @@ const describedBy = computed(() => {
     color: var(--p-red-300);
   }
 }
-/* The theme's message colours are too pale for text this long. */
-.question :deep(.p-message) {
-  color: var(--p-text-color);
-  /* It would still be growing when the window scrolls to it. */
-  animation: none;
-  transition: none;
-}
 </style>

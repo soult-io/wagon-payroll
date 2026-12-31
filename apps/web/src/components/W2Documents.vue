@@ -44,13 +44,19 @@ const emit = defineEmits<{
 }>();
 
 const id = computed(() => props.row.employeeId);
+const hasWarning = computed(() => !props.row.blocked && props.warning.length > 0);
+/** The warning then comes after the reason. */
+const isRefused = computed(() => props.actions !== undefined && !props.actions.canPrint);
 const hasCopyD = computed(
   () => props.formAvailable && (!props.row.blocked || onlyCopyHeld(props.row)),
 );
 /** Under Copy D, when it isn't the W-2 to give out. */
 const copyDHelp = computed(() => {
   if (props.actions && isCopyDOther(props.actions)) return COPY_D_IS_TODAYS;
-  return !props.row.blocked && props.row.filedMismatch === "differs" && !props.canPrintNow
+  return !props.row.blocked &&
+    props.row.filedMismatch !== undefined &&
+    !props.canPrintNow &&
+    !props.isForSupport
     ? ONLY_TO_COMPARE
     : null;
 });
@@ -79,7 +85,7 @@ const printHelpIds = computed(
   <span v-if="!formAvailable && !row.blocked" class="muted">—</span>
   <div v-else class="stack documents">
     <span v-if="row.blocked" class="muted small">On hold – see above</span>
-    <div v-if="!row.blocked && warning.length" :id="`w2-compare-${id}`" class="small print-warning">
+    <div v-if="hasWarning && !isRefused" :id="`w2-compare-${id}`" class="small print-warning">
       <p v-for="text in warning" :key="text">{{ text }}</p>
     </div>
     <W2AsFiledActions
@@ -90,6 +96,9 @@ const printHelpIds = computed(
       :year="year"
       @open="(...task) => emit('open', ...task)"
     />
+    <div v-if="hasWarning && isRefused" :id="`w2-compare-${id}`" class="small print-warning">
+      <p v-for="text in warning" :key="text">{{ text }}</p>
+    </div>
     <W2GivenCopy
       v-if="given"
       class="not-on-phone"
@@ -164,6 +173,10 @@ const printHelpIds = computed(
 <style scoped>
 .documents {
   gap: 0.25rem;
+}
+.print-warning + .not-on-phone,
+.not-on-phone + .print-warning {
+  margin-top: 0.5rem;
 }
 .print-warning p,
 .copy-d-help {

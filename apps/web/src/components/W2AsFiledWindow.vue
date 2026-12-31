@@ -13,7 +13,16 @@ const props = defineProps<{
   status: string;
 }>();
 const visible = defineModel<boolean>("visible", { required: true });
-const emit = defineEmits<{ hidden: [] }>();
+const emit = defineEmits<{
+  hidden: [];
+  /** Open, and the title has the focus. */
+  entered: [];
+}>();
+
+const passThrough = {
+  root: { "aria-labelledby": "as-filed-title" },
+  transition: { onAfterEnter: () => emit("entered") },
+};
 
 const title = ref<HTMLElement | null>(null);
 function close(): void {
@@ -29,7 +38,7 @@ defineExpose({ focusTitle: () => title.value?.focus() });
     :closable="!locked"
     :close-on-escape="!locked"
     :style="{ width: 'min(36rem, 95vw)' }"
-    :pt="{ root: { 'aria-labelledby': 'as-filed-title' } }"
+    :pt="passThrough"
     @update:visible="close"
     @after-hide="emit('hidden')"
   >
@@ -69,6 +78,9 @@ defineExpose({ focusTitle: () => title.value?.focus() });
 /* The theme's message colours are too pale for text this long. */
 .body :deep(.p-message) {
   color: var(--p-text-color);
+  /* It would still be growing when it gets the focus or is scrolled to. */
+  animation: none;
+  transition: none;
 }
 .buttons {
   display: flex;

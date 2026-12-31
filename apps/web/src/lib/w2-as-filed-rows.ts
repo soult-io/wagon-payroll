@@ -74,7 +74,12 @@ export function asFiledActions(
       canMark,
     };
   }
-  const isSaid = named || reason === undefined || (canMark && reason === "w2_matches_filing");
+  // With the ordinary print open, the row says what to compare first.
+  const isSaid =
+    named ||
+    entry.ordinary === true ||
+    reason === undefined ||
+    (canMark && reason === "w2_matches_filing");
   const refusal = isSaid ? null : asFiledRefusalLine(reason, { name, year, state });
   if (refusal === null && !canMark) return null;
   return { entry, refusal, help: canMark ? IF_GIVEN : null, canPrint: false, canMark };

@@ -463,20 +463,30 @@ const { task: asFiledTask, due: asFiledDue, notInList, anyDiffering } = asFiled;
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
 const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
+/** The filed W-2 can't be printed, and neither can the one of now: the row gives the reason. */
+function isRefused(row: W2FiguresRow): boolean {
+  const entry = actionsOf(row)?.entry;
+  return entry !== undefined && !entry.canPrint && !entry.ordinary;
+}
 /**
  * The print packet and "Mark given on paper" of the W-2 of now. Not when it
  * differs from the filing, unless a correction of the business name or address
  * is owed: that one has the filed figures.
  */
-const canPrintNow = (row: W2FiguresRow): boolean =>
-  !givenOf(row) &&
-  (row.filedMismatch !== "differs" ||
-    (row.employerCorrectionOwed === true && row.correctionToFurnish));
+function canPrintNow(row: W2FiguresRow): boolean {
+  if (givenOf(row)) return false;
+  if (row.filedMismatch === "ein_not_recorded") return !isRefused(row);
+  return (
+    row.filedMismatch !== "differs" ||
+    (row.employerCorrectionOwed === true && row.correctionToFurnish)
+  );
+}
 /** The warning above a W-2's buttons, as paragraphs; [] when it has none. */
 function warningOf(row: W2FiguresRow): string[] {
-  if (isForSupport(row) || givenOf(row)) return [];
+  if (isNotSent(row) || isForSupport(row) || givenOf(row)) return [];
+  if (row.filedMismatch === "ein_not_recorded" && isRefused(row)) return [];
   const actions = actionsOf(row);
-  const refused = actions && !actions.canPrint ? "refused" : "unknown";
+  const refused = isRefused(row) ? "refused" : "unknown";
   return printWarning(row, {
     year: filing.value?.year ?? 0,
     einNotRecorded: einNotRecorded.value,
@@ -556,6 +566,7 @@ const paperCorrectionWarning = computed(() => {
     : `${n} corrected W-2s haven't been given to employees yet. You can still record the filing.`;
 });
 
+const NOT_YET_GIVEN = "Not yet given";
 /**
  * PAY-206: the furnished column — how and when the latest copy was given.
  * A backfilled row (furnished before this record existed) is "Not recorded".
@@ -571,7 +582,7 @@ function furnishedText(row: W2FiguresRow): string {
   if (row.furnished === "printed") return `Printed${on}`;
   if (row.furnished === "paper") return `Given on paper${on}`;
   if (row.furnished === "unknown") return "Not recorded";
-  return "Not yet given";
+  return NOT_YET_GIVEN;
 }
 
 /** PAY-206: record that the corrected W-2 was handed over on paper. */
@@ -1508,6 +1519,7 @@ onMounted(async () => {
         <!-- PAY-208 ((j)(5)(ii)): undeliveredNotices — the W-2 email bounced. -->
         <Message
           v-if="!w2LoadError && w2Undelivered.length > 0"
+          class="dark-text"
           severity="warn"
           :closable="false"
           data-testid="w2-undelivered-notices"
@@ -1866,7 +1878,7 @@ onMounted(async () => {
                   :value="data.consented ? 'electronic' : 'paper'"
                   :severity="data.consented && !isNotSent(data) ? 'success' : 'secondary'"
                 />
-                <span :class="{ muted: data.furnished === 'none' && !isNotSent(data) }" style="display: block; margin-top: 0.25rem">
+                <span :class="{ muted: furnishedText(data) === NOT_YET_GIVEN }" style="display: block; margin-top: 0.25rem">
                   {{ furnishedText(data) }}
                 </span>
                 <Tag

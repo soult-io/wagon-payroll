@@ -37,7 +37,8 @@ import {
 } from "../lib/w2-as-filed-print";
 import MaskedText from "./MaskedText.vue";
 import W2AsFiledQuestion from "./W2AsFiledQuestion.vue";
-import type W2AsFiledWindow from "./W2AsFiledWindow.vue";
+// biome-ignore lint/style/useImportType: the template renders <W2AsFiledWindow>; a type-only import would leave it out without an error.
+import W2AsFiledWindow from "./W2AsFiledWindow.vue";
 
 const props = defineProps<{
   entry: AsFiledEntry;
@@ -96,6 +97,10 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load);
+/** The answer can be there before the window has opened. */
+function onEntered(): void {
+  if (failure.value) messageBox.value?.focus();
+}
 
 async function answer(id: string, value: Answer | undefined): Promise<void> {
   answers.value = { ...answers.value, [id]: value };
@@ -156,6 +161,7 @@ const onHidden = (): void =>
     :heading="heading"
     :locked="isSubmitting"
     :status="isSubmitting ? CONFIRM_BUSY_LABEL : status"
+    @entered="onEntered"
     @hidden="onHidden"
   >
     <div class="stack" data-testid="w2-as-filed-print">

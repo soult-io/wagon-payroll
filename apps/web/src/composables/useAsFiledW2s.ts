@@ -80,20 +80,10 @@ export function useAsFiledW2s(page: PageState) {
   const rowsById = computed(() => new Map(page.rows.value.map((r) => [r.employeeId, r])));
   const namedIds = computed(() => new Set(page.notSent.value.map((e) => e.employeeId)));
 
-  /** Its text about the EIN covers the refusal. */
-  function saysEinNotRecorded(entry: AsFiledEntry): boolean {
-    const row = rowsById.value.get(entry.employeeId);
-    return (
-      entry.reason === "w2_identity_not_recorded" &&
-      row?.filedMismatch === "ein_not_recorded" &&
-      !row.blocked
-    );
-  }
-
   const actions = computed(() => {
     const out = new Map<number, AsFiledActions>();
     for (const entry of lists.value.asFiled ?? []) {
-      const named = namedIds.value.has(entry.employeeId) || saysEinNotRecorded(entry);
+      const named = namedIds.value.has(entry.employeeId);
       const shown = asFiledActions(entry, { named, year: year.value });
       if (shown) out.set(entry.employeeId, shown);
     }
