@@ -51,13 +51,13 @@ export function useDates() {
     }).format(d);
   }
 
-  /** Today's "YYYY-MM-DD" for the company, wherever the browser is. */
-  function companyToday(): string {
+  /** Today's "YYYY-MM-DD" in the company's time zone, wherever the browser is. */
+  function companyToday(timeZone: string = APP_TIMEZONE): string {
     return new Intl.DateTimeFormat("en-CA", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-      timeZone: APP_TIMEZONE,
+      timeZone,
     }).format(new Date());
   }
 

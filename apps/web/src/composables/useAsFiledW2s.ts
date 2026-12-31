@@ -23,6 +23,7 @@ import {
   type GivenCopy,
   givenAsFiledCopy,
   givenDiffersCopy,
+  isChangedAfterFiling,
   isRecordChanged,
   NOT_IN_LIST_ID,
 } from "../lib/w2-as-filed-rows";
@@ -43,6 +44,8 @@ export type AsFiledOutcome = "cancelled" | "reload" | "given";
 
 interface PageState {
   filing: Ref<{ year: number; dueDate: string } | null>;
+  /** The company's. */
+  timeZone: Ref<string>;
   rows: Ref<W2FiguresRow[]>;
   notSent: Ref<W2NotSentRow[]>;
   undelivered: Ref<UndeliveredNotice[]>;
@@ -79,7 +82,8 @@ export function useAsFiledW2s(page: PageState) {
   let openedCount = 0;
 
   const year = computed(() => page.filing.value?.year ?? 0);
-  const today = computed(companyToday);
+  /** The company's day when the lists were last applied. */
+  const today = ref(companyToday(page.timeZone.value));
   /** What the texts say about the due date. */
   const due = computed(() => {
     const dueDate = page.filing.value?.dueDate ?? "";
@@ -184,6 +188,7 @@ export function useAsFiledW2s(page: PageState) {
     /** null: no list, so nothing to offer. */
     apply: (list: Lists | null) => {
       lists.value = list ?? {};
+      today.value = companyToday(page.timeZone.value);
     },
     task,
     today,
@@ -203,6 +208,11 @@ export function useAsFiledW2s(page: PageState) {
             .filter(isRecordChanged)
             .map((e) => e.employeeId),
         ),
+    ),
+    /** Whoever downloaded another W-2 after the filing (isChangedAfterFiling). */
+    changedAfterIds: computed(
+      () =>
+        new Set((lists.value.asFiled ?? []).filter(isChangedAfterFiling).map((e) => e.employeeId)),
     ),
     anyDiffering: computed(() => differing.value.some((c) => c.differs)),
     isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>

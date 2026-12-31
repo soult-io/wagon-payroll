@@ -33,6 +33,8 @@ const props = defineProps<{
   entry: AsFiledEntry;
   print: NonNullable<AsFiledEntry["print"]>;
   year: number;
+  /** The company's. */
+  timeZone: string;
   /** The employee is in the W-2 list. */
   hasRow: boolean;
 }>();
@@ -58,7 +60,7 @@ const range = computed(() =>
   calendarOpen.value
     ? {
         minDate: fromIso(props.print.earliest) ?? undefined,
-        maxDate: fromIso(companyToday()) ?? undefined,
+        maxDate: fromIso(companyToday(props.timeZone)) ?? undefined,
       }
     : {},
 );
@@ -80,7 +82,7 @@ async function focusOn(id: string): Promise<void> {
 /** The date to send; null: something is missing, and it has the focus. */
 async function checkedDate(): Promise<string | null> {
   const iso = toIso(handedOn.value);
-  const days = { today: companyToday(), earliest: props.print.earliest };
+  const days = { today: companyToday(props.timeZone), earliest: props.print.earliest };
   dateProblem.value = dateError(iso, days, longDate);
   confirmMissing.value = !confirmed.value;
   if (dateProblem.value === null && confirmed.value) return iso ?? null;

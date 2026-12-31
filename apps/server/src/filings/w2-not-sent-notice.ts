@@ -84,12 +84,16 @@ interface StoredEmail {
   cases: string[];
 }
 
+/** The key gives a support reason after the state: "id-reason-code". */
+const hasSupportCode = (key: string): boolean => key.split("-").length > 2;
+
 /** The state an email gave for this employee; null: it isn't about them. */
 function mailedState({ body, cases }: StoredEmail, e: NamedEmployee): string | null {
   const start = `${e.employeeId}-`;
   const state = cases.find((key) => key.startsWith(start))?.slice(start.length);
   if (state === undefined) return null;
-  if (state.includes("-")) return state;
+  // An email with a code in any key has one for everybody it sent to support.
+  if (cases.some(hasSupportCode)) return state;
   // Alone in it, the words are about them, also under an earlier name.
   const found = SUPPORT_WORDS.find(({ before, after }) =>
     body.includes(cases.length === 1 ? after : `${before}${escapeHtml(e.legalName)}${after}`),

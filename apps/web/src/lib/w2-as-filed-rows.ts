@@ -222,6 +222,14 @@ export function isRecordChanged(e: GivenDiffersEntry | AsFiledEntry): boolean {
 export const recordChangedText = (name: string, year: number): string =>
   asFiledRefusalLine("w2_revisions_differ", { name, year });
 
+/** They downloaded another W-2 after the filing, and no W-2 can be printed for them: support decides. */
+export const isChangedAfterFiling = (e: AsFiledEntry): boolean =>
+  !e.canPrint && e.reason === "w2_changed_after_filing" && e.ordinary !== true;
+
+/** The text for isChangedAfterFiling. */
+export const changedAfterFilingText = (name: string, year: number): string =>
+  asFiledRefusalLine("w2_changed_after_filing", { name, year });
+
 /** An employee who has another W-2, while the one here differs from the filing. */
 export function givenDiffersCopy(
   e: GivenDiffersEntry,

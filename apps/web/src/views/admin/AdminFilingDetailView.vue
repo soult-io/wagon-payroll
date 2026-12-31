@@ -23,6 +23,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import {
+  APP_TIMEZONE,
   hasFiledTexts,
   type FilingAsk,
   type SentAnswers,
@@ -136,6 +137,7 @@ import {
   W2_NOT_AS_FILED,
 } from "../../lib/w2-not-sent-rows";
 import {
+  changedAfterFilingText,
   DIFFERENT_LEAD,
   DIFFERENT_TAG,
   DIFFERENT_W2C_TEXT,
@@ -204,6 +206,8 @@ const filingId = Number(route.params.id);
 
 const loading = ref(true);
 const filing = ref<TaxFilingRow | null>(null);
+/** The company's, from the server. */
+const timeZone = ref<string>(APP_TIMEZONE);
 const adjustments = ref<TaxAdjustmentRow[]>([]);
 /** PAY-11: per-employee W-2 figures for the W-2/W-3 detail (no PII). */
 const w2Rows = ref<W2FiguresRow[]>([]);
@@ -319,7 +323,7 @@ const waitAll = computed(() =>
 /** Spec 24 (PAY-116): the year has W-2 state lines (boxes 15–17). */
 const hasStateBoxes = computed(() => (filing.value?.year ?? 0) >= STATE_ID_MIN_YEAR);
 /** PAY-222 part 2: the SSA due date has passed. */
-const pastDue = computed(() => companyToday() > (filing.value?.dueDate ?? ""));
+const pastDue = computed(() => asFiled.today.value > (filing.value?.dueDate ?? ""));
 /** PAY-222 part 2: W-3 card text while a state's number is left blank; [] when none is. */
 const releasedTexts = computed(() =>
   releasedCardTexts({
@@ -467,6 +471,7 @@ const isNotSent = (row: Pick<W2FiguresRow, "employeeId">): boolean =>
 const otherRows = computed(() => w2Rows.value.filter((r) => !isNotSent(r)));
 const asFiled = useAsFiledW2s({
   filing,
+  timeZone,
   rows: w2Rows,
   notSent: w2NotSent,
   undelivered: w2Undelivered,
@@ -480,6 +485,7 @@ const {
   anyDiffering,
   differingIds,
   changedIds,
+  changedAfterIds,
 } = asFiled;
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
@@ -747,6 +753,7 @@ async function load() {
   clearFiledW2s();
   try {
     const res = await adminFilingsApi.detail(filingId);
+    timeZone.value = res.timeZone ?? APP_TIMEZONE;
     filing.value = res.filing;
     employerNotKnown.value = res.employerNotKnown ?? false;
     employerAsFiled.value = res.employerAsFiled ?? null;
@@ -1018,7 +1025,9 @@ const fileDialog = ref(false);
 const fileBusy = ref(false);
 /** PAY-291: what to fix before the form can be marked as filed. */
 const fileRefusal = ref<string | null>(null);
-const filedOn = ref<Date | null>(fromIso(companyToday()));
+const filedOn = ref<Date | null>(null);
+/** The owner set the date, so it no longer follows the company's day. */
+const filedOnPicked = ref(false);
 const filingMethod = ref<string>("letterstream");
 const filingReference = ref("");
 /** PAY-24: optional confirmation PDF uploaded alongside the filing record. */
@@ -1067,6 +1076,7 @@ const copyDUrl = computed(() => {
 function openFileDialog() {
   fileRefusal.value = null;
   startOnForm();
+  if (!filedOnPicked.value) filedOn.value = fromIso(companyToday(timeZone.value));
   fileDialog.value = true;
 }
 
@@ -1322,6 +1332,7 @@ onMounted(async () => {
       :entry="asFiledTask.entry"
       :print="asFiledTask.entry.print"
       :year="asFiledDue.year"
+      :time-zone="timeZone"
       :has-row="asFiledTask.hasRow"
       @closed="asFiled.onClosed"
     />
@@ -1521,7 +1532,7 @@ onMounted(async () => {
                 filing.year,
                 w2Notified,
                 yearOnly ? yearIssueStatesText(yearBlockIssues) : undefined,
-                { filed, dueDate: filing.dueDate, today: companyToday(), waitAll },
+                { filed, dueDate: filing.dueDate, today: asFiledDue.today, waitAll },
               )
             }}</span>
             <span v-if="anyUnreadableTotals">{{ STALE_TOTALS_TEXT }}</span>
@@ -1638,6 +1649,7 @@ onMounted(async () => {
                 <span v-if="paperHandedOn(row)">Handed {{ longDate(paperHandedOn(row)) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
                 <span v-else-if="changedIds.has(row.employeeId)">{{ recordChangedText(row.legalName, filing.year) }}</span>
+                <span v-else-if="changedAfterIds.has(row.employeeId)">{{ changedAfterFilingText(row.legalName, filing.year) }}</span>
                 <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
                 <Button
                   v-else
@@ -2236,7 +2248,7 @@ onMounted(async () => {
           </Message>
           <div class="field">
             <label for="filedOn">Filing date</label>
-            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon />
+            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon @update:model-value="filedOnPicked = true" />
             <small class="muted">The day you sent it, even if that was earlier than today.</small>
             <small role="status">{{ dateChanged ? DATE_CHANGED : "" }}</small>
           </div>

@@ -1785,6 +1785,8 @@ export const adminFilingsApi = {
       /** PAY-304: filed W-2/W-3; nobody can tell which business name and address were on file then. */
       employerNotKnown?: true;
       employerAsFiled?: EmployerAsFiled;
+      /** The company's time zone (IANA name): its calendar day is "today". */
+      timeZone?: string;
     }>(`/api/admin/tax-filings/${id}`),
   markFiled: (
     id: number,
