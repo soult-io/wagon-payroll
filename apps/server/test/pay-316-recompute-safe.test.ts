@@ -1,7 +1,10 @@
 /**
  * PAY-316 PR 1 — `recomputeSafe` of the W-2 list (ruling T3): "Recompute
  * worksheet" stores a new revision with every employee's figures of now, so it
- * is offered only when nothing but missing employees would change.
+ * is offered only when nothing but missing employees would change, and only
+ * when the note names every one of them (PR 2, ruling R2-1): an employee on
+ * paper, or one who was given a W-2, isn't in the note, so nobody would have
+ * checked that SSA has a W-2 for them.
  * payroll-calc-auditor, fail-first on fc4c1ef1; rules, amounts and days in
  * pay-316-harness.ts. The implementer may not edit this file. Synthetic data
  * only.
@@ -39,6 +42,7 @@ import {
   reset316,
   theList,
   voidPay,
+  withdraw,
 } from "./pay-316-harness.js";
 import { st } from "./w2-state-oracle.js";
 
@@ -69,14 +73,51 @@ async function filed(how: (env: Env222) => Promise<number> = fileIt): Promise<Ca
 const safe = async () => (await theList(env)).recomputeSafe;
 
 describe("7. recomputeSafe", () => {
-  it.each([
-    ["on the electronic channel", true],
-    ["on paper", false],
-  ])("true: only an employee %s is missing from the filing", async (_n, isOnline) => {
+  it.each([1, 2])("true: %i electronic without a W-2, and nobody else, missing", async (n) => {
+    const others = n === 2 ? [await electronic(env, "Amy Online", [])] : [];
     const { ann } = await filed();
-    if (isOnline) await addRuns(env, ann, [MARCH]);
-    else await noLogin(env, "Newt Later", [MARCH]);
+    for (const p of [ann, ...others]) await addRuns(env, p, [MARCH]);
+    expect((await theList(env)).notSent).toHaveLength(n);
     expect(await safe()).toBe(true);
+  });
+
+  it.each([
+    ["only an employee on paper is missing", false],
+    ["an electronic one and one on paper are missing", true],
+  ])("R2-1 false: %s", async (_n, annToo) => {
+    const { ann } = await filed();
+    if (annToo) await addRuns(env, ann, [MARCH]);
+    await noLogin(env, "Newt Later", [MARCH]);
+    expect((await theList(env)).notSent).toHaveLength(annToo ? 1 : 0);
+    expect(await safe()).toBe(false);
+  });
+
+  it.each([
+    ["only an employee who was given a W-2 is missing", false],
+    ["one who was given a W-2 and one who wasn't are missing", true],
+  ])("R2-1 false: %s", async (_n, annToo) => {
+    // Gil got his W-2 on paper; his pay was voided before the filing and entered again after it.
+    const gil = await electronic(env, "Gil Given", [MARCH]);
+    const { ann } = await filed(async (e) => {
+      await goTo(e, 8);
+      await givePaper(e, gil.employeeId);
+      await voidPay(e, gil);
+      return fileIt(e);
+    });
+    await addRuns(env, gil, [MARCH]);
+    if (annToo) await addRuns(env, ann, [MARCH]);
+    expect(await mismatch(env, gil)).toBe("not_in_filing");
+    expect((await theList(env)).notSent).toHaveLength(annToo ? 1 : 0);
+    expect(await safe()).toBe(false);
+  });
+
+  it("R2-1 false: the missing employee withdraws the consent, so the note no longer names her", async () => {
+    const { ann } = await filed();
+    await addRuns(env, ann, [MARCH]);
+    expect(await safe()).toBe(true);
+    await withdraw(env, ann);
+    expect(await mismatch(env, ann)).toBe("not_in_filing");
+    expect(await safe()).toBe(false);
   });
 
   it.each([

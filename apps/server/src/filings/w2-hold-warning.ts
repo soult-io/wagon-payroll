@@ -45,7 +45,7 @@ import { statesEverReleased } from "./w2-state-release-core.js";
 
 const W2_HOLD_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('w2_hold_warning'))`;
 /** The IRS penalty tier for a W-2 up to 30 days late ends here; so do the emails. */
-const LAST_DAY_LATE = 30;
+export const LAST_DAY_LATE = 30;
 
 /** Something that holds every W-2 of the year. */
 export interface W2YearReason {

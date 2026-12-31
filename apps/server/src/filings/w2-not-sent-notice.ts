@@ -15,11 +15,10 @@ import type { Db } from "../db.js";
 import { queueAdminEmail } from "../notify/admins.js";
 import { templateContext } from "../notify/outbox.js";
 import { annualDueDate } from "./annual.js";
+import { LAST_DAY_LATE } from "./w2-hold-warning.js";
 import { currentFiledYearView, type NotSentEmployee } from "./w2-not-sent.js";
 
 const W2_NOT_SENT_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('w2_not_sent'))`;
-/** Later than this, only an employee who was never mailed about for the reason. */
-const LAST_DAY_LATE = 30;
 
 /** The reminder a day belongs to; a missed run is caught up on a later day of its stage. */
 function stageOf(daysLeft: number): string {
@@ -72,6 +71,7 @@ export async function sendW2NotSentNotices(
     const mailed = await mailedStages(tx, year);
     const due = notSent.filter((e) => {
       const stages = mailed.get(caseKey(e));
+      // After LAST_DAY_LATE, only somebody who was never mailed about for this reason.
       return !stages || (daysLeft >= -LAST_DAY_LATE && !stages.has(stage));
     });
     if (due.length === 0) return 0;

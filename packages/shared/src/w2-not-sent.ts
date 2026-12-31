@@ -9,7 +9,7 @@
  */
 
 import { joinLabels } from "./ui-labels.js";
-import { longIsoDate } from "./w2-access.js";
+import { longIsoDate, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-access.js";
 
 /**
  * Why the W-2 of an employee can't go out as the one that was filed.
@@ -30,6 +30,11 @@ export function daysUntil(dueDate: string, today: string): number {
 export function duePhase(daysLeft: number): DuePhase {
   if (daysLeft > 0) return "before";
   return daysLeft === 0 ? "on" : "late";
+}
+
+/** The texts of a filed year apply: from 2026, once the W-2/W-3 is marked filed. */
+export function hasFiledTexts(year: number, filed: boolean): boolean {
+  return filed && year >= W2_CONSENT_GATE_FROM_TAX_YEAR;
 }
 
 export interface W2NotSentEmployee {
@@ -90,7 +95,9 @@ const EMAIL: Place = {
 
 const SOME_STATES_EARLIER = "Some states set an earlier date, especially for someone who has left.";
 const NEEDS_W2C = "They also need a Form W-2c (a corrected W-2)";
-const GIVE_COPIES = "the employee copies (B, C and 2) with the same amounts and EIN you sent";
+/** What an employee gets when the W-2 in the app may not be the one that was filed. */
+export const GIVE_COPIES =
+  "the employee copies (B, C and 2) with the same amounts and EIN you sent";
 const PAPER_NEEDS_W3 =
   "If you file on paper, send a Form W-3 with it. If you file online, you don't need to send one.";
 
@@ -161,11 +168,11 @@ function giveFiledW2Steps(block: readonly W2NotSentEmployee[], place: Place): st
     : ` To compare, select Download Copy D ${place.list}.`;
   const steps = one
     ? [
-        `Find your own copy of the W-2 you sent to Social Security (SSA) for them. No copy? Contact support. Check that it's right.${compare}`,
+        `Find your own copy of the W-2 you sent to Social Security (SSA) for them. Check that it's right.${compare} If you don't have your own copy, contact support.`,
         `Give them ${GIVE_COPIES} to SSA. Don't use a W-2 from this app, because it may not match.`,
       ]
     : [
-        `Find your own copies of the W-2s you sent to Social Security (SSA) for them. No copy? Contact support. Check that they're right.${compare}`,
+        `Find your own copies of the W-2s you sent to Social Security (SSA) for them. Check that they're right.${compare} If you don't have your own copies, contact support.`,
         `Give each of them ${GIVE_COPIES} to SSA. Don't use W-2s from this app, because they may not match.`,
       ];
   if (!place.hasW2cSteps) return steps;
@@ -182,13 +189,13 @@ function leftOutSteps(one: boolean, d: W2NotSent, place: Place): string[] {
   const others = one ? "the other employees' W-2s" : "the W-2s you already sent";
   const file = fileLeftOutW2Text(fileByText(d.phase, d.dueDate), others);
   return [
-    `Look at your own copy of what you sent to Social Security (SSA). No copy? Contact support. Is there a W-2 for ${one ? "them" : "each of them"}?`,
+    `Look at your own copy of what you sent to Social Security (SSA), or contact support if you don't have one. Is there a W-2 for ${one ? "them" : "each of them"}?`,
     `${has} give them ${GIVE_COPIES}. Don't print one from this app.`,
     `${hasNone} ${place.checkW2} ${file} Then select Print packet and give it to them. If the name, SSN, amounts or EIN aren't right, contact support before you file it or give it out.`,
     `${hasNone} also check any state or local wage and tax reports you filed for ${d.year}. If they're missing there too, ask that agency how to add them.`,
     d.recomputeSafe
       ? `Once SSA has a W-2 for every employee named here, select Recompute worksheet on ${place.recomputeOn}. First compare each employee's W-2 ${place.compareAt} with what you sent, not only the totals. Save only if they all match.`
-      : "Don't use Recompute worksheet. Contact support.",
+      : `Don't use Recompute worksheet, even to add them to our record of the filing. It could replace what we recorded as filed, also for other employees, with figures you didn't file. Once SSA has a W-2 for ${one ? "them" : "each of them"}, contact support.`,
   ];
 }
 
@@ -322,13 +329,19 @@ export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
   };
 }
 
-/** On the row of a paper employee whose W-2 doesn't match the filing; null when another text covers it. */
-export function paperMismatchText(reason: FiledMismatch): string | null {
+/** Paragraphs on the row of a paper employee whose W-2 doesn't match the filing; null when another text covers it. */
+export function paperMismatchText(reason: FiledMismatch): string[] | null {
   switch (reason) {
     case "differs":
-      return `This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent. ${W2C_IF_SENT_WRONG} Send it to SSA too, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`;
+      return [
+        "This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent.",
+        `${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
+      ];
     case "not_in_filing":
-      return `This employee isn't in our record of the W-2s you filed. Check what you sent to Social Security (SSA). If they're in it, give them the employee copies with the amounts and EIN you sent. If they aren't, and the name, SSN, amounts and EIN here are right, file a new Form W-2 with these figures with SSA, not a Form W-2c. ${PAPER_NEEDS_W3} Then print this W-2 and give it to them.`;
+      return [
+        "This employee isn't in our record of the W-2s you filed. Check what you sent to Social Security (SSA). If they're in it, give them the employee copies with the amounts and EIN you sent.",
+        `If they aren't, and the name, SSN, amounts and EIN here are right, file a new Form W-2 with these figures with SSA, not a Form W-2c. ${PAPER_NEEDS_W3} Then print this W-2 and give it to them.`,
+      ];
     case "ein_not_recorded":
       return null;
   }

@@ -137,7 +137,7 @@ function primeVue(vue: Vue): Record<string, unknown> {
         h(
           "tr",
           { head: true },
-          columns.map((c) => h("th", {}, String(c.props?.header ?? ""))),
+          columns.map((c) => h("th", { style: c.props?.style }, String(c.props?.header ?? ""))),
         ),
         ...(rows.length === 0 ? [h("tr", {}, [h("td", {}, s.empty?.() as never)])] : []),
         ...rows.map((data) =>

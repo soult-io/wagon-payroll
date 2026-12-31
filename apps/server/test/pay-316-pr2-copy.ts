@@ -3,7 +3,7 @@
  * app. Test-only; the implementer may not edit this file. Synthetic names only.
  *
  * Source: pay-316-copy.md, with the later rulings of pay-316-filed-w2-not-sent.md
- * on top (T, U, X, Y, Z, then F-1 to F-7; the last one wins). The strings a reviewer or a
+ * on top (T, U, X, Y, Z, F-1 to F-7, then G-1 to G-6; the last one wins). The strings a reviewer or a
  * fact check may still change are all in PENDING, and only there.
  * Published method: 2026 General Instructions for Forms W-2 and W-3,
  * https://www.irs.gov/pub/irs-pdf/iw2w3.pdf. The W-2 for 2026 is due February 1,
@@ -55,7 +55,10 @@ export const PENDING = {
     one: `Was the name, SSN, EIN, an amount, or a code or checkbox wrong on the one you sent? Still give it to them. ${W2C} See below.`,
     several: `Was a name, SSN, EIN, amount, code or checkbox wrong on one you sent? Still give it to the employee. ${W2C} See below.`,
   },
-  PAPER_D: `This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent. ${W2C_NOT_HERE} Send it to SSA too, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
+  PAPER_D: `This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent. ${W2C_NOT_HERE} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
+  /** G-5. */
+  F5_NOT_SAFE: (one: boolean) =>
+    `Don't use Recompute worksheet, even to add them to our record of the filing. It could replace what we recorded as filed, also for other employees, with figures you didn't file. Once SSA has a W-2 for ${one ? "them" : "each of them"}, contact support.`,
   EW: (p: Phase) =>
     `Was a name, SSN, EIN, amount, code or checkbox wrong on a W-2 you sent? Still give it to the employee ${p === "late" ? "now" : "on time"}. They also need a Form W-2c (a corrected W-2), which this app doesn't make. The W-2/W-3 page tells you what to do, also about your state.`,
   HM: (p: Phase) => {
@@ -153,8 +156,8 @@ function stepsD(block: readonly Who[], page: boolean): string[] {
     : "";
   return [
     one
-      ? `Find your own copy of the W-2 you sent to Social Security (SSA) for them. No copy? Contact support. Check that it's right.${compare}`
-      : `Find your own copies of the W-2s you sent to Social Security (SSA) for them. No copy? Contact support. Check that they're right.${compare}`,
+      ? `Find your own copy of the W-2 you sent to Social Security (SSA) for them. Check that it's right.${compare} If you don't have your own copy, contact support.`
+      : `Find your own copies of the W-2s you sent to Social Security (SSA) for them. Check that they're right.${compare} If you don't have your own copies, contact support.`,
     one
       ? "Give them the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA. Don't use a W-2 from this app, because it may not match."
       : "Give each of them the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA. Don't use W-2s from this app, because they may not match.",
@@ -169,7 +172,7 @@ function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): strin
     : "check their W-2 in the app: open the W-2/W-3 page and select Download Copy D.";
   const [at, there] = page ? ["this page", "here"] : ["the W-2/W-3 page", "there"];
   return [
-    `Look at your own copy of what you sent to Social Security (SSA). No copy? Contact support. Is there a W-2 for ${one ? "them" : "each of them"}?`,
+    `Look at your own copy of what you sent to Social Security (SSA), or contact support if you don't have one. Is there a W-2 for ${one ? "them" : "each of them"}?`,
     `${one ? "If there is," : "For anyone who has one,"} give them the employee copies (B, C and 2) with the same amounts and EIN you sent. Don't print one from this app.`,
     PENDING.F3(
       phase,
@@ -179,7 +182,7 @@ function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): strin
     `${nobody} also check any state or local wage and tax reports you filed for 2026. If they're missing there too, ask that agency how to add them.`,
     safe
       ? `Once SSA has a W-2 for every employee named here, select Recompute worksheet on ${at}. First compare each employee's W-2 ${there} with what you sent, not only the totals. Save only if they all match.`
-      : "Don't use Recompute worksheet. Contact support.",
+      : PENDING.F5_NOT_SAFE(one),
   ];
 }
 const steps = (block: readonly Who[], phase: Phase, safe: boolean, where: Where): string[] =>
@@ -314,6 +317,13 @@ export const saysWrongly = (body: string): string[] =>
 
 // ------------------------------------------------------------------ rows, errors, employee
 
+/** G-4: where the second paragraph of a paper text starts. */
+export const PAPER_BREAK = {
+  D: "If the name, SSN, EIN,",
+  F: "If they aren't,",
+};
+/** G-3: in the Checks column of a paper row that doesn't match the filing. */
+export const PAPER_TAG = "Check before giving out";
 export const ROW = {
   tag: "Not sent: see note above",
   checks: "See the note above",

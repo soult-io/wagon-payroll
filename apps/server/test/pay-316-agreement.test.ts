@@ -1,5 +1,5 @@
 /**
- * PAY-316 PR 1 — rule B: `notSentEmployees`, the W-2 list and the year run
+ * PAY-316 PR 1 — rule B: `currentFiledYearView`, the W-2 list and the year run
  * never disagree. Whoever is named gets no mail and no row; whoever has a
  * W-2 that matches gets one notice and is not named. The only file that loads
  * the new module. payroll-calc-auditor, fail-first on fc4c1ef1; rules and days
@@ -47,11 +47,10 @@ const withoutConfig = (e: Env222, fn: () => Promise<void>) => withoutFederalConf
 /** Loaded inside each test: a missing module fails the test, not the collection. */
 async function fromFunction(year = 2026): Promise<Named[]> {
   const mod = (await import("../src/filings/w2-not-sent.js" as string)) as {
-    notSentEmployees(deps: Deps, year: number): Promise<Named[]>;
+    currentFiledYearView(deps: Deps, year: number): Promise<{ notSent: Named[] }>;
   };
-  return [...(await mod.notSentEmployees(env.deps, year))].sort(
-    (a, b) => a.employeeId - b.employeeId,
-  );
+  const { notSent: people } = await mod.currentFiledYearView(env.deps, year);
+  return [...people].sort((a, b) => a.employeeId - b.employeeId);
 }
 
 describe.each([

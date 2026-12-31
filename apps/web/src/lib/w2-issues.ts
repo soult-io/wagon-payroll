@@ -5,12 +5,13 @@
  */
 
 import {
+  GIVE_COPIES,
+  hasFiledTexts,
   hidesW2Totals,
   joinLabels,
   longIsoDate,
   STATE_ID_MIN_YEAR,
   stateName,
-  W2_CONSENT_GATE_FROM_TAX_YEAR,
 } from "@payroll/shared";
 import type { MyW2Year, W2FiguresRow, W2Issue, W2IssueCode } from "./api";
 
@@ -94,9 +95,9 @@ export function holdsFiling(row: Pick<W2FiguresRow, "blocked" | "issues">): bool
   return blocks.length === 0 || blocks.some((i) => i.code !== "given_copy_unreadable");
 }
 
-/** PAY-316: the texts of a filed year apply: from 2026, once the W-2/W-3 is marked filed. */
-export function hasFiledTexts(year: number, filed: boolean): boolean {
-  return filed && year >= W2_CONSENT_GATE_FROM_TAX_YEAR;
+/** PAY-316: only its saved copy is on hold: Copy D shows the figures of now, so it can still be made. */
+export function onlyCopyHeld(row: Pick<W2FiguresRow, "blocked" | "issues">): boolean {
+  return row.blocked && !holdsFiling(row);
 }
 
 /**
@@ -175,7 +176,7 @@ export function w2BlockedText(
     return `${body} ${notice}`;
   }
   if (opts && !opts.waitAll && hasFiledTexts(year, opts.filed ?? false)) {
-    return `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Before you print any other ${year} W-2, compare it with what you sent to Social Security (SSA). If it doesn't match, don't give it out. A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, give them the employee copies (B, C and 2) with the same amounts and EIN you sent.`;
+    return `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Before you print any other ${year} W-2, compare it with what you sent to Social Security (SSA). If it doesn't match, don't give it out. A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, give them ${GIVE_COPIES}.`;
   }
   const held = `Some ${year} W-2s are on hold. You'll find them under "W-2s that need attention" below. Until every one is fixed, you can't download the W-3 or record this filing`;
   let next = `. Don't file yet, and contact support before you hand out any ${year} W-2s.`;

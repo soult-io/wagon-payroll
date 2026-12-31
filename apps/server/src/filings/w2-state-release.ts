@@ -102,7 +102,8 @@ export function stateNumbersGiven(
 
 /**
  * Per released state, how many W-2s with its number left blank are not on
- * hold and not on record as given: those the hold warning names (a count only).
+ * hold and not on record as given, by the hold warning's rule (wasGiven). A
+ * count only.
  */
 export async function releasedWithoutRecord(
   db: ReadDb,

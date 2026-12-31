@@ -161,6 +161,11 @@ export function cells(p: Page, name: string): Record<string, El> {
   if (!found) throw new Error(`no row for ${name}`);
   return Object.fromEntries(byTag(found, "td").map((c, i) => [titles[i] ?? "", c]));
 }
+/** The style of a column of the W-2 list, as text. */
+export function columnStyle(p: Page, title: string): string {
+  const found = byTag(p.root, "th").find((e) => text(e) === title);
+  return JSON.stringify(found?.props.style ?? null);
+}
 /** The tags in an element: text and severity. */
 export const tags = (el: El | undefined): [string, unknown][] =>
   el ? all(el, (e) => e.props.tag === true).map((t) => [text(t), t.props.severity]) : [];

@@ -99,7 +99,6 @@ import {
   filedYearOf,
   furnishCurrent,
   furnishingRows,
-  furnishingRowsByEmployee,
   type GivenW2,
   givenCopyCheck,
   hasCopyWithNewEin,

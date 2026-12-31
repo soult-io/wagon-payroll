@@ -21,7 +21,15 @@ import {
   visible,
 } from "./pay-222-harness.js";
 import { consoleOf } from "./pay-222-p2-pr1-harness.js";
-import { caRun, pdf, release, removeNumber, typeNumber, w3Url } from "./pay-222-p2-pr2-harness.js";
+import {
+  caRun,
+  copyD,
+  pdf,
+  release,
+  removeNumber,
+  typeNumber,
+  w3Url,
+} from "./pay-222-p2-pr2-harness.js";
 import { clearMail, mailFails, mailWorks } from "./pay-295-harness.js";
 import { digits, EIN_A, EIN_B } from "./pay-299-harness.js";
 import { filingId, postFile } from "./pay-299b-harness.js";
@@ -35,8 +43,10 @@ import {
   JUNE,
   MARCH,
   notSent,
+  onPaper,
   type Person,
   reset316,
+  voidPay,
   withdraw,
 } from "./pay-316-harness.js";
 import {
@@ -125,6 +135,43 @@ describe("the note and the email name the same people, for the same reasons", ()
   });
 });
 
+describe("R2-1: Lee isn't in the filing, and neither is somebody the note doesn't name", () => {
+  const S: Situation = { people: who("not_in_filing", LEE), safe: false };
+  /** Both the page and the email name Lee alone, and say not to use Recompute. */
+  async function notRecompute(): Promise<void> {
+    await clearMail(env);
+    await goTo(env, DAY);
+    expect(text(noteOf(await filingPage()))).toBe(noteText(S, "before"));
+    await send(env, DAY);
+    const [mail] = await mailsOfA(env);
+    const body = bodyOfMail(mail?.bodyHtml ?? "");
+    expect(body).toBe(emailParts(S, "before").join(" "));
+    expect(body).toContain(PENDING.F5_NOT_SAFE(true));
+  }
+
+  it("an employee on paper", async () => {
+    const lee = await electronic(env, LEE, []);
+    const newt = await onPaper(env, "Newt Paper", []);
+    await onPaper(env, "Pat Paper");
+    await fileIt(env);
+    await goTo(env, 14);
+    for (const p of [lee, newt]) await addRuns(env, p, [MARCH]);
+    await notRecompute();
+  });
+
+  it("an employee who was given a W-2", async () => {
+    const lee = await electronic(env, LEE, []);
+    const gil = await electronic(env, "Gil Given");
+    await onPaper(env, "Pat Paper");
+    await give(env, gil, "paper_handed");
+    await voidPay(env, gil);
+    await fileIt(env);
+    await goTo(env, 14);
+    for (const p of [lee, gil]) await addRuns(env, p, [MARCH]);
+    await notRecompute();
+  });
+});
+
 describe("G5: Ann's W-2 changed after the filing, then she left electronic delivery", () => {
   const LEAVES: [string, (p: Person) => Promise<unknown>][] = [
     ["withdrew her consent", (p) => withdraw(env, p)],
@@ -194,13 +241,16 @@ describe("G1: the copy in force that was saved of Ann's W-2 can't be read", () =
   ];
 
   it.each(YEARS)(
-    "printed, the year is %s: on hold on the page, with one reason",
+    "printed, the year is %s: on hold on the page, with one reason, and Copy D (R2-3)",
     async (_n, filed) => {
-      await damaged("admin_print", filed);
+      const ann = await damaged("admin_print", filed);
       const p = await filingPage();
       const c = cells(p, "Ann Online");
       expect(tags(c.Checks).map(([label]) => label)).toContain(PENDING.HOLD_TAG);
-      expect(text(c.Documents)).toBe("On hold – see above");
+      expect(text(c.Documents)).toContain("On hold – see above");
+      expect(text(c.Documents)).not.toMatch(/Print|Mark given/);
+      expect(pressable(c.Documents as El, "Download Copy D")).toHaveLength(2);
+      expect((await pdf(env, copyD(ann.employeeId))).statusCode).toBe(200);
       const items = all(p.root, (e) => e.tag === "li").map(text);
       expect(items.filter((t) => t.includes(PENDING.HOLD_TEXT("Ann Online")))).toHaveLength(1);
       expect(noteOf(p)).toBeUndefined();

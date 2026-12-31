@@ -14,13 +14,13 @@
 import {
   addressLine,
   electronicW2AccessThrough,
+  hasFiledTexts,
   joinLabels,
   longIsoDate,
   PAYSLIPS_NAV_LABEL,
   duePhase,
   releasedSsaText,
   W2_CARD_HEADING,
-  W2_CONSENT_GATE_FROM_TAX_YEAR,
   type W2Contact,
   type W2NotSent,
   type W2NotSentBlock,
@@ -1285,7 +1285,7 @@ function w2HoldClearsText(d: W2HoldWarningData): string {
  * the filing (w2-filed-hold.ts). While every W-2 waits, none may go out at all.
  */
 function mustMatchFiling(d: W2HoldWarningData): boolean {
-  return d.filed === true && !d.waitAll && d.taxYear >= W2_CONSENT_GATE_FROM_TAX_YEAR;
+  return !d.waitAll && hasFiledTexts(d.taxYear, d.filed ?? false);
 }
 
 /** Who to hand a paper W-2 now, and the IRS extension while it can still be asked for. */

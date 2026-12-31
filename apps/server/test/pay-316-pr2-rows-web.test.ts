@@ -13,6 +13,8 @@ import {
   BLOCKED,
   COMPARE,
   COMPARE_BEFORE_2026,
+  PAPER_BREAK,
+  PAPER_TAG,
   PENDING,
   type Reason,
   REFUSED,
@@ -21,6 +23,7 @@ import {
 } from "./pay-316-pr2-copy.js";
 import {
   cells,
+  columnStyle,
   DAY,
   type List,
   listOf,
@@ -34,6 +37,7 @@ import {
 import {
   all,
   byId,
+  byTag,
   byTestId,
   type El,
   openPages,
@@ -132,8 +136,12 @@ describe("the row of an employee who was not sent their W-2", () => {
     expect(text(docsOf(p, DANA))).toBe(`${ROW.F} Download Copy D Print packet ${ROW.link}`);
   });
 
-  it("not in the filing, and a print would say CORRECTED: no print", async () => {
-    const docs = text(docsOf(await show(danaNamed("not_in_filing", CHANGED)), DANA));
+  it.each([
+    ["a print would say CORRECTED", CHANGED],
+    ["the corrected copy may not match (R2-2)", { employerCorrectionBlocked: true }],
+    ["both", { ...CHANGED, employerCorrectionBlocked: true }],
+  ] as [string, Over][])("not in the filing, and %s: no print", async (_n, over) => {
+    const docs = text(docsOf(await show(danaNamed("not_in_filing", over)), DANA));
     for (const s of [ROW.corrected, "Download Copy D", ROW.link]) expect(docs).toContain(s);
     expect(docs).not.toMatch(/Print packet|Print corrected|Mark given/);
   });
@@ -283,16 +291,61 @@ describe("paper employees of a filed year", () => {
     },
   );
 
-  it("guard: no note, no tag and no other status for them", async () => {
-    const p = await show(paperRow("differs"));
+  const ALL: Reason[] = ["differs", "ein_not_recorded", "not_in_filing"];
+
+  it.each(ALL)("G-3: %s: the tag in Checks; no note and no other status", async (reason) => {
+    const p = await show(paperRow(reason));
     expect(noteOf(p)).toBeUndefined();
     const c = cells(p, PAT);
-    expect(text(c.Checks)).toBe("No problems found");
+    expect(tags(c.Checks)).toEqual([[PAPER_TAG, "warn"]]);
+    expect(text(c.Checks)).toBe(PAPER_TAG);
     expect(text(c.Delivery)).toBe("paper Not yet given");
   });
 
+  it("G-3: already given on paper: the tag too", async () => {
+    const c = cells(await show(paperRow("differs", GIVEN)), PAT);
+    expect(tags(c.Checks)).toEqual([[PAPER_TAG, "warn"]]);
+  });
+
+  it("G-3: other check tags stay", async () => {
+    const issues = [{ code: "box4_off_rate", severity: "warn" }];
+    const c = cells(await show(paperRow("differs", { issues, employerNotKnown: true })), PAT);
+    expect(
+      tags(c.Checks)
+        .map(([label]) => label)
+        .sort(),
+    ).toEqual([PAPER_TAG, "Check Social Security", "Check business name and address"].sort());
+  });
+
+  it.each([
+    ["PAPER-D", "differs", PENDING.PAPER_D, PAPER_BREAK.D],
+    ["PAPER-F", "not_in_filing", PENDING.PAPER_F, PAPER_BREAK.F],
+  ] as [string, Reason, string, string][])(
+    "G-4: %s: two paragraphs in a wide column",
+    async (_n, reason, whole, second) => {
+      const p = await show(paperRow(reason));
+      const at = whole.indexOf(second);
+      expect(at).toBeGreaterThan(0);
+      expect(byTag(docsOf(p, PAT), "p").map(text)).toEqual([
+        whole.slice(0, at).trim(),
+        whole.slice(at),
+      ]);
+      expect(columnStyle(p, "Documents")).toContain("min(24rem, 75vw)");
+    },
+  );
+
+  it("guard: G-4: no paper text on the page: the column is not that wide", async () => {
+    for (const list of [paperRow(), danaNamed("differs")]) {
+      const p = await show(list);
+      expect(columnStyle(p, "Documents")).toMatch(/rem/);
+      expect(columnStyle(p, "Documents")).not.toContain("24rem");
+    }
+  });
+
   it("guard: a W-2 that matches: the two buttons and nothing else", async () => {
-    expect(text(docsOf(await show(paperRow()), PAT))).toBe("Download Copy D Print packet");
+    const c = cells(await show(paperRow()), PAT);
+    expect(text(c.Documents)).toBe("Download Copy D Print packet");
+    expect(text(c.Checks)).toBe("No problems found");
   });
 
   it.each(["differs", "not_in_filing"] as Reason[])(
@@ -301,6 +354,7 @@ describe("paper employees of a filed year", () => {
       const given = { consented: true, furnished: "online", furnishedOn: "2027-01-08" };
       const c = cells(await show(paperRow(reason, given)), PAT);
       expect(text(c.Documents)).toBe("Download Copy D Print packet");
+      expect(text(c.Checks)).toBe("No problems found");
       expect(text(c.Delivery)).toBe("electronic Online since 8 Jan 2027");
       expect(tags(c.Delivery)).toEqual([["electronic", "success"]]);
     },
@@ -324,7 +378,9 @@ describe("paper employees of a filed year", () => {
 it("guard: W3: 2025, filed, the EIN isn't recorded: the compare text as before", async () => {
   today("2026-01-25");
   const list = { w2s: [row(PAT)], notSent: [], recomputeSafe: false, einNotRecorded: true };
-  const docs = text(docsOf(await show(list, { year: 2025 }), PAT));
+  const c = cells(await show(list, { year: 2025 }), PAT);
+  expect(text(c.Checks)).toBe("No problems found");
+  const docs = text(c.Documents);
   expect(docs).toContain(COMPARE_BEFORE_2026);
   expect(docs).not.toContain(COMPARE);
   expect(docs).toContain("Print packet");
@@ -393,6 +449,36 @@ describe('W8: "Mark handed on paper" in the list of former employees is refused'
       },
     ]);
   });
+});
+
+describe("R2-3: the saved copy of a W-2 can't be read", () => {
+  const COPY = { code: "given_copy_unreadable", severity: "block" };
+  const docs = async (issues: object[], filed: boolean) => {
+    const list = { w2s: [row(LEE, { blocked: true, issues })], notSent: [] };
+    return docsOf(await show(list, { filed }), LEE);
+  };
+  it.each([true, false])("filed: %s: Copy D stays next to the hold text", async (filed) => {
+    const cell = await docs([COPY], filed);
+    expect(text(cell)).toContain("On hold – see above");
+    expect(
+      pressable(cell, "Download Copy D")
+        .map((e) => e.tag)
+        .sort(),
+    ).toEqual(["a", "button"]);
+    expect(text(cell)).not.toMatch(/Print|Mark given/);
+  });
+  it("a warning beside it changes nothing", async () => {
+    const cell = await docs([{ code: "box4_off_rate", severity: "warn" }, COPY], true);
+    expect(pressable(cell, "Download Copy D")).toHaveLength(2);
+  });
+  it.each([true, false])(
+    "guard: filed: %s: another hold too: only the hold text",
+    async (filed) => {
+      const ssn = { code: "ssn_unreadable", severity: "block" };
+      expect(text(await docs([COPY, ssn], filed))).toBe("On hold – see above");
+      expect(text(await docs([ssn], filed))).toBe("On hold – see above");
+    },
+  );
 });
 
 describe("a W-2 of the year is on hold", () => {

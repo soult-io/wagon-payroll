@@ -16,7 +16,7 @@ export const CHANGED_W2_TAG = "W-2 changed: contact support";
 export const DONT_PRINT_TEXT = "Don't print a new copy. Contact support.";
 export const CONTACT_SUPPORT_TEXT = "Contact support";
 /** PAY-316: from 2026 any other amount matters too, because the W-2 can have changed since the filing. */
-export function COMPARE_BEFORE_GIVING(year: number): string {
+export function compareBeforeGivingText(year: number): string {
   const different =
     year >= W2_CONSENT_GATE_FROM_TAX_YEAR
       ? "box b or any amount is different"

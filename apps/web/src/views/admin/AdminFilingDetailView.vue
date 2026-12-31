@@ -22,6 +22,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   daysUntil,
   duePhase,
+  hasFiledTexts,
   type FilingAsk,
   type SentAnswers,
   STATE_ID_MIN_YEAR,
@@ -89,12 +90,12 @@ import { useMarkFiledSteps } from "../../composables/useMarkFiledSteps";
 import { useNotify } from "../../composables/useNotify";
 import {
   formNotAvailableText,
-  hasFiledTexts,
   hasUnreadableTotals,
   holdsFiling,
   mustWaitForAll,
   RECONCILIATION_POINTER_TEXT,
   markFiledRefusalText,
+  onlyCopyHeld,
   STALE_TOTALS_TEXT,
   yearIssueStatesText,
   w2BlockedText,
@@ -119,6 +120,8 @@ import {
   DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
+  CHECK_BEFORE_GIVING_TAG,
+  needsCheckBeforeGiving,
   NOT_AS_FILED_TITLE,
   NOT_SENT_CHECKS,
   NOT_SENT_TAG,
@@ -412,21 +415,19 @@ const isNotSent = (row: Pick<W2FiguresRow, "employeeId">): boolean =>
   notSentIds.value.has(row.employeeId);
 /** The rows that the banners about changed and corrected W-2s are for. */
 const otherRows = computed(() => w2Rows.value.filter((r) => !isNotSent(r)));
-/** The warning above a W-2's buttons; null when it has none. */
-function warningOf(row: W2FiguresRow): string | null {
+/** The warning above a W-2's buttons, as paragraphs; [] when it has none. */
+function warningOf(row: W2FiguresRow): string[] {
   const year = filing.value?.year ?? 0;
-  return isForSupport(row)
-    ? null
-    : printWarning(row, { year, einNotRecorded: einNotRecorded.value });
+  return isForSupport(row) ? [] : printWarning(row, { year, einNotRecorded: einNotRecorded.value });
 }
 /** The warnings are long for a table cell. */
 const documentsWidth = computed(() =>
-  einNotRecorded.value || w2Rows.value.some((r) => r.filedMismatch) ? "16rem" : "11rem",
+  otherRows.value.some((r) => !r.blocked && warningOf(r).length > 0) ? "min(24rem, 75vw)" : "11rem",
 );
 /** The ids of what a screen reader says with a W-2's print button. */
 function printHelpIds(row: W2FiguresRow): string | undefined {
   const ids = [
-    ...(warningOf(row) ? [`w2-compare-${row.employeeId}`] : []),
+    ...(warningOf(row).length > 0 ? [`w2-compare-${row.employeeId}`] : []),
     ...(row.employerNotKnown ? [`w2-employer-${row.employeeId}`] : []),
   ];
   return ids.length > 0 ? ids.join(" ") : undefined;
@@ -1692,7 +1693,7 @@ onMounted(async () => {
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown"
+                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheckBeforeGiving(data)"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1706,6 +1707,11 @@ onMounted(async () => {
                   />
                   <!-- Round 4: the year's state tax check for a state on this W-2. -->
                   <Tag v-if="inHeldState(data)" value="State tax doesn't match" severity="warn" />
+                  <Tag
+                    v-if="needsCheckBeforeGiving(data)"
+                    :value="CHECK_BEFORE_GIVING_TAG"
+                    severity="warn"
+                  />
                   <Tag
                     v-if="data.employerNotKnown"
                     :id="`w2-employer-${data.employeeId}`"
@@ -1759,13 +1765,27 @@ onMounted(async () => {
                  Copy D" reads as an action, not a label. Buttons stack. -->
             <Column header="Documents" :style="{ minWidth: documentsWidth }">
               <template #body="{ data }">
-                <span v-if="data.blocked" class="muted small">On hold – see above</span>
+                <div v-if="data.blocked" class="stack" style="gap: 0.25rem">
+                  <span class="muted small">On hold – see above</span>
+                  <a
+                    v-if="onlyCopyHeld(data) && w2FormAvailable"
+                    :href="adminFilingsApi.w2PdfUrl(data.employeeId, filing.year)"
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    <Button label="Download Copy D" icon="pi pi-download" size="small" text />
+                  </a>
+                </div>
                 <span v-else-if="!w2FormAvailable" class="muted">—</span>
                 <W2NotSentDocuments v-else-if="isNotSent(data)" :row="data" :year="filing.year" />
                 <div v-else class="stack" style="gap: 0.25rem">
-                  <span v-if="warningOf(data)" :id="`w2-compare-${data.employeeId}`" class="small">{{
-                    warningOf(data)
-                  }}</span>
+                  <div
+                    v-if="warningOf(data).length"
+                    :id="`w2-compare-${data.employeeId}`"
+                    class="small print-warning"
+                  >
+                    <p v-for="text in warningOf(data)" :key="text">{{ text }}</p>
+                  </div>
                   <a
                     :href="adminFilingsApi.w2PdfUrl(data.employeeId, filing.year)"
                     target="_blank"
@@ -2313,6 +2333,12 @@ onMounted(async () => {
 .identity-note {
   color: var(--p-text-color);
   margin: 0;
+}
+.print-warning p {
+  margin: 0;
+}
+.print-warning p + p {
+  margin-top: 0.5rem;
 }
 .identity-note + .identity-note {
   margin-top: 0.5rem;

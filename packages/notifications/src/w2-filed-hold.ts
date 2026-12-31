@@ -8,6 +8,7 @@ import {
   duePhase,
   fileByText,
   fileLeftOutW2Text,
+  GIVE_COPIES,
   joinLabels,
   longIsoDate,
   W2C_IF_SENT_WRONG,
@@ -133,7 +134,7 @@ export function filedW2Texts(d: W2HoldWarningData): string[] {
   const by = `by ${longIsoDate(d.dueDate)}`;
   const file = fileLeftOutW2Text(fileByText(phase, d.dueDate), "the other employees' W-2s");
   return [
-    `If the W-2 here is still on hold or doesn't match what you sent, don't print it. Give the employee the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA ${{ before: by, on: "today", late: "now" }[phase]}. ${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`,
+    `If the W-2 here is still on hold or doesn't match what you sent, don't print it. Give the employee ${GIVE_COPIES} to SSA ${{ before: by, on: "today", late: "now" }[phase]}. ${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`,
     `If you didn't send SSA a W-2 for an employee, check the W-2 here once it's off hold. ${file} Then print it and give it to them ${{ before: by, on: "today", late: "right away" }[phase]}. Also check any state or local wage and tax reports you filed for ${d.taxYear}. If this employee is missing there too, ask that agency how to add them.`,
   ];
 }

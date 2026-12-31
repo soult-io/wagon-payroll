@@ -6,7 +6,7 @@
 
 import { paperMismatchText } from "@payroll/shared";
 import type { W2FiguresRow } from "./api";
-import { COMPARE_BEFORE_GIVING } from "./ein-not-recorded-copy";
+import { compareBeforeGivingText } from "./ein-not-recorded-copy";
 
 /** The id of the note's heading; the rows link to it. */
 export const W2_NOT_SENT_ID = "w2-not-sent";
@@ -33,13 +33,13 @@ export interface NotSentDocuments {
 
 /** Only a W-2 that was left out of the filing may be printed, and never as a corrected one. */
 export function notSentDocuments(
-  row: Pick<W2FiguresRow, "filedMismatch" | "corrected">,
+  row: Pick<W2FiguresRow, "filedMismatch" | "corrected" | "employerCorrectionBlocked">,
 ): NotSentDocuments {
   if (row.filedMismatch !== "not_in_filing") {
     const help = "Only for comparing. Don't print it or give it out.";
     return { help, helpFirst: false, canPrint: false };
   }
-  return row.corrected
+  return row.corrected || row.employerCorrectionBlocked
     ? { help: "Don't print this W-2. Contact support.", helpFirst: true, canPrint: false }
     : {
         help: "Before you file or print this W-2, read the note above.",
@@ -48,14 +48,20 @@ export function notSentDocuments(
       };
 }
 
-/** The warning above the buttons of a W-2 that can be printed; null: none. */
+/** In Checks on the row of a paper employee whose W-2 doesn't match the filing. */
+export const CHECK_BEFORE_GIVING_TAG = "Check before giving out";
+export const needsCheckBeforeGiving = (
+  row: Pick<W2FiguresRow, "filedMismatch" | "consented">,
+): boolean => row.filedMismatch !== undefined && !row.consented;
+
+/** The warning above the buttons of a W-2 that can be printed, as paragraphs; []: none. */
 export function printWarning(
   row: Pick<W2FiguresRow, "filedMismatch" | "consented">,
   { year, einNotRecorded }: { year: number; einNotRecorded: boolean },
-): string | null {
+): string[] {
   const mismatch =
     row.filedMismatch && !row.consented ? paperMismatchText(row.filedMismatch) : null;
-  return mismatch ?? (einNotRecorded ? COMPARE_BEFORE_GIVING(year) : null);
+  return mismatch ?? (einNotRecorded ? [compareBeforeGivingText(year)] : []);
 }
 
 /** 409 w2_not_as_filed: the page is older than the change that made the W-2 differ. */
