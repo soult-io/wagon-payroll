@@ -210,6 +210,8 @@ export interface OwnEntry {
   ask: string[];
   earliest: string;
   support?: string;
+  /** The owner is told to compare with the W-2 they had. */
+  markHint?: true;
 }
 export interface OwnGivenEntry {
   id: number;

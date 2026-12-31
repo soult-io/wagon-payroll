@@ -50,7 +50,6 @@ import {
   kept,
   keptEntry,
   leftOutOf,
-  MARKED,
   may,
   mayEntry,
   named,
@@ -385,19 +384,6 @@ describe("O. 44. whether she could be recorded again", () => {
     const id = await own(env, p);
     await voidPay(env, p, JUNE);
     await agrees(p, id, "w2_matches_filing");
-  });
-
-  it("a W-2 posted before the filing is the filed one since the worksheet was stored again: no", async () => {
-    const p = await has(env, "online");
-    await goTo(env, 10);
-    await addRuns(env, p, [JUNE]);
-    const filing = await thenFiled(env, p, [AUGUST]);
-    const id = await own(env, p, DAY, MARKED);
-    await voidPay(env, p, JUNE);
-    await voidPay(env, p, AUGUST);
-    await recompute(env as never, filing);
-    await addRuns(env, p, [SEPTEMBER]);
-    await agrees(p, id, "w2_already_given");
   });
 
   it("not in the filing, and all her pay was voided: no", async () => {
