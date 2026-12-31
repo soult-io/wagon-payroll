@@ -273,7 +273,7 @@ describe("I. more about a W-2 she has", () => {
     const NC_RUN = run("2026-04", st("NC"), 4_500, { grossCents: 200_000 });
     const p = await pat(env, [caRun(), NC_RUN]);
     await typeNumber(env);
-    await typeNumber(env, "600123456", "NC");
+    await typeNumber(env, "123456789", "NC");
     await give(env, p, "paper_handed");
     // Another 10.00 of North Carolina tax; no wages.
     const more = { ...run("2026-05", st("NC"), 1_000, { grossCents: 0 }), fitCents: 0 };

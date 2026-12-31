@@ -62,7 +62,8 @@ const owners = async (p: Named) => [await form(env, w3Url()), await form(env, co
 const current = async (p: Named) => [...(await owners(p)), await form(env, packet(p.employeeId))];
 /**
  * PAY-317 (contract 4.5): while the W-2 differs from the filing its packet is
- * refused. With box b "other" nobody knows the filed EIN, and it still prints.
+ * refused. `prints`: box b "other", so nobody knows the filed EIN, and the
+ * latest revision has the amounts of now: it prints.
  */
 async function differs(p: Named, ein: string | null, ids: Printed, prints = false) {
   if (prints) {
@@ -218,7 +219,6 @@ describe("(d) the state tax itself changes after filing", () => {
     p: Named,
     ein: string | null,
     [code, numbers]: [string, string],
-    boxB?: BoxB,
   ) {
     const listed = numbers === "state_id_released" ? [[code, "released"]] : [];
     const check = async () => {
@@ -226,7 +226,7 @@ describe("(d) the state tax itself changes after filing", () => {
       expect(await needed()).toEqual(listed);
     };
     await check();
-    await differs(p, ein, { [code]: null }, boxB === "other");
+    await differs(p, ein, { [code]: null });
     expect(await recompute(env as never, id)).toBe(w3Hash([p]));
     expect(await filedLines(env, id, p.employeeId, 2)).toEqual([[code, null]]);
     await check();
@@ -243,7 +243,7 @@ describe("(d) the state tax itself changes after filing", () => {
       expect(await needed()).toEqual([]);
       const p = await voidMonth(start, "2026-06");
       expect(w2Pages(p, null, {}).flat().at(-1)).toBe("50.00");
-      await reads(id, p, shows(ein), ["NY", "state_id_released"], ein);
+      await reads(id, p, shows(ein), ["NY", "state_id_released"]);
     },
   );
 
@@ -274,7 +274,7 @@ describe("(d) the state tax itself changes after filing", () => {
       const id = await fileAnswered(env, [start], { ein, box15: { NY: "blank" } });
       expect(await onList(env, start.employeeId)).toEqual(state("NY", "state_id_released"));
       const p = await voidMonth(start, "2026-06");
-      await reads(id, p, shows(ein), ["NY", "missing_state_id_zero_tax"], ein);
+      await reads(id, p, shows(ein), ["NY", "missing_state_id_zero_tax"]);
     },
   );
 });

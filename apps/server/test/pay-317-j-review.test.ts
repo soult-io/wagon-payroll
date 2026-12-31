@@ -12,9 +12,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { encryptAddress } from "../src/crypto/address-encryption.js";
 import { consoleOf } from "./pay-222-p2-pr1-harness.js";
+import { EIN_B } from "./pay-299-harness.js";
 import { setClock } from "./pay-299b-harness.js";
 import { BOX, type BoxC, save, sqlBox } from "./pay-304e-harness.js";
 import {
+  answer,
   download,
   fileEinNotRecorded,
   fileIt,
@@ -23,6 +25,7 @@ import {
   addRuns,
   JUNE,
   MARCH,
+  mark,
   type Person,
   print,
   withdraw,
@@ -66,7 +69,7 @@ import {
   versionCopyD,
   VIAS,
 } from "./pay-317-harness.js";
-import { differing, entry, posts, rowOf } from "./pay-317-i-harness.js";
+import { differing, entry, has, HOWS, posts, rowOf } from "./pay-317-i-harness.js";
 
 const logs: string[] = [];
 let env: Env317;
@@ -425,10 +428,52 @@ describe("R3. nobody is owed a copy that can't be printed", () => {
     },
   );
 
-  it.each(HAD)("guard: %s, and the filed EIN is not recorded: as before", async (_n, had) => {
-    const p = await had();
-    await filedThen(env, p, [JUNE], fileEinNotRecorded);
-    expect(await rowOf(env, p)).toMatchObject({ ...OWED, filedMismatch: "ein_not_recorded" });
+  describe("and the EIN as filed is not recorded (A3)", () => {
+    const NOT_RECORDED = { filedMismatch: "ein_not_recorded" };
+    async function refusedOrdinary(p: Person): Promise<void> {
+      for (const act of [print, mark]) {
+        expect(answer(await nothing(env, () => act(env, p)))).toEqual([409, "w2_not_as_filed"]);
+      }
+    }
+
+    it.each(HAD)("%s, and the amount changed after the filing: neither", async (_n, had) => {
+      const p = await had();
+      await filedThen(env, p, [JUNE], fileEinNotRecorded);
+      expect(await rowOf(env, p)).toMatchObject({ ...SETTLED, ...NOT_RECORDED });
+      await refusedOrdinary(p);
+    });
+
+    // The copy shows 5,123.47; after JUNE the packet shows 6,123.47, so it is a corrected one.
+    const FILED_AS_NOW = HAD.flatMap(([n, had]) => [
+      [n, "the amount changed only before the filing", had, [JUNE], true] as const,
+      [n, "no amount changed", had, [], false] as const,
+    ]);
+    it.each(FILED_AS_NOW)("%s, and %s: as the packet", async (n, _c, had, before, corrected) => {
+      const p = await had();
+      await addRuns(env, p, before);
+      await filedThen(env, p, [], fileEinNotRecorded);
+      const row = await rowOf(env, p);
+      if (n.startsWith("electronic")) {
+        expect(row).toMatchObject({ ...SETTLED, ...NOT_RECORDED });
+        await refusedOrdinary(p);
+        return;
+      }
+      expect(row).toMatchObject({ ...(corrected ? OWED : SETTLED), ...NOT_RECORDED });
+      const l = { runs: [MARCH, ...before], ein: EIN_B, corrected };
+      expect(await look(await print(env, p))).toEqual(packetLook(p, l));
+      const res = await mark(env, p);
+      expect([res.statusCode, res.json()]).toEqual([200, { furnished: "paper", corrected }]);
+    });
+
+    it.each(HOWS)(
+      "guard: she was given it %s, and the amount changed after the filing: both stay",
+      async (how) => {
+        const p = await has(env, how);
+        await filedThen(env, p, [JUNE], fileEinNotRecorded);
+        expect(await rowOf(env, p)).toMatchObject({ ...OWED, ...NOT_RECORDED });
+        await refusedOrdinary(p);
+      },
+    );
   });
 });
 
