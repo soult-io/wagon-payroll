@@ -229,7 +229,7 @@ describe("B. what the copy shows", () => {
   // Box 16 by hand: CA 5,123.47, NC 2,000.00, IL 3,000.00; box 17: 187.31, 45.00, 148.50.
   const NC_RUN = run("2026-04", st("NC"), 4_500, { grossCents: 200_000 });
   const IL_RUN = run("2026-05", st("IL"), 14_850, { grossCents: 300_000 });
-  const NUMBERS = { CA: CA_ID, NC: "600123456", IL: digits(EIN_A) };
+  const NUMBERS = { CA: CA_ID, NC: "123456789", IL: digits(EIN_A) };
   it.each([
     ["two states on two rows", [caRun(), NC_RUN]],
     ["three states on two forms", [caRun(), NC_RUN, IL_RUN]],

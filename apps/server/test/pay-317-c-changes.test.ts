@@ -142,7 +142,12 @@ describe('C. "Recompute worksheet"', () => {
     expect(said(await openLink(env, p, printId))).toEqual(ENDED);
     const print = { id: printId, on: "2027-01-15", earliest: "2027-01-15", corrected: false };
     expect(await offered(env, p)).toEqual(
-      cannot(p, "w2_revisions_differ", { now: "matches", revision: 2, print }),
+      cannot(p, "w2_revisions_differ", {
+        now: "matches",
+        revision: 2,
+        print,
+        ordinary: true,
+      }),
     );
     await given(env, p, printId, "2027-01-15");
     const [event] = await events(env, GIVEN, p);

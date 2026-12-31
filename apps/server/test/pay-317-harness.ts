@@ -471,6 +471,8 @@ export interface AsFiledEntry {
   canPrint: boolean;
   reason?: string;
   state?: string;
+  /** The ordinary print packet is open for them; only when canPrint is false. */
+  ordinary?: true;
   corrected?: boolean;
   ask?: string[];
   print?: { id: number; on: string; earliest: string; corrected: boolean };

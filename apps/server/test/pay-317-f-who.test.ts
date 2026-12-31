@@ -9,7 +9,15 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setPii, UNREADABLE } from "./pay-222-harness.js";
-import { expFrozen, expHash, insertFrozen, insertRawFurnishing } from "./pay-223-harness.js";
+import { caRun, typeNumber } from "./pay-222-p2-pr2-harness.js";
+import {
+  expFrozen,
+  expHash,
+  insertFrozen,
+  insertRawFurnishing,
+  sha256,
+} from "./pay-223-harness.js";
+import { hashOf } from "./pay-299-harness.js";
 import {
   addRuns,
   answer,
@@ -36,6 +44,7 @@ import {
   annDiffers,
   approved,
   type AsFiledEntry,
+  askOf,
   boot317,
   canPrint,
   cannot,
@@ -253,19 +262,50 @@ describe("F. refused, and nothing is written", () => {
     await refusesBoth(env, p, { error: "w2_already_given" });
   });
 
-  it("45. the SSN as filed can't be decrypted: not ready, and no mask is made up", async () => {
-    const p = await annDiffers(env);
+  /** California's number as filed is this ciphertext, and the figures and hash agree with it. */
+  async function spoilNumber(p: Person): Promise<void> {
+    const { rows } = await env.t.pglite.query<{ figures: Parameters<typeof hashOf>[2] }>(
+      "SELECT figures FROM w2_filed_figures WHERE employee_id = $1",
+      [p.employeeId],
+    );
+    const [row] = rows;
+    if (rows.length !== 1 || !row) throw new Error("one row of the filing");
+    const stateLines = row.figures.stateLines.map((l) => ({
+      ...l,
+      stateIdDigest: sha256(UNREADABLE),
+    }));
+    const figures = { ...row.figures, stateLines };
     await pastGuard(
       env,
       "w2_filed_figures",
-      `UPDATE w2_filed_figures SET ssn_ciphertext = '${UNREADABLE}'`,
+      `UPDATE w2_filed_figures SET figures = '${JSON.stringify(figures)}',
+         box15_ciphertexts = '${JSON.stringify({ CA: UNREADABLE })}',
+         boxes_hash = '${hashOf(p.employeeId, 2026, figures)}'`,
     );
-    for (const act of [() => details(env, p), () => confirm(env, p)]) {
-      const res = await nothing(env, act);
-      expect(errorOf(res)).toEqual([409, "w2_not_ready"]);
-      expect(res.body).not.toContain("????");
-    }
-  });
+  }
+  const spoilFiled = (column: string) => () =>
+    pastGuard(env, "w2_filed_figures", `UPDATE w2_filed_figures SET ${column} = '${UNREADABLE}'`);
+  it.each([
+    ["the SSN as filed", spoilFiled("ssn_ciphertext")],
+    ["the EIN as filed", spoilFiled("ein_ciphertext")],
+    ["a state number as filed", spoilNumber],
+    ["the employee's address", (p) => setPii(env, p.employeeId, { address: UNREADABLE })],
+  ] as [string, (p: Person) => Promise<unknown>][])(
+    "45. %s can't be decrypted: not ready, and no mask is made up",
+    async (_n, spoil) => {
+      const p = await ann(env, [caRun()]);
+      await typeNumber(env);
+      await filedThen(env, p);
+      const confirmed = askOf({ lines: true });
+      expect((await details(env, p)).statusCode, "before").toBe(200);
+      await spoil(p);
+      for (const act of [() => details(env, p), () => confirm(env, p, { confirmed })]) {
+        const res = await nothing(env, act);
+        expect(errorOf(res)).toEqual([409, "w2_not_ready"]);
+        expect(res.body).not.toContain("????");
+      }
+    },
+  );
 });
 
 /** The print and the record work, and show the figures as filed. */

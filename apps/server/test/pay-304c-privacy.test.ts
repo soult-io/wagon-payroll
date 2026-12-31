@@ -63,7 +63,8 @@ const NOT_RECORDED = '"reason":"w2_identity_not_recorded"';
 /**
  * PAY-317: the list also says why the W-2 as filed can't be printed: a code, and
  * the state of a number that isn't stored. Only with box b "other" does the W-2
- * differ from the filing.
+ * differ from the filing. Its amounts are the filed ones, so the ordinary packet
+ * is open for this employee on paper.
  */
 function asFiledOf(ein: string, box15: string): unknown[] {
   if (ein !== "other") return [];
@@ -73,7 +74,15 @@ function asFiledOf(ein: string, box15: string): unknown[] {
       : { reason: "w2_identity_not_recorded" };
   const employeeId = expect.any(Number) as unknown;
   return [
-    { employeeId, legalName: "Fil Ed", now: "differs", revision: 1, canPrint: false, ...why },
+    {
+      employeeId,
+      legalName: "Fil Ed",
+      now: "differs",
+      revision: 1,
+      canPrint: false,
+      ordinary: true,
+      ...why,
+    },
   ];
 }
 
