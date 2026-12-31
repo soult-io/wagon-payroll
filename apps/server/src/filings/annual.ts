@@ -636,7 +636,7 @@ type ReadDb = Pick<Db, "select">;
  * FILING_CLOSE_LOCK there, and opening a second transaction would read
  * outside its lock.
  */
-async function inW2Snapshot<T>(db: ReadDb, fn: (r: ReadDb) => Promise<T>): Promise<T> {
+export async function inW2Snapshot<T>(db: ReadDb, fn: (r: ReadDb) => Promise<T>): Promise<T> {
   if (is(db, PgTransaction)) return fn(db);
   const root = db as Partial<Pick<Db, "transaction">>;
   if (typeof root.transaction !== "function") return fn(db);
@@ -1751,6 +1751,8 @@ export interface W2Identity {
   ein: string;
   /** Box f prints the address in effect on this ISO date. */
   addressAsOf: string;
+  /** As it was on file then: the time of the print. Absent: as it is on file now. */
+  addressKnownAt?: Date | undefined;
 }
 
 /**
@@ -1785,7 +1787,7 @@ export async function w2InputFromFigures(
   // Spec 24 (PAY-116) PR-4: a decrypt failure here (after the probe passed)
   // is a typed hold — AddressUnreadableError / SsnUnreadableError, 409.
   const boxFAddress = as
-    ? await w2AddressOn(db, employeeId, as.addressAsOf, config.encryptionKey)
+    ? await w2AddressOn(db, employeeId, as.addressAsOf, config.encryptionKey, as.addressKnownAt)
     : await w2EmployeeAddressAt(db, employeeId, year, config.encryptionKey);
   const ein = as ? as.ein : await einOfFigures(db, year, figures.einDigest ?? null);
   const { legalName, ssn } = as ?? { legalName: employee.legalName, ssn: employee.taxId };

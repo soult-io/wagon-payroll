@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
-import type { W2Input } from "@payroll/documents";
+import { assertW2Printable, W2FormTextError, type W2Input } from "@payroll/documents";
 import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
 import { einOfFigures, W2EinUnknownError } from "../company/w2-ein.js";
 import { type Employer, employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
@@ -18,6 +18,7 @@ import type { Db } from "../db.js";
 import { type Box15Resolver, type W2Identity, w2InputFromFigures } from "./annual.js";
 import { errorClass } from "./shared.js";
 import { type AsFiledLink, type FiledRow, filedRowsOf, linksOf } from "./w2-as-filed-link.js";
+import { W2BlockedError } from "./w2-boxes.js";
 import {
   type FrozenFigures,
   frozenFigures,
@@ -210,11 +211,11 @@ function frozenBox15(verified: VerifiedVersion, key: string): Box15Resolver {
 /** The identity on a row of the filing; null unless all of it was recorded. */
 export function identityAsFiled(
   row: Pick<FiledRow, "legalName" | "ssnCiphertext" | "einCiphertext"> | undefined,
-  addressAsOf: string,
+  address: Pick<W2Identity, "addressAsOf" | "addressKnownAt">,
 ): W2Identity | null {
   if (!row?.legalName || !row.ssnCiphertext || !row.einCiphertext) return null;
   const { legalName, ssnCiphertext: ssn, einCiphertext: ein } = row;
-  return { legalName, ssn, ein, addressAsOf };
+  return { legalName, ssn, ein, ...address };
 }
 
 /** PAY-317: the PDF input of a W-2 as it was filed; box 15 shows the EIN as filed too. */
@@ -230,16 +231,27 @@ export async function w2InputAsFiled(
   return w2InputFromFigures(deps, employeeId, year, verified.figures, box15, employer, identity);
 }
 
+/** The form can show all of it, or a 409: W2BlockedError without an issue for a character its font lacks. */
+export function assertFormPrints(input: W2Input): void {
+  try {
+    assertW2Printable(input);
+  } catch (err) {
+    if (err instanceof W2FormTextError) throw new W2BlockedError([]);
+    throw err;
+  }
+}
+
 /** The copy recorded as given: the identity of its revision, box c and address of its print. */
 async function linkedInput(
   deps: { db: ReadDb; config: AppConfig },
   link: AsFiledLink,
   verified: VerifiedVersion,
 ): Promise<W2Input> {
-  const { employeeId, taxYear, revision, addressAsOf, employerShown } = link;
+  const { employeeId, taxYear, revision, addressAsOf, printedAt, employerShown } = link;
   const rows = await filedRowsOf(deps.db, [employeeId], taxYear);
   const row = rows.find((r) => r.revision === revision);
-  const identity = identityAsFiled(row, addressAsOf);
+  const address = { addressAsOf, addressKnownAt: printedAt ?? undefined };
+  const identity = identityAsFiled(row, address);
   if (identity === null) throw new VersionUnreadableError();
   const employer = employerShown ?? (await employerOnW2s(deps.db, taxYear)).shown;
   return w2InputAsFiled(deps, employeeId, taxYear, verified, { identity, employer });

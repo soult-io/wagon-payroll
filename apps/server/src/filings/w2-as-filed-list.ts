@@ -13,7 +13,7 @@ import {
 } from "@payroll/shared";
 import type { Db } from "../db.js";
 import { localDate } from "../payroll/run-dates.js";
-import type { W2Figures } from "./annual.js";
+import { inW2Snapshot, type W2Figures } from "./annual.js";
 import type { Deps } from "./shared.js";
 import {
   type AsFiledPerson,
@@ -38,6 +38,8 @@ interface AsFiledView {
   asFiled: AsFiledEntry[];
   givenAsFiled: GivenAsFiledEntry[];
 }
+
+const NOTHING: AsFiledView = { asFiled: [], givenAsFiled: [] };
 
 type Named = Pick<AsFiledEntry, "legalName" | "employeeId">;
 
@@ -161,23 +163,30 @@ async function givenTo(
 
 /**
  * Both lists; `figures`: the year's W-2s with their render checks. Empty before
- * 2026, while the year is not filed, and without a bundled form.
+ * 2026, while the year is not filed, and without a bundled form. Read in one snapshot.
  */
 export async function asFiledView(
   deps: Deps,
   year: number,
   figures: readonly W2Figures[],
 ): Promise<AsFiledView> {
-  const { db, config } = deps;
-  const nothing: AsFiledView = { asFiled: [], givenAsFiled: [] };
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || !hasTemplate(year, "fw2")) return nothing;
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || !hasTemplate(year, "fw2")) return NOTHING;
+  return inW2Snapshot(deps.db, (db) => viewIn(db, year, figures, deps.config.appTz));
+}
+
+async function viewIn(
+  db: ReadDb,
+  year: number,
+  figures: readonly W2Figures[],
+  appTz: string,
+): Promise<AsFiledView> {
   const names = await everFiled(db, year);
   const ids = [...names.keys()];
   const filing = ids.length === 0 ? null : await asFiledYear(db, year, ids, figures);
-  if (filing === null) return nothing;
+  if (filing === null) return NOTHING;
   const prints = await printEventsOf(db, ids, year);
   return {
-    asFiled: neededBy(filing, names, prints, config.appTz),
+    asFiled: neededBy(filing, names, prints, appTz),
     givenAsFiled: await givenTo(db, filing, names, figures),
   };
 }

@@ -44,6 +44,8 @@ export interface AsFiledLink {
   /** ISO dates; "" when it is unverified. */
   handedOn: string;
   addressAsOf: string;
+  /** The time of the print; null when it is unverified. An address saved later isn't on the copy. */
+  printedAt: Date | null;
   /** Box c the owner confirmed; absent = the year's box c as filed. */
   employerShown?: Employer;
   /** The record can't be read, or the row, the filing and the print don't agree: the W-2 is on hold. */
@@ -282,6 +284,7 @@ function linkOf(given: Given, c: Copies): AsFiledLink {
     corrected: print.corrected,
     handedOn,
     addressAsOf: print.addressAsOf,
+    printedAt: print.at,
     ...(print.employerShown ? { employerShown: print.employerShown } : {}),
   };
 }
@@ -299,6 +302,7 @@ function heldLink({ employeeId, taxYear, rows }: Copies): AsFiledLink {
     corrected: last?.corrected ?? false,
     handedOn: "",
     addressAsOf: "",
+    printedAt: null,
     unverified: true,
   };
 }

@@ -13,14 +13,9 @@
  */
 
 import { w2FurnishedFigures, w2Furnishings } from "@payroll/db";
-import {
-  assertW2Printable,
-  hasTemplate,
-  renderW2EmployeePacket,
-  W2FormTextError,
-  type W2Input,
-} from "@payroll/documents";
+import { hasTemplate, renderW2EmployeePacket, type W2Input } from "@payroll/documents";
 import { type AsFiledDetails, COPIES_AS_FILED } from "@payroll/shared";
+import { lastAddressChange } from "../change-requests/address-history.js";
 import { type Employer, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
@@ -34,6 +29,7 @@ import {
   type W2Figures,
   W2BlockedError,
   w2AvailableOn,
+  type W2Identity,
 } from "./annual.js";
 import { type Deps, errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
 import { asFiledYear, sameFiledFigures, verifiedRow } from "./w2-as-filed-facts.js";
@@ -46,6 +42,8 @@ import {
   GIVEN_AS_FILED,
   linksOf,
   PRINTED_AS_FILED,
+  type PrintEvent,
+  type PrintRecord,
   printEventsOf,
   writeAsFiledEvent,
 } from "./w2-as-filed-link.js";
@@ -57,6 +55,7 @@ import {
   W2AsFiledError,
 } from "./w2-as-filed-policy.js";
 import {
+  assertFormPrints,
   identityAsFiled,
   loadVerified,
   type VerifiedVersion,
@@ -165,18 +164,13 @@ async function printableOf(db: ReadDb, employeeId: number, year: number): Promis
 async function assemble(
   deps: TxDeps,
   { row, verified, employer }: PrintSource,
-  addressAsOf: string,
+  address: Pick<W2Identity, "addressAsOf" | "addressKnownAt">,
 ): Promise<W2Input> {
-  const identity = identityAsFiled(row, addressAsOf);
+  const identity = identityAsFiled(row, address);
   if (identity === null) throw new W2AsFiledError("w2_identity_not_recorded");
   const as = { identity, employer };
   const input = await w2InputAsFiled(deps, row.employeeId, row.taxYear, verified, as);
-  try {
-    assertW2Printable(input);
-  } catch (err) {
-    if (err instanceof W2FormTextError) throw new W2BlockedError([]);
-    throw err;
-  }
+  assertFormPrints(input);
   return input;
 }
 
@@ -190,7 +184,10 @@ export async function asFiledDetails(
   const today = assertAvailable(year, config);
   return deps.db.transaction(async (tx) => {
     const printable = await printableOf(tx, employeeId, year);
-    return detailsOf(printable, await assemble({ db: tx, config }, printable, today));
+    return detailsOf(
+      printable,
+      await assemble({ db: tx, config }, printable, { addressAsOf: today }),
+    );
   }, SNAPSHOT);
 }
 
@@ -250,10 +247,33 @@ async function lockForFiling(tx: Tx, employeeId: number): Promise<void> {
   await tx.execute(FILING_CLOSE_LOCK);
 }
 
+/** What a print fixes for its PDF, apart from the address. */
+type Paper = Pick<PrintRecord, "revision" | "corrected" | "employerShown">;
+
+/** The admin's newest print of today that gives this paper: no address was changed since either. */
+async function samePrint(
+  { db, config }: TxDeps,
+  employeeId: number,
+  year: number,
+  wanted: Paper & { actorId: string; today: string },
+): Promise<PrintEvent | undefined> {
+  const changed = await lastAddressChange(db, employeeId);
+  const paper = ({ revision, corrected, employerShown }: Paper) =>
+    JSON.stringify([revision, corrected, employerShown ?? null]);
+  const alike = (await printEventsOf(db, [employeeId], year)).filter(
+    (p) =>
+      p.actorId === wanted.actorId &&
+      localDate(p.at, config.appTz) === wanted.today &&
+      (changed === null || changed <= p.at) &&
+      paper(p) === paper(wanted),
+  );
+  return alike.at(-1);
+}
+
 /**
  * Records that the owner confirmed the W-2 and may print it. `corrected` is
- * decided here and never again. The same admin, day, revision and mark: the same
- * print. The PDF's input is put together before the event is written, so a W-2
+ * decided here and never again. The same admin, on the same day, gets the print
+ * that gives the same paper again (samePrint). The PDF's input is put together before the event is written, so a W-2
  * that can't print leaves none.
  */
 export async function confirmAsFiledPrint(
@@ -271,14 +291,18 @@ export async function confirmAsFiledPrint(
     const { revision, corrected, ask, employer } = printable;
     if (body.revision !== revision) throw new W2AsFiledError("w2_filed_changed");
     assertAsked(ask, body.confirmed);
-    await assemble({ db: tx, config }, printable, today);
-    const again = (await printEventsOf(tx, [employeeId], year)).find(
-      (p) =>
-        p.actorId === actorId &&
-        localDate(p.at, config.appTz) === today &&
-        p.revision === revision &&
-        p.corrected === corrected,
-    );
+    await assemble({ db: tx, config }, printable, { addressAsOf: today });
+    // Nobody recorded which box c was filed: keep the one the owner confirmed.
+    const paper: Paper = {
+      revision,
+      corrected,
+      ...(ask.includes("employer_same") ? { employerShown: employer } : {}),
+    };
+    const again = await samePrint({ db: tx, config }, employeeId, year, {
+      ...paper,
+      actorId,
+      today,
+    });
     if (again) return { printId: again.id, corrected };
     const printId = await writeAsFiledEvent(tx, {
       action: PRINTED_AS_FILED,
@@ -286,13 +310,10 @@ export async function confirmAsFiledPrint(
       actorId,
       after: {
         taxYear: year,
-        revision,
-        corrected,
         addressAsOf: today,
         confirmed: ask,
         textVersion: body.textVersion,
-        // Nobody recorded which box c was filed: keep the one the owner confirmed.
-        ...(ask.includes("employer_same") ? { employerShown: employer } : {}),
+        ...paper,
       },
     });
     return { printId, corrected };
@@ -322,7 +343,8 @@ async function openPrint(
   const verified = verifiedRow(row);
   if (!row || !verified) throw new W2PrintEndedError();
   const employer = print.employerShown ?? (await employerOnW2s(db, year)).shown;
-  const input = await assemble(deps, { row, verified, employer }, print.addressAsOf);
+  const address = { addressAsOf: print.addressAsOf, addressKnownAt: print.at };
+  const input = await assemble(deps, { row, verified, employer }, address);
   return { input, corrected: print.corrected };
 }
 

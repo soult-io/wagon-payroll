@@ -15,7 +15,7 @@
  *    missing — defensive fallback).
  */
 
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { auditEvents, changeRequests, employees } from "@payroll/db";
 import type { AddressPayload } from "@payroll/shared";
 import { decryptAddress } from "../crypto/address-encryption.js";
@@ -56,7 +56,10 @@ const KIND_TO_BEFORE_KEY = {
 
 /**
  * The employee's address of `kind` in effect on `asOf` (YYYY-MM-DD), or null.
- * AddressUnreadableError when a value it reads does not decrypt.
+ * AddressUnreadableError when a value it reads does not decrypt. PAY-317: with
+ * `knownAt`, as it was on file at that time: a change applied later is left out,
+ * also a backdated one, and AddressUnreadableError when the value before such a
+ * change is not on record.
  */
 export async function resolveEmployeeAddressAt(
   db: DbLike,
@@ -64,6 +67,7 @@ export async function resolveEmployeeAddressAt(
   kind: AddressKind,
   asOf: string,
   key: string,
+  knownAt?: Date,
 ): Promise<AddressPayload | null> {
   const employeeRows = await db
     .select({ address: employees.address, mailingAddress: employees.mailingAddress })
@@ -81,11 +85,12 @@ export async function resolveEmployeeAddressAt(
     readAddress(kind === "mailing" ? employee.mailingAddress : employee.address, key);
 
   const requestType = KIND_TO_REQUEST_TYPE[kind];
-  const history = await db
+  const recorded = await db
     .select({
       payload: changeRequests.payload,
       effectiveFrom: changeRequests.effectiveFrom,
       publicId: changeRequests.publicId,
+      appliedAt: changeRequests.appliedAt,
     })
     .from(changeRequests)
     .where(
@@ -97,10 +102,17 @@ export async function resolveEmployeeAddressAt(
     )
     .orderBy(asc(changeRequests.effectiveFrom), asc(changeRequests.appliedAt));
 
+  const isLater = (r: { appliedAt: Date | null }) =>
+    knownAt !== undefined && r.appliedAt !== null && r.appliedAt > knownAt;
+  const history = recorded.filter((r) => !isLater(r));
   const inEffect = history.filter((r) => r.effectiveFrom <= asOf).at(-1);
   if (inEffect) return readAddress(inEffect.payload, key);
 
-  const first = history[0];
+  // Nothing was known then: the value before the change that was applied first.
+  const next = recorded
+    .filter(isLater)
+    .sort((a, b) => Number(a.appliedAt) - Number(b.appliedAt))[0];
+  const first = history[0] ?? next;
   if (!first) return current();
 
   // asOf precedes the first recorded change — recover the pre-change value
@@ -125,7 +137,26 @@ export async function resolveEmployeeAddressAt(
     const record = before as Record<string, unknown>;
     if (beforeKey in record) return readAddress(record[beforeKey], key);
   }
+  if (next) throw new AddressUnreadableError();
   return current();
+}
+
+/** When the employee's address of either kind was last changed; null: never on record. */
+export async function lastAddressChange(db: DbLike, employeeId: number): Promise<Date | null> {
+  const [last] = await db
+    .select({ at: changeRequests.appliedAt })
+    .from(changeRequests)
+    .where(
+      and(
+        eq(changeRequests.employeeId, employeeId),
+        inArray(changeRequests.requestType, Object.values(KIND_TO_REQUEST_TYPE)),
+        eq(changeRequests.status, "approved"),
+        isNotNull(changeRequests.appliedAt),
+      ),
+    )
+    .orderBy(desc(changeRequests.appliedAt))
+    .limit(1);
+  return last?.at ?? null;
 }
 
 /** W-2 box f (spec: mailing address effective Dec 31 of the tax year, else residential). */
@@ -138,14 +169,15 @@ export async function w2EmployeeAddressAt(
   return w2AddressOn(db, employeeId, `${year}-12-31`, key);
 }
 
-/** The mailing address in effect on `asOf`, else the residential one. */
+/** The mailing address in effect on `asOf`, else the residential one; `knownAt` as in resolveEmployeeAddressAt. */
 export async function w2AddressOn(
   db: DbLike,
   employeeId: number,
   asOf: string,
   key: string,
+  knownAt?: Date,
 ): Promise<AddressPayload | null> {
-  const mailing = await resolveEmployeeAddressAt(db, employeeId, "mailing", asOf, key);
+  const mailing = await resolveEmployeeAddressAt(db, employeeId, "mailing", asOf, key, knownAt);
   if (mailing) return mailing;
-  return resolveEmployeeAddressAt(db, employeeId, "residential", asOf, key);
+  return resolveEmployeeAddressAt(db, employeeId, "residential", asOf, key, knownAt);
 }

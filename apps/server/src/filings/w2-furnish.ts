@@ -69,7 +69,6 @@ import {
   hashVersionFor,
   heldCopy,
   isCorrected,
-  isDelivered,
   latestGivenCopies,
   latestRow,
   ONLINE_METHODS,
@@ -90,6 +89,7 @@ import {
 } from "./w2-as-filed-link.js";
 import { W2AsFiledError } from "./w2-as-filed-policy.js";
 import {
+  assertFormPrints,
   frozenW2Input,
   loadVerified,
   printableFormCount,
@@ -228,7 +228,7 @@ export async function furnishAndRender(
       await assertWentOnline(tx, employeeId, year, hash);
     }
     if (earlier) {
-      const given = await inForceInput({ db: tx, config: deps.config }, employeeId, year, earlier);
+      const given = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
       return renderW2EmployeePacket(given, { corrected: earlier.corrected });
     }
     const { corrected } = await furnishCurrent(tx, {
@@ -263,6 +263,8 @@ async function reprintAsFiled(
     throw new W2AsFiledError("w2_revisions_differ");
   }
   const input = await inForceInput(deps, employeeId, taxYear, link);
+  // Before the event: a copy that can't print leaves none.
+  assertFormPrints(input);
   await writeAsFiledEvent(deps.db, {
     action: REPRINTED_AS_FILED,
     employeeId,
@@ -270,6 +272,18 @@ async function reprintAsFiled(
     after: { taxYear, revision, furnishingId },
   });
   return renderW2EmployeePacket(input, { corrected });
+}
+
+/** The packet input of a copy the employee keeps; PAY-317: the W-2 as filed is checked as its print was. */
+async function keptInput(
+  deps: { db: Tx; config: AppConfig },
+  figures: ReadableW2Figures,
+  year: number,
+  copy: KeptCopy,
+): Promise<W2Input> {
+  const input = await inForceInput(deps, figures.employeeId, year, copy);
+  if (figures.inForce?.asFiled) assertFormPrints(input);
+  return input;
 }
 
 /** PAY-316, PAY-317: the W-2 doesn't match the filing, so it isn't printed or marked as given (ordinaryCopies). */
@@ -484,8 +498,8 @@ function viewOf(
 }
 
 /**
- * PAY-317: given a W-2, and their W-2 of now differs from the filing, so no
- * corrected copy is made of it. Not when the EIN as filed isn't recorded: then
+ * PAY-317: their W-2 of now differs from the filing and isn't printed, so no
+ * corrected copy is made of it, whatever they have. Not when the EIN as filed isn't recorded: then
  * nobody can say that it differs.
  */
 async function differentFromFiled(
@@ -496,11 +510,8 @@ async function differentFromFiled(
   corrections: ReadonlyMap<number, EmployerCorrection>,
 ): Promise<Set<number>> {
   if (year < W2_CONSENT_GATE_FROM_TAX_YEAR || (await einNotRecorded(db, year))) return new Set();
-  const given = figures.filter(
-    (f) => !f.inForce?.asFiled && isDelivered(rows.get(f.employeeId) ?? []),
-  );
-  const copies = await ordinaryCopies(db, year, given, rows, corrections);
-  const ids = given.map((f) => f.employeeId);
+  const copies = await ordinaryCopies(db, year, figures, rows, corrections);
+  const ids = figures.map((f) => f.employeeId);
   return new Set(ids.filter((id) => copies.get(id)?.print === "w2_not_as_filed"));
 }
 
@@ -524,10 +535,10 @@ export async function furnishingViews(
       const consented = electronic.has(f.employeeId);
       const electronicUntil = consented ? null : (cutoffs.get(f.employeeId) ?? null);
       const channel = { consented, electronicUntil };
-      const view = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
-      if (refused.has(f.employeeId)) {
-        return [f.employeeId, { ...view, corrected: false, correctionToFurnish: false }];
-      }
+      const own = viewOf(f, year, rows.get(f.employeeId) ?? [], channel, deps.config.appTz);
+      const view = refused.has(f.employeeId)
+        ? { ...own, corrected: false, correctionToFurnish: false }
+        : own;
       if (owed === undefined) return [f.employeeId, view];
       if (owed === "no") return [f.employeeId, { ...view, correctionToFurnish: false }];
       // The other two also hold a W-2 without a newer copy to give (ruling 83).
