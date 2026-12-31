@@ -580,7 +580,7 @@ describe("employees without a row whom the note doesn't name", () => {
     const el = apart(p);
     inOrder(el, [
       T.T103([LEE, PAT, SAM]),
-      T.T104("before"),
+      T.T104("before").slice("Select ".length),
       T.T10(LEE),
       T.T8("15 Jan 2027"),
       T.T1,
@@ -590,6 +590,11 @@ describe("employees without a row whom the note doesn't name", () => {
       T.T10(SAM),
       T.T1,
     ]);
+    // The step names those who can be printed for.
+    const step = seen(
+      byTag(el as El, "p").find((e) => seen(e).includes("give or mail the copies")),
+    );
+    expect([LEE, PAT, SAM].filter((name) => step.includes(name))).toEqual([LEE, SAM]);
     expect(new Set(buttons(el, T.T1).map(nameOf))).toEqual(new Set([T.T2(LEE), T.T2(SAM)]));
     expect(buttons(el, T.T3).map(nameOf)).toEqual(buttons(el, T.T3).map(() => T.T4(LEE)));
     expect(buttons(el, T.T3).length).toBeGreaterThan(0);

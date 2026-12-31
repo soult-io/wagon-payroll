@@ -2,7 +2,7 @@
  * PAY-317, ruling F10 — an employee who is in an earlier record of the filing
  * and not in the latest one: nobody can tell which W-2 SSA has, so no new W-2
  * goes out by any route, the owner is sent to support, and the copy the
- * employee has stays theirs (contract section 14, D1 to D8; 2026 General
+ * employee has stays theirs (contract section 14, D1 to D9; 2026 General
  * Instructions for Forms W-2 and W-3, p. 27 and 28,
  * https://www.irs.gov/pub/irs-pdf/iw2w3.pdf).
  * Independent test author; contract, amounts and days in pay-317-harness.ts.
@@ -54,6 +54,7 @@ import { cells, DAY, FILING_PAGE, noteOf, type Row, row, tags } from "./pay-316-
 import { bodyOfMail, mailsOfA, send } from "./pay-316-pr2-harness.js";
 import {
   all,
+  byTag,
   byTestId,
   type El,
   openPages,
@@ -111,7 +112,9 @@ import {
   copiesAgree,
   differs,
   docs,
+  gone,
   listWith,
+  nameOf,
   seen,
   show,
   times,
@@ -823,6 +826,63 @@ describe("K. the page and the email", () => {
       noCopy([bouncedNote(p), formerItem(p, e.name)]);
     },
   );
+
+  const DOWNLOADED: [string, FxRun[], boolean][] = [
+    ["paid as in revision 1 again", [MARCH], false],
+    ["paid another amount", BOTH, false],
+    ["on hold", [MARCH], true],
+    ["no W-2 now", [], false],
+  ];
+  it.each(DOWNLOADED)(
+    "she only downloaded one and left, %s: the reason and support for the paper copy",
+    async (_n, runs, held) => {
+      const e = await ann(env);
+      await give(env, e, "employee_download");
+      await leftOut(e, runs);
+      await leaves(env, e);
+      if (held) await setPii(env, e.employeeId, { taxId: UNREADABLE });
+      const p = await open();
+      onlySupport(formerItem(p, e.name), e.name);
+      noCopy([formerItem(p, e.name)]);
+    },
+  );
+
+  describe("without a W-2 now: the step to print", () => {
+    const [SAM, ANN, LEE] = ["Sam Ortiz", "Ann Online", "Lee Park"] as [string, string, string];
+    const STEP = /print w-2 as filed, give or mail the copies, then select mark given on paper/i;
+    const message = async (people: Parameters<typeof gone>[0]) => {
+      await goTo(env, 15);
+      const p = await show(pages, world(gone(people)));
+      const steps = byTag(apart(p) as El, "p")
+        .map(seen)
+        .filter((t) => STEP.test(t));
+      return { p, steps };
+    };
+    const left = (name: string) => ({ name, over: { reason: DIFFERENT } });
+
+    it("one can be printed and one is left out: it names only the first", async () => {
+      const { p, steps } = await message([{ name: SAM }, left(ANN)]);
+      expect(steps).toHaveLength(1);
+      expect(steps[0]).toContain(SAM);
+      expect(steps[0]).not.toContain(ANN);
+      expect(times(apart(p), support(ANN))).toBe(1);
+      expect(new Set(buttons(apart(p), T.T1).map(nameOf))).toEqual(new Set([T.T2(SAM)]));
+    });
+
+    it("two can be printed and one is left out: it names the two", async () => {
+      const { steps } = await message([{ name: SAM }, left(ANN), { name: LEE }]);
+      expect(steps).toHaveLength(1);
+      for (const name of [SAM, LEE]) expect(steps[0]).toContain(name);
+      expect(steps[0]).not.toContain(ANN);
+    });
+
+    it("only people who are left out: there is no such step", async () => {
+      const { p, steps } = await message([left(ANN), left(LEE)]);
+      expect(steps).toEqual([]);
+      for (const name of [ANN, LEE]) expect(times(apart(p), support(name))).toBe(1);
+      noCopy([apart(p)]);
+    });
+  });
 
   it("the EIN as filed is not recorded, she was given one, other pay: the reason and support", async () => {
     const e = await ann(env);
