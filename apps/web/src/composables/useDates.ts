@@ -51,6 +51,16 @@ export function useDates() {
     }).format(d);
   }
 
+  /** Today's "YYYY-MM-DD" in the company's time zone, wherever the browser is. */
+  function companyToday(timeZone: string = APP_TIMEZONE): string {
+    return new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      timeZone,
+    }).format(new Date());
+  }
+
   /** DatePicker (Date) → "YYYY-MM-DD" wire format; null-safe. */
   function toIso(d: Date | null | undefined): string | undefined {
     if (!d) return undefined;
@@ -67,5 +77,5 @@ export function useDates() {
     return Number.isNaN(d.getTime()) ? null : d;
   }
 
-  return { date, longDate, dateTime, toIso, fromIso };
+  return { date, longDate, dateTime, companyToday, toIso, fromIso };
 }

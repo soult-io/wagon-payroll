@@ -17,7 +17,7 @@ import {
   submitPassword,
   submitTotp,
 } from "./qa.js";
-import { fits, lowestContrast } from "./support/look.js";
+import { fits, lowestContrast, shownText } from "./support/look.js";
 
 const ID = 990305;
 const TAG = "Check business name and address";
@@ -425,7 +425,7 @@ const onlineNote = (page: Page) => page.getByTestId("w2-filed-correction-online"
 
 async function expectOrdinaryRow(page: Page, name: string): Promise<void> {
   const row = rowOf(page, name);
-  await expect(row.getByText("Corrected copy needed", { exact: true })).toBeVisible();
+  await expect(shownText(row, "Corrected copy needed", true)).toBeVisible();
   await expect(row.getByText(/contact support/i)).toHaveCount(0);
   await expect(row.getByRole("link", { name: "Print corrected W-2" })).toBeVisible();
   await expect(
@@ -542,10 +542,8 @@ const olderBanner = (page: Page) => page.getByTestId("w2-paper-correction-banner
 
 async function expectBlockedRow(page: Page, name: string): Promise<void> {
   const row = rowOf(page, name);
-  await expect(row.getByText("W-2 changed: contact support", { exact: true })).toBeVisible();
-  await expect(
-    row.getByText("Don't print a new copy. Contact support.", { exact: true }),
-  ).toBeVisible();
+  await expect(shownText(row, "W-2 changed: contact support", true)).toBeVisible();
+  await expect(shownText(row, "Don't print a new copy. Contact support.", true)).toBeVisible();
   await expect(row.getByText("Corrected copy needed")).toHaveCount(0);
   await expect(row.getByRole("button", { name: /print|mark/i })).toHaveCount(0);
   await expect(row.getByRole("link")).toHaveCount(1);
@@ -576,14 +574,16 @@ for (const width of [390, 1280]) {
       await expect(blockedNote(page).getByRole("button")).toHaveCount(0);
       await above(owedNote(page), blockedNote(page));
       await above(blockedNote(page), rowOf(page, PAT));
-      const dontPrint = rowOf(page, PAT).getByText("Don't print a new copy.");
+      const dontPrint = shownText(rowOf(page, PAT), "Don't print a new copy.");
       for (const el of [owedNote(page), blockedNote(page), dontPrint]) {
         expect(await lowestContrast(el)).toBeGreaterThanOrEqual(4.5);
       }
       for (const box of [owedNote(page), blockedNote(page)]) await fits(page, box, width);
       // The table scrolls inside its card; each cell must fit once it is in view.
       for (const text of ["W-2 changed: contact support", "Don't print a new copy."]) {
-        const cell = rowOf(page, PAT).locator("td", { hasText: text });
+        const cell = rowOf(page, PAT)
+          .locator("td")
+          .filter({ has: page.getByText(text).filter({ visible: true }) });
         await cell.evaluate((el) => el.scrollIntoView({ inline: "center", block: "center" }));
         await fits(page, cell, width);
       }

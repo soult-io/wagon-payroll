@@ -89,6 +89,22 @@ export function listOf(
   return {
     w2s: [...rows.filter(({ p }) => !p.noW2Now).map(({ r }) => r), ...extra],
     notSent: rows.map(({ p, r }) => entry(r, p.reason, p.noW2Now === true)),
+    // PAY-317: whose W-2 can be printed as it was filed, or why not.
+    asFiled: rows.flatMap(({ p, r }) =>
+      p.asFiled === undefined
+        ? []
+        : [
+            {
+              employeeId: r.employeeId,
+              legalName: r.legalName,
+              now: p.noW2Now ? "no_w2_now" : "differs",
+              revision: 1,
+              ...(p.asFiled === "print"
+                ? { canPrint: true, corrected: false, ask: ["same_figures"] }
+                : { canPrint: false, reason: p.asFiled }),
+            },
+          ],
+    ),
     recomputeSafe: safe,
     einNotRecorded: people.some((p) => p.reason === "ein_not_recorded"),
   };

@@ -143,7 +143,7 @@ export interface GivenAsFiledEntry {
 /** How the W-2 an employee has compares with the filing; "unknown": nobody can tell, or it needs a look. */
 export type HeldW2 = "filed" | "different_before" | "unknown";
 
-/** An employee who was given a W-2, and whose W-2 of now differs from the filing. */
+/** An employee who was given a W-2, and whose W-2 of now differs from the filing, or who is no longer in it. */
 export interface GivenDiffersEntry {
   employeeId: number;
   /** null: nothing on record reached them. */
@@ -152,4 +152,6 @@ export interface GivenDiffersEntry {
   bounced: boolean;
   /** The print packet gives exactly the copy they have. */
   canReprint: boolean;
+  /** The latest record of the filing no longer has them: support decides, and nothing is printed. */
+  recordChanged?: true;
 }

@@ -110,7 +110,7 @@ it("two reasons: steps are numbered lists, and the names of each block are bold"
   await make(env, TWO);
   const { bodyHtml } = await first(DAY.before);
   expect(bodyHtml.match(/<ol\b/g)).toHaveLength(2);
-  expect(bodyHtml.match(/<li\b/g)).toHaveLength(5 + 2);
+  expect(bodyHtml.match(/<li\b/g)).toHaveLength(5 + 4);
   for (const name of [DANA, LEE])
     expect(bodyHtml).toMatch(new RegExp(`<(strong|b|h\\d)\\b[^>]*>${name}</\\1>`));
 });

@@ -37,6 +37,8 @@ import {
   text,
 } from "./pay-316-pr2-page.js";
 
+import { T86_BOLD } from "./pay-317-page-copy.js";
+
 let pages: Pages;
 beforeAll(async () => {
   pages = await openPages();
@@ -124,9 +126,7 @@ describe("where it is, and how it is built", () => {
   it("all names and the question at the end are bold", async () => {
     const { el } = await parts(TWO);
     const bold = byTag(el, "strong").map(text);
-    expect(bold).toEqual(
-      expect.arrayContaining([`${DANA} and ${LEE}`, "Already gave them a W-2?"]),
-    );
+    expect(bold).toEqual(expect.arrayContaining([`${DANA} and ${LEE}`, T86_BOLD]));
   });
 
   it("loading the page moves no focus and announces nothing", async () => {

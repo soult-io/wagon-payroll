@@ -14,6 +14,7 @@
 import {
   addressLine,
   electronicW2AccessThrough,
+  asFiledException,
   hasFiledTexts,
   joinLabels,
   longIsoDate,
@@ -230,7 +231,7 @@ export interface TemplateContext {
   appUrl: string;
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -1303,7 +1304,12 @@ function w2HoldSteps(d: W2HoldWarningData): string[] {
   if (asFiled) {
     steps.push(d.notified ? filedPrintText(d) : filedHeldText(d), ...filedW2Texts(d));
   } else if (d.waitAll) {
-    steps.push(`We don't mail paper W-2s. Contact support before you hand out any ${year} W-2s.`);
+    const exception = hasFiledTexts(year, d.filed ?? false)
+      ? ` ${asFiledException("the W-2/W-3 page shows Print W-2 as filed for someone")}`
+      : "";
+    steps.push(
+      `We don't mail paper W-2s. Contact support before you hand out any ${year} W-2s.${exception}`,
+    );
   } else {
     const print =
       "We don't mail paper W-2s. You can print any W-2 that isn't on hold now, and give or mail it yourself.";
@@ -1460,12 +1466,14 @@ export function w2HoldWarning(ctx: TemplateContext, d: W2HoldWarningData): Rende
 function notSentBlockHtml({ heading, why, steps }: W2NotSentBlock): string {
   const names = heading === null ? "" : `<p><strong>${escapeHtml(heading)}</strong></p>`;
   const items = steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
-  return `${names}${paragraphs(why)}<ol>${items}</ol>`;
+  return `${names}${paragraphs(why)}${items === "" ? "" : `<ol>${items}</ol>`}`;
 }
 
 function notSentBlockText({ heading, why, steps }: W2NotSentBlock): string {
   const list = steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-  return [...(heading === null ? [] : [heading]), ...why, list].join("\n\n");
+  return [...(heading === null ? [] : [heading]), ...why, ...(list === "" ? [] : [list])].join(
+    "\n\n",
+  );
 }
 
 /**

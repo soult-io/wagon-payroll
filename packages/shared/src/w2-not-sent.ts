@@ -9,6 +9,8 @@
  */
 
 import { joinLabels } from "./ui-labels.js";
+import type { AsFiledEntry } from "./w2-as-filed.js";
+import { asFiledRefusalLine } from "./w2-as-filed-copy.js";
 import { longIsoDate, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-access.js";
 
 /**
@@ -42,11 +44,13 @@ export interface W2NotSentEmployee {
   reason: FiledMismatch;
   /** In the filing, but the app has no W-2 for them now. */
   noW2Now: boolean;
+  /** PAY-317: whether their W-2 can be printed as it was filed, or why not. */
+  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state">;
 }
 
-export interface W2NotSent {
+export interface W2NotSent<E extends W2NotSentEmployee = W2NotSentEmployee> {
   /** At least one, in the order to name them. */
-  employees: readonly W2NotSentEmployee[];
+  employees: readonly E[];
   year: number;
   /** ISO date the W-2s are due. */
   dueDate: string;
@@ -56,10 +60,12 @@ export interface W2NotSent {
 }
 
 /** The employees with one reason: why nothing is sent, and the numbered steps. */
-export interface W2NotSentBlock {
+export interface W2NotSentBlock<E extends W2NotSentEmployee = W2NotSentEmployee> {
+  employees: readonly E[];
   /** Their names; null when everybody has the same reason. */
   heading: string | null;
   why: string[];
+  /** []: `why` says what to do. */
   steps: string[];
 }
 
@@ -73,6 +79,18 @@ interface Place {
   compareAt: string;
   /** The email leaves the W-2c steps to the page. */
   hasW2cSteps: boolean;
+  /** How the employees leave the list once they are marked. */
+  leaves: string;
+  /** Where "Print W-2 as filed" is. */
+  printButton: (block: readonly W2NotSentEmployee[]) => string;
+}
+/** An employee without a W-2 now has no row, so their button is in the note. */
+function printButtonOnPage(block: readonly W2NotSentEmployee[]): string {
+  const noRow = block.filter((e) => e.noW2Now).map((e) => e.legalName);
+  if (noRow.length === block.length) return "under these steps";
+  return block.length === 1
+    ? "next to their name in the list below"
+    : "next to each name in the list below";
 }
 const PAGE: Place = {
   list: "in the list below",
@@ -82,6 +100,8 @@ const PAGE: Place = {
   recomputeOn: "this page",
   compareAt: "here",
   hasW2cSteps: true,
+  leaves: "They leave this list",
+  printButton: (block) => `Select Print W-2 as filed ${printButtonOnPage(block)}.`,
 };
 const EMAIL: Place = {
   list: "on the W-2/W-3 page",
@@ -91,6 +111,9 @@ const EMAIL: Place = {
   recomputeOn: "the W-2/W-3 page",
   compareAt: "there",
   hasW2cSteps: false,
+  leaves: "They leave the list on that page",
+  printButton: (block) =>
+    `On the W-2/W-3 page, select Print W-2 as filed for ${block.length === 1 ? "them" : "each of them"}.`,
 };
 
 const SOME_STATES_EARLIER = "Some states set an earlier date, especially for someone who has left.";
@@ -175,11 +198,41 @@ function giveFiledW2Steps(block: readonly W2NotSentEmployee[], place: Place): st
         `Find your own copies of the W-2s you sent to Social Security (SSA) for them. Check that they're right.${compare} If you don't have your own copies, contact support.`,
         `Give each of them ${GIVE_COPIES} to SSA. Don't use W-2s from this app, because they may not match.`,
       ];
-  if (!place.hasW2cSteps) return steps;
+  return [...steps, ...sentWrongStep(one, place)];
+}
+
+/** The last step on the page. */
+function sentWrongStep(one: boolean, { hasW2cSteps }: Place): string[] {
+  if (!hasW2cSteps) return [];
   const wrong = one
     ? "Was the name, SSN, EIN, an amount, or a code or checkbox wrong on the one you sent? Still give it to them."
     : "Was a name, SSN, EIN, amount, code or checkbox wrong on one you sent? Still give it to the employee.";
-  return [...steps, `${wrong} ${NEEDS_W2C}. See below.`];
+  return [`${wrong} ${NEEDS_W2C}. See below.`];
+}
+
+/** PAY-317: the app can print the W-2s that were filed. */
+function printAsFiledSteps(block: readonly W2NotSentEmployee[], place: Place): string[] {
+  const one = block.length === 1;
+  const noRow = block.filter((e) => e.noW2Now).map((e) => e.legalName);
+  const under =
+    place.hasW2cSteps && noRow.length > 0 && noRow.length < block.length
+      ? ` For ${joinLabels(noRow)}, the button is under these steps.`
+      : "";
+  const button = place.printButton(block);
+  const steps = one
+    ? [
+        `${button} Compare the details we show with your own copy of the W-2 you filed.`,
+        `Print copies B, C and 2, and give or mail them to ${block[0]?.legalName}. Don't give them any other W-2 from this app.`,
+        `Then select Mark given on paper. ${place.leaves}, and we stop emailing you about them.`,
+        "If the details don't match the W-2 you filed, or you're not sure, don't print it. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support.",
+      ]
+    : [
+        `${button} Compare the details we show with your own copies of the W-2s you filed.${under}`,
+        "Print copies B, C and 2 for each of them, and give or mail them out. Don't give out any other W-2s from this app.",
+        `Then select Mark given on paper for each one. ${place.leaves}, and we stop emailing you about them.`,
+        "If someone's details don't match the W-2 you filed, or you're not sure, don't print that W-2. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support.",
+      ];
+  return [...steps, ...sentWrongStep(one, place)];
 }
 
 /** They may not have been in the filing: check that first. */
@@ -199,21 +252,76 @@ function leftOutSteps(one: boolean, d: W2NotSent, place: Place): string[] {
   ];
 }
 
-/** SSA is waiting for the W-2s that were left out too, so they come first. */
-const REASON_ORDER: readonly FiledMismatch[] = ["not_in_filing", "ein_not_recorded", "differs"];
+/** Why each of them can't be printed as filed, where the server said so. */
+function refusalsOf(block: readonly W2NotSentEmployee[], year: number): string[] {
+  return block.flatMap(({ legalName, asFiled }) =>
+    asFiled && !asFiled.canPrint && asFiled.reason
+      ? [asFiledRefusalLine(asFiled.reason, { name: legalName, year, state: asFiled.state })]
+      : [],
+  );
+}
 
-function blocksOf(d: W2NotSent, place: Place): W2NotSentBlock[] {
-  const groups = REASON_ORDER.map((reason) => ({
-    reason,
-    block: d.employees.filter((e) => e.reason === reason),
+/**
+ * What the employees of one block have in common. "print": as filed, from the
+ * app. "support": nobody can tell which W-2 is right, so support comes before
+ * any copy is given out.
+ */
+type BlockKind = "not_in_filing" | "ein_not_recorded" | "print" | "differs" | "support";
+
+/** SSA is waiting for the W-2s that were left out too, so they come first. */
+const KIND_ORDER: readonly BlockKind[] = [
+  "not_in_filing",
+  "ein_not_recorded",
+  "print",
+  "differs",
+  "support",
+];
+
+/** The employee is named with the reason and support alone, without steps. */
+export function isSupportOnly({ asFiled }: Pick<W2NotSentEmployee, "asFiled">): boolean {
+  if (asFiled?.canPrint) return false;
+  const why = asFiled?.reason;
+  return why === "w2_revisions_differ" || why === "w2_changed_after_filing";
+}
+
+function kindOf(employee: W2NotSentEmployee): BlockKind {
+  const { reason, asFiled } = employee;
+  if (asFiled?.canPrint) return reason === "differs" ? "print" : reason;
+  return isSupportOnly(employee) ? "support" : reason;
+}
+
+function whyOfKind(
+  kind: BlockKind,
+  block: readonly W2NotSentEmployee[],
+  year: number,
+  place: Place,
+): string[] {
+  if (kind === "support") return refusalsOf(block, year);
+  const why = whyOf(kind === "print" ? "differs" : kind, block, year, place);
+  return kind === "differs" ? [...why, ...refusalsOf(block, year)] : why;
+}
+
+function stepsOf(
+  kind: BlockKind,
+  block: readonly W2NotSentEmployee[],
+  d: W2NotSent,
+  place: Place,
+): string[] {
+  if (kind === "support") return [];
+  if (kind === "not_in_filing") return leftOutSteps(block.length === 1, d, place);
+  return kind === "print" ? printAsFiledSteps(block, place) : giveFiledW2Steps(block, place);
+}
+
+function blocksOf<E extends W2NotSentEmployee>(d: W2NotSent<E>, place: Place): W2NotSentBlock<E>[] {
+  const groups = KIND_ORDER.map((kind) => ({
+    kind,
+    block: d.employees.filter((e) => kindOf(e) === kind),
   })).filter(({ block }) => block.length > 0);
-  return groups.map(({ reason, block }) => ({
+  return groups.map(({ kind, block }) => ({
+    employees: block,
     heading: groups.length > 1 ? joinLabels(block.map((e) => e.legalName)) : null,
-    why: whyOf(reason, block, d.year, place),
-    steps:
-      reason === "not_in_filing"
-        ? leftOutSteps(block.length === 1, d, place)
-        : giveFiledW2Steps(block, place),
+    why: whyOfKind(kind, block, d.year, place),
+    steps: stepsOf(kind, block, d, place),
   }));
 }
 
@@ -226,18 +334,18 @@ const paperText = (one: boolean): string =>
 const wasDueText = (one: boolean, due: string): string =>
   `${one ? "It was" : "They were"} due by ${due} at the latest.`;
 
-const ALREADY_GAVE = "Already gave them a W-2?";
+const ALREADY_GAVE = "Already gave them your own copy?";
 const ALREADY_GAVE_DONE =
   "If it matches the one you filed, and the filed one was right, there's nothing more to do.";
 
-export interface W2NotSentNote {
+export interface W2NotSentNote<E extends W2NotSentEmployee = W2NotSentEmployee> {
   heading: string;
   /** null with one employee: the heading names them. */
   names: string | null;
   when: string;
   paper: string;
   record: string;
-  blocks: W2NotSentBlock[];
+  blocks: W2NotSentBlock<E>[];
   /** What to do when a W-2 that was sent was wrong. */
   wrong: { heading: string; items: string[] };
   already: { question: string; text: string };
@@ -261,7 +369,7 @@ function sentWrongItems(phase: DuePhase, due: string): string[] {
 }
 
 /** The note on the W-2/W-3 page. */
-export function w2NotSentNote(d: W2NotSent): W2NotSentNote {
+export function w2NotSentNote<E extends W2NotSentEmployee>(d: W2NotSent<E>): W2NotSentNote<E> {
   const { employees, year, phase } = d;
   const due = longIsoDate(d.dueDate);
   const [first] = employees;
@@ -329,12 +437,26 @@ export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
   };
 }
 
-/** Paragraphs on the row of a paper employee whose W-2 doesn't match the filing; null when another text covers it. */
-export function paperMismatchText(reason: FiledMismatch): string[] | null {
+const DIFFERS_ON_PAPER = {
+  print:
+    "The W-2 here may not match the one you filed, so don't give it out. Give them the one from Print W-2 as filed instead.",
+  unknown:
+    "This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent.",
+};
+
+/**
+ * Paragraphs on the row of a paper employee whose W-2 doesn't match the filing;
+ * null when another text covers it. `asFiled` (PAY-317): their W-2 can be
+ * printed as filed, or it is refused and the row gives the reason itself.
+ */
+export function paperMismatchText(
+  reason: FiledMismatch,
+  asFiled: "print" | "refused" | "unknown" = "unknown",
+): string[] | null {
   switch (reason) {
     case "differs":
       return [
-        "This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent.",
+        ...(asFiled === "refused" ? [] : [DIFFERS_ON_PAPER[asFiled]]),
         `${W2C_IF_SENT_WRONG} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
       ];
     case "not_in_filing":

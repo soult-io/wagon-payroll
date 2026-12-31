@@ -76,6 +76,9 @@ import {
   text,
 } from "./pay-316-pr2-page.js";
 
+import { T1, T5, T6, T88 } from "./pay-317-page-copy.js";
+import { showsOnly } from "./pay-317-page-driver.js";
+
 const logs: string[] = [];
 let env: Env222;
 let pages: Pages;
@@ -190,6 +193,7 @@ describe("G5: Ann's W-2 changed after the filing, then she left electronic deliv
       ["never given a W-2", false],
     ])("%s: a paper row with the warning first; no note, no email", async (_m, printed) => {
       const ann = await electronic(env, "Ann Online");
+      await readablePii(env, ann.employeeId);
       if (printed) await give(env, ann, "admin_print");
       await fileIt(env);
       await goTo(env, 14);
@@ -205,8 +209,15 @@ describe("G5: Ann's W-2 changed after the filing, then she left electronic deliv
       expect(tags(c.Delivery)[0]).toEqual(["paper", "secondary"]);
       expect(text(c.Delivery)).not.toContain(ROW.tag);
       // PAY-317 (R3): a W-2 that differs from the filing is neither corrected nor owed, printed or not.
-      expect(text(c.Documents)).toBe(`${PENDING.PAPER_D} Download Copy D Print packet`);
-      expect(pressable(c.Documents as El, "Print packet")).toHaveLength(2);
+      // So it is printed as it was filed, not as it is now.
+      showsOnly(c.Documents, [
+        T88,
+        PENDING.PAPER_D.slice(T88.length).trim(),
+        T5,
+        T1,
+        "Download Copy D",
+        T6,
+      ]);
 
       await clearMail(env);
       await send(env, DAY);

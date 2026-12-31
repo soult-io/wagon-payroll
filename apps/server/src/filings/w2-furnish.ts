@@ -33,7 +33,6 @@ import type { AppConfig } from "../config.js";
 import { templateContext } from "../notify/outbox.js";
 import { lockEmployee, type Tx } from "../payroll/locks.js";
 import { localDate } from "../payroll/run-dates.js";
-import { einNotRecorded } from "../company/w2-ein.js";
 import { employerOnW2s } from "../company/w2-employer.js";
 import { AnnualFiguresDefectError } from "./w2-boxes.js";
 import {
@@ -500,8 +499,9 @@ function viewOf(
 
 /**
  * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
- * corrected copy is made of it. When the EIN as filed isn't recorded, only for
- * somebody without a W-2: whoever has one is sent to support for it.
+ * corrected copy is made of it. When the EIN as filed isn't recorded, whoever
+ * has a W-2 is sent to support for it, except somebody who is only in an earlier
+ * revision of the filing: the EIN isn't their reason.
  */
 async function differentFromFiled(
   db: Pick<Db, "select">,
@@ -510,17 +510,14 @@ async function differentFromFiled(
   rows: ReadonlyMap<number, readonly FurnishingRow[]>,
   corrections: ReadonlyMap<number, EmployerCorrection>,
 ): Promise<Set<number>> {
-  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return new Set();
-  const isEinUnknown = await einNotRecorded(db, year);
+  const filed = year < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, year);
+  if (filed === null) return new Set();
+  const { einNotRecorded: isEinUnknown, revision } = filed;
+  const isForEin = (id: number) =>
+    isEinUnknown && !revision.onlyEarlier.has(id) && isDelivered(rows.get(id) ?? []);
   const copies = await ordinaryCopies(db, year, figures, rows, corrections);
   const ids = figures.map((f) => f.employeeId);
-  return new Set(
-    ids.filter(
-      (id) =>
-        copies.get(id)?.print === "w2_not_as_filed" &&
-        !(isEinUnknown && isDelivered(rows.get(id) ?? [])),
-    ),
-  );
+  return new Set(ids.filter((id) => copies.get(id)?.print === "w2_not_as_filed" && !isForEin(id)));
 }
 
 /** R8: furnishing fields for every W-2 of the year, by employee. */

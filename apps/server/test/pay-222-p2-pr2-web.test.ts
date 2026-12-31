@@ -473,10 +473,10 @@ describe("5. W-3 card", () => {
   it("no number on file and nothing released: says when a given W-2 keeps its number", async () => {
     const filing: typeof import("../../web/src/lib/w2-filing.js") = await load("w2-filing");
     const text =
-      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. That's fine if California never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.";
+      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. Some states require the number on the W-2. If California gave you one, add it under Config → Company → State tax account numbers before you file. If you don't have one, ask California whether you need it.";
     expect(filing.box15MissingIdText("CA")).toBe(text);
     expect(filing.box15MissingIdText("CA", true)).toBe(
-      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. W-2s you already gave out with the number on them stay as they are. That's fine if California never gave you one. If it did, add it under Config → Company → State tax account numbers before you file.",
+      "Your W-2s and W-3 show California in box 15 with no California account number, because we don't have one on file. W-2s you already gave out with the number on them stay as they are. Some states require the number on the W-2. If California gave you one, add it under Config → Company → State tax account numbers before you file. If you don't have one, ask California whether you need it.",
     );
   });
 

@@ -131,6 +131,7 @@ function personOf(l: Loaded, employeeId: number): AsFiledPerson {
     yearFiled: true,
     hasFiledRows: filed.revision.employeeIds.size > 0,
     inLatestRevision: row !== undefined,
+    onlyInEarlierRevision: filed.revision.onlyEarlier.has(employeeId),
     delivered: l.links.has(employeeId) || isDelivered(furnished),
     revisionsAgree: row !== undefined && own.every((r) => sameFiledFigures(r, row)),
     matchesNow: now === "matches",

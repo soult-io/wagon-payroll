@@ -9,10 +9,19 @@ import Button from "primevue/button";
 import { adminFilingsApi, type W2FiguresRow } from "../lib/api";
 import { notSentDocuments, SEE_WHAT_TO_DO, W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
 
-const props = defineProps<{ row: W2FiguresRow; year: number }>();
+const props = defineProps<{
+  row: W2FiguresRow;
+  place: "documents" | "name";
+  year: number;
+  /** PAY-317: said about Copy D while the W-2 as filed can be given. */
+  copyDHelp: string | null;
+}>();
 
-const documents = computed(() => notSentDocuments(props.row));
-const helpId = computed(() => `w2-not-sent-help-${props.row.employeeId}`);
+const documents = computed(() => {
+  const shown = notSentDocuments(props.row);
+  return props.copyDHelp && !shown.canPrint ? { ...shown, help: props.copyDHelp } : shown;
+});
+const helpId = computed(() => `w2-not-sent-help-${props.place}-${props.row.employeeId}`);
 
 function goToNote(): void {
   document.getElementById(W2_NOT_SENT_ID)?.focus();

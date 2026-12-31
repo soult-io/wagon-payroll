@@ -32,15 +32,16 @@ type Body = Pick<FiledEinContent, "title" | "subheading" | "items"> & {
   closing?: string;
 };
 
-/** Splits a text at its masks ("••••1234"). */
+/** Splits a text at its masks: "••••1234", or with fewer characters for a short number. */
 export function pieces(text: string): Piece[] {
   return text
-    .split(/(••••\S{4})/)
+    .split(/(••••[^\s,;.]{0,4})/)
     .filter((part) => part !== "")
     .map((part, i, all) => {
       if (!part.startsWith("••••")) return part;
       const before = all[i - 1] ?? "";
       const digits = [...part.slice(4)].join(" ");
+      if (digits === "") return { mask: part, spoken: "on file" };
       return { mask: part, spoken: before.endsWith("end in ") ? digits : `ending in ${digits}` };
     });
 }

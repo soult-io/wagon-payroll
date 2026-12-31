@@ -166,7 +166,7 @@ export function registerAdminFilingRoutes(app: FastifyInstance, deps: Deps): voi
     const id = intParam((req.params as { id: string }).id);
     if (!id) return reply.code(400).send({ error: "invalid_id" });
     try {
-      return await getFilingDetail(db, id);
+      return { ...(await getFilingDetail(db, id)), timeZone: config.appTz };
     } catch (err) {
       return serviceError(err, reply);
     }

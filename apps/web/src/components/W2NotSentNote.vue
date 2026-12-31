@@ -5,10 +5,24 @@
  * the same as in the email. The rows of these employees link to the heading.
  */
 import Message from "primevue/message";
-import type { W2NotSentNote } from "@payroll/shared";
+import type { AsFiledEntry, W2NotSentNote } from "@payroll/shared";
+import type { W2NotSentRow } from "../lib/api";
+import type { AsFiledActions, AsFiledPlace } from "../lib/w2-as-filed-rows";
 import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
+import W2AsFiledActions from "./W2AsFiledActions.vue";
 
-defineProps<{ note: W2NotSentNote }>();
+const props = defineProps<{
+  note: W2NotSentNote<W2NotSentRow>;
+  /** PAY-317: the buttons by employee; shown here for those without a row in the list. */
+  actions: ReadonlyMap<number, AsFiledActions>;
+  year: number;
+}>();
+const emit = defineEmits<{
+  open: [kind: "print" | "given", entry: AsFiledEntry, place: AsFiledPlace];
+}>();
+
+const withoutRow = (employees: readonly W2NotSentRow[]): AsFiledActions[] =>
+  employees.flatMap((e) => (e.noW2Now ? (props.actions.get(e.employeeId) ?? []) : []));
 </script>
 
 <template>
@@ -25,12 +39,21 @@ defineProps<{ note: W2NotSentNote }>();
     <p v-if="note.names"><strong>{{ note.names }}</strong></p>
     <p>{{ note.when }} {{ note.paper }}</p>
     <p>{{ note.record }}</p>
-    <template v-for="block in note.blocks" :key="block.steps[0]">
+    <template v-for="block in note.blocks" :key="block.employees[0]?.employeeId">
       <h4 v-if="block.heading">{{ block.heading }}</h4>
       <p v-for="text in block.why" :key="text">{{ text }}</p>
-      <ol>
+      <ol v-if="block.steps.length">
         <li v-for="step in block.steps" :key="step">{{ step }}</li>
       </ol>
+      <W2AsFiledActions
+        v-for="p in withoutRow(block.employees)"
+        :key="p.entry.employeeId"
+        class="person"
+        :actions="p"
+        place="top"
+        :year="year"
+        @open="(...task) => emit('open', ...task)"
+      />
     </template>
     <h4>{{ note.wrong.heading }}</h4>
     <ul>
@@ -58,6 +81,9 @@ defineProps<{ note: W2NotSentNote }>();
 .w2-not-sent ul {
   margin: 0 0 0.75rem;
   padding-left: 1.5rem;
+}
+.person {
+  margin-bottom: 1rem;
 }
 .w2-not-sent li + li {
   margin-top: 0.5rem;

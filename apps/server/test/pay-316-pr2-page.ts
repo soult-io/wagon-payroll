@@ -5,7 +5,8 @@
  * The web app has no test runner and there is no DOM library. So Vite loads the
  * real page with all its own components and libs, Vue renders it into a small
  * tree of plain objects, and only four things are replaced: the PrimeVue
- * components (plain elements with the same props and slots), the router, toasts
+ * components (plain elements with the same props and slots; since PAY-317 also
+ * radio buttons, checkboxes and date fields), the router, toasts
  * and confirmations (recorded), and `fetch` (a function of the test). What a
  * test reads is what the page shows. Layout, colours and sizes are not covered.
  */
@@ -29,18 +30,55 @@ export class El {
   children: El[] = [];
   parent: El | null = null;
   style: Record<string, unknown> = {};
+  /** Of a radio button or checkbox. */
+  checked = false;
+  private readonly listeners: Record<string, ((e: unknown) => unknown)[]> = {};
   constructor(
     /** Lower-case tag; "#text" and "#comment" for the others. */
     readonly tag: string,
     public value = "",
     private readonly onFocus: (el: El) => void = () => {},
   ) {}
-  addEventListener(): void {}
-  removeEventListener(): void {}
+  addEventListener(type: string, listener: (e: unknown) => unknown): void {
+    this.listeners[type] = [...(this.listeners[type] ?? []), listener];
+  }
+  removeEventListener(type: string, listener: (e: unknown) => unknown): void {
+    this.listeners[type] = (this.listeners[type] ?? []).filter((l) => l !== listener);
+  }
+  /** What the page does on an event of this element. */
+  handlers(type: string): ((e: unknown) => unknown)[] {
+    const prop = this.props[`on${type[0]?.toUpperCase()}${type.slice(1)}`];
+    return [
+      ...([prop ?? []].flat() as ((e: unknown) => unknown)[]),
+      ...(this.listeners[type] ?? []),
+    ];
+  }
+  getRootNode(): null {
+    return null;
+  }
+  /** As a browser's element: Vue doesn't wrap it when a page keeps it in a ref. */
+  get [Symbol.toStringTag](): string {
+    return "Element";
+  }
   focus(): void {
     this.onFocus(this);
   }
   scrollIntoView(): void {}
+  /** As in a browser: nothing is drawn of an element that is hidden, or is inside a hidden one. */
+  getClientRects(): object[] {
+    for (let e: El | null = this; e; e = e.parent) if (e.style.display === "none") return [];
+    return [{}];
+  }
+}
+
+/** The element with this id, also a hidden one, as `document` finds it. */
+function anyById(el: El, id: string): El | null {
+  if (el.props.id === id) return el;
+  for (const c of el.children) {
+    const found = anyById(c, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 /** Every element under `el`, itself first, in page order; nothing inside a hidden one. */
@@ -78,7 +116,7 @@ interface Slots {
 
 /** The PrimeVue components as plain elements; one not listed shows its slots. */
 function primeVue(vue: Vue): Record<string, unknown> {
-  const { h, Comment, Fragment } = vue;
+  const { h, Comment, Fragment, getCurrentInstance, nextTick, onMounted, watch } = vue;
   const define = (
     props: string[],
     render: (p: Record<string, unknown>, slots: Slots) => unknown,
@@ -96,33 +134,143 @@ function primeVue(vue: Vue): Record<string, unknown> {
       return n.type === Comment ? [] : [n];
     });
   const field = define(["modelValue", "invalid"], () => h("input"), ["update:modelValue"]);
+  /** The attributes that `pt` puts on one part of a component. */
+  const part = (p: Record<string, unknown>, ...names: string[]): Record<string, unknown> => {
+    let at = p.pt as Record<string, unknown> | undefined;
+    for (const name of names) at = at?.[name] as Record<string, unknown> | undefined;
+    return at ?? {};
+  };
+  type Emit = (event: string, value?: unknown) => void;
+  type Context = { emit: Emit; slots: Slots; attrs: Record<string, unknown> };
+  /** A radio button or checkbox; `value` is what it gives when it is selected. */
+  const choice = (type: "radio" | "checkbox") => ({
+    props: ["modelValue", "value", "binary", "inputId", "name", "disabled", "invalid", "pt"],
+    emits: ["update:modelValue", "change"],
+    setup: (p: Record<string, unknown>, { emit }: Context) => {
+      const on = () => (type === "radio" ? p.modelValue === p.value : p.modelValue === true);
+      return () =>
+        h("input", {
+          type,
+          id: p.inputId,
+          name: p.name,
+          checked: on(),
+          disabled: p.disabled,
+          onChange: () => emit("update:modelValue", type === "radio" ? p.value : !on()),
+          ...part(p, "input"),
+        });
+    },
+  });
+  const isoDay = (d: unknown): string =>
+    d instanceof Date
+      ? [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+          .map((n) => String(n).padStart(2, "0"))
+          .join("-")
+      : "";
+  /** As PrimeVue 4.5: a typed day outside minDate and maxDate, or no day, doesn't reach the model. */
+  const datePicker = {
+    inheritAttrs: false,
+    props: ["modelValue", "inputId", "minDate", "maxDate", "disabled", "invalid", "pt"],
+    emits: ["update:modelValue", "input", "blur"],
+    setup: (p: Record<string, unknown>, { emit, attrs }: Context) => {
+      type Typed = { target: { value: string } };
+      const onInput = (e: Typed) => {
+        const typed = e.target.value.trim();
+        const day = new Date(`${typed}T00:00:00`);
+        const [min, max] = [isoDay(p.minDate), isoDay(p.maxDate)];
+        if (typed === "") emit("update:modelValue", null);
+        else if (isoDay(day) === typed && typed >= min && (max === "" || typed <= max))
+          emit("update:modelValue", day);
+        emit("input", e);
+      };
+      const onBlur = (e: Typed) => {
+        emit("blur", { originalEvent: e, value: e.target.value });
+        e.target.value = isoDay(p.modelValue);
+      };
+      const own = { id: p.inputId, disabled: p.disabled, onInput, onBlur };
+      return () => h("span", attrs, [h("input", { ...own, ...part(p, "pcInputText", "root") })]);
+    },
+  };
+  const dialog = {
+    props: ["visible", "header", "closable", "closeOnEscape", "pt"],
+    emits: ["update:visible", "show", "hide", "after-hide"],
+    setup: (p: Record<string, unknown>, { emit, slots }: Context) => {
+      const self = getCurrentInstance();
+      const opened = async () => {
+        await nextTick();
+        const root = self?.proxy?.$el as unknown as El;
+        all(root, (e) => "autofocus" in e.props && e.props.autofocus !== false)[0]?.focus();
+        emit("show");
+      };
+      onMounted(() => (p.visible ? opened() : undefined));
+      watch(
+        () => p.visible,
+        async (visible) => {
+          if (visible) return opened();
+          await nextTick();
+          emit("hide");
+          emit("after-hide");
+        },
+      );
+      return () =>
+        p.visible
+          ? h(
+              "div",
+              {
+                role: "dialog",
+                "aria-label": p.header,
+                closable: p.closable ?? true,
+                closeOnEscape: p.closeOnEscape ?? true,
+                /** Escape or the close icon. */
+                onDismiss: () => emit("update:visible", false),
+                ...part(p, "root"),
+              },
+              [
+                (slots.header?.() ?? p.header) as never,
+                slots.default?.(),
+                slots.footer?.(),
+              ] as never,
+            )
+          : null;
+    },
+  };
   return {
     column: Column,
-    button: define(["label", "icon", "severity", "text", "size", "loading", "outlined"], (p, s) =>
-      h("button", { severity: p.severity }, [p.label as string, s.default?.() as never]),
+    button: define(
+      ["label", "icon", "severity", "text", "size", "loading", "outlined", "disabled", "as"],
+      (p, s) =>
+        h(
+          (p.as as string) ?? "button",
+          {
+            severity: p.severity,
+            outlined: p.outlined,
+            icon: p.icon,
+            disabled: p.loading || p.disabled,
+          },
+          [p.label as string, s.default?.() as never],
+        ),
     ),
+    radiobutton: choice("radio"),
+    checkbox: choice("checkbox"),
+    datepicker: datePicker,
     tag: define(["value", "icon", "severity"], (p, s) =>
       h("span", { tag: true, severity: p.severity }, [p.value as string, s.default?.() as never]),
     ),
-    message: define(["severity", "closable"], (p, s) =>
-      h("div", { severity: p.severity, closable: p.closable }, s.default?.() as never),
+    message: define(["severity", "closable", "pt"], (p, s) =>
+      h(
+        "div",
+        { severity: p.severity, closable: p.closable, ...part(p, "root") },
+        s.default?.() as never,
+      ),
     ),
-    dialog: define(["visible", "header"], (p, s) =>
-      p.visible
-        ? h("div", { role: "dialog" }, [
-            (s.header?.() ?? p.header) as never,
-            s.default?.() as never,
-            s.footer?.() as never,
-          ])
-        : null,
-    ),
+    dialog,
     skeleton: define([], () => h("div", { skeleton: true })),
     inputtext: {
       ...field,
       setup: (p: Record<string, unknown>, c: { emit: (e: string, v: string) => void }) => () =>
         h("input", {
           value: p.modelValue,
-          onInput: (v: string) => c.emit("update:modelValue", v),
+          onInput: (v: string | { target: { value: string } }) =>
+            c.emit("update:modelValue", typeof v === "string" ? v : v.target.value),
         }),
     },
     confirmdialog: define(["group"], () => null),
@@ -260,6 +408,10 @@ export interface Page {
   /** Select a button or link, and wait until the page has settled. */
   press(el: El | undefined): Promise<void>;
   type(el: El | undefined, value: string): Promise<void>;
+  /** Send an event to an element, as the browser does; nothing is waited for. */
+  fire(el: El, type: string): void;
+  /** Draw what is new, also while a request has no answer yet. */
+  draw(): Promise<void>;
   settle(): Promise<void>;
 }
 
@@ -308,7 +460,7 @@ export async function openPages(): Promise<Pages> {
       }
     });
     vi.stubGlobal("document", {
-      getElementById: (id: string) => byId(root, id) ?? null,
+      getElementById: (id: string) => anyById(root, id),
       querySelector: (q: string) => (q.startsWith("#") ? (byId(root, q.slice(1)) ?? null) : null),
       get activeElement() {
         return focused;
@@ -327,6 +479,7 @@ export async function openPages(): Promise<Pages> {
       },
       setElementText: (el, value) => {
         el.children = value === "" ? [] : [make("#text", value)];
+        for (const child of el.children) child.parent = el;
       },
       insert: (el, parent, anchor) => {
         remove(el);
@@ -338,6 +491,8 @@ export async function openPages(): Promise<Pages> {
       parentNode: (el) => el.parent,
       nextSibling: (el) => el.parent?.children[el.parent.children.indexOf(el) + 1] ?? null,
       patchProp: (el, key, _prev, next) => {
+        if (el.tag === "input" && key === "value") el.value = String(next ?? "");
+        if (key === "checked") el.checked = next === true;
         if (next === null || next === undefined) delete el.props[key];
         else el.props[key] = next;
       },
@@ -346,6 +501,19 @@ export async function openPages(): Promise<Pages> {
     const app = createApp((await loader.load(file)) as never);
     app.config.errorHandler = (err) => problems.push(err);
     app.config.warnHandler = () => {};
+    const event = (el: El) => ({
+      preventDefault() {},
+      stopPropagation() {},
+      currentTarget: el,
+      target: el,
+    });
+    async function draw(): Promise<void> {
+      for (let i = 0; i < 3; i++) {
+        await new Promise((done) => setImmediate(done));
+        await vue.nextTick();
+      }
+      if (problems.length > 0) throw problems[0];
+    }
     async function settle(): Promise<void> {
       // Quiet for a few rounds of the event loop: no request open, nothing left to draw.
       for (let quiet = 0; quiet < 3; quiet = open > 0 ? 0 : quiet + 1) {
@@ -366,6 +534,11 @@ export async function openPages(): Promise<Pages> {
       confirms,
       focused: () => focused,
       settle,
+      draw,
+      fire: (el, type) => {
+        if (el.props.disabled) throw new Error(`"${text(el)}" is disabled`);
+        for (const f of el.handlers(type)) f(event(el));
+      },
       type: async (el, value) => {
         const input = el?.props.onInput as ((v: string) => void) | undefined;
         if (!input) throw new Error("there is no field to type in");
@@ -374,10 +547,10 @@ export async function openPages(): Promise<Pages> {
       },
       press: async (el) => {
         if (el === undefined) throw new Error("there is nothing to select");
-        const event = { preventDefault() {}, stopPropagation() {}, currentTarget: el, target: el };
-        const click = [el.props.onClick ?? []].flat() as ((e: unknown) => unknown)[];
+        if (el.props.disabled) throw new Error(`"${text(el)}" is disabled`);
+        const click = el.handlers("click");
         if (click.length === 0) throw new Error(`"${text(el)}" does nothing when selected`);
-        await Promise.all(click.map((f) => f(event)));
+        await Promise.all(click.map((f) => f(event(el))));
         await settle();
       },
     };

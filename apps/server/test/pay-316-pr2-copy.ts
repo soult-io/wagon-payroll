@@ -5,10 +5,29 @@
  * Source: pay-316-copy.md, with the later rulings of pay-316-filed-w2-not-sent.md
  * on top (T, U, X, Y, Z, F-1 to F-7, then G-1 to G-6; the last one wins). The strings a reviewer or a
  * fact check may still change are all in PENDING, and only there.
+ * PAY-317 (pay-317-m1-ux.md, section 5) replaced some of them: its strings come
+ * from pay-317-page-copy.ts.
  * Published method: 2026 General Instructions for Forms W-2 and W-3,
  * https://www.irs.gov/pub/irs-pdf/iw2w3.pdf. The W-2 for 2026 is due February 1,
  * 2027 (January 31 is a Sunday).
  */
+
+import {
+  type Code,
+  onlySupport,
+  printSteps,
+  refusal,
+  T1,
+  T5,
+  T10,
+  T86,
+  T87,
+  T88,
+  T89,
+  T90,
+  T91,
+  T93,
+} from "./pay-317-page-copy.js";
 
 export type Reason = "not_in_filing" | "ein_not_recorded" | "differs";
 export type Phase = "before" | "on" | "late";
@@ -16,6 +35,8 @@ export interface Who {
   name: string;
   reason: Reason;
   noW2Now?: boolean;
+  /** PAY-317: "print": the W-2 can be printed as it was filed; a code: why not. */
+  asFiled?: "print" | Code;
 }
 /** Everybody a page or an email names, sorted by name, and what the server says about Recompute. */
 export interface Situation {
@@ -55,7 +76,8 @@ export const PENDING = {
     one: `Was the name, SSN, EIN, an amount, or a code or checkbox wrong on the one you sent? Still give it to them. ${W2C} See below.`,
     several: `Was a name, SSN, EIN, amount, code or checkbox wrong on one you sent? Still give it to the employee. ${W2C} See below.`,
   },
-  PAPER_D: `This W-2 may not match the one you filed. Compare it with what you sent to Social Security (SSA). If it's different, don't give it out. Give them the copies with the amounts and EIN you sent. ${W2C_NOT_HERE} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
+  /** On paper, and the W-2 can be printed as it was filed (T88). */
+  PAPER_D: `${T88} ${W2C_NOT_HERE} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets.`,
   /** G-5. */
   F5_NOT_SAFE: (one: boolean) =>
     `Don't use Recompute worksheet, even to add them to our record of the filing. It could replace what we recorded as filed, also for other employees, with figures you didn't file. Once SSA has a W-2 for ${one ? "them" : "each of them"}, contact support.`,
@@ -63,15 +85,14 @@ export const PENDING = {
     `Was a name, SSN, EIN, amount, code or checkbox wrong on a W-2 you sent? Still give it to the employee ${p === "late" ? "now" : "on time"}. They also need a Form W-2c (a corrected W-2), which this app doesn't make. The W-2/W-3 page tells you what to do, also about your state.`,
   HM: (p: Phase) => {
     const by = { before: `by ${DUE}`, on: "today", late: "now" }[p];
-    return `If the W-2 here is still on hold or doesn't match what you sent, don't print it. Give the employee the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA ${by}. ${W2C_NOT_HERE} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`;
+    return `${T91(by)} ${W2C_NOT_HERE} Send it to SSA too, with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. A wrong EIN needs two sets of both forms. What you sent to your state or local tax offices may be wrong too. Check it, and ask each office how to correct it. If you're not sure, ask a tax professional.`;
   },
   W_H: "If a name, SSN, EIN, amount, code or checkbox was wrong on a W-2 you sent",
   W2: "Wrong name, SSN, amount, code or checkbox: send SSA the Form W-2c with a Form W-3c, unless only the state or local boxes (15 to 20) were wrong. If you create it on SSA's website, SSA makes the Form W-3c for you. Wrong EIN: SSA needs two sets of Forms W-2c and W-3c. Give the employee both W-2cs, and check box 15 too.",
 
   EIN_ONLINE:
     "We didn't record which EIN you filed with, so for now we won't email W-2s to employees whose Delivery shows electronic. If you sent SSA a W-2 for them, don't print theirs from this app. Give them the employee copies of what you sent, as described below. If you didn't send one, follow the steps for that below.",
-  BLOCKED_END:
-    "A hold doesn't change the due date. If an employee on hold doesn't have their W-2 yet and you sent SSA one, give them the employee copies (B, C and 2) with the same amounts and EIN you sent.",
+  BLOCKED_END: `A hold doesn't change the due date. ${T90}`,
   EIN_CLEARS: (p: Phase) => {
     const compare =
       "compare the W-2 here with your own copy of what you sent to Social Security (SSA). If they match, print it and";
@@ -85,7 +106,7 @@ export const PENDING = {
   EIN_NOTICE:
     "Employees with a login whose Delivery shows paper get a notice that a paper W-2 is coming.",
   EIN_LATE_NAMES: (names: string) =>
-    `${names} should already have a W-2. A W-2 on hold can't be printed, so fix the hold today. If their Delivery shows paper and the W-2 then matches what you sent, print it and give it to them.`,
+    `${names} should already have a W-2. ${T93} If their Delivery shows paper and the W-2 then matches what you sent, print it and give it to them.`,
 
   HOLD_TAG: "Saved W-2 unreadable",
   HOLD_TEXT: (name: string) =>
@@ -103,10 +124,26 @@ export const join = (names: readonly string[]): string =>
 type Where = "page" | "email";
 const STATES = "Some states set an earlier date, especially for someone who has left.";
 
-/** Not in the filing first; the EIN covers the whole year, so there are two blocks at most. */
-const ORDER: readonly Reason[] = ["not_in_filing", "ein_not_recorded", "differs"];
+/** Not in the filing first; those whose W-2 can be printed as filed before those whose W-2 can't. */
+const BLOCKS: readonly ((p: Who) => boolean)[] = [
+  (p) => p.reason === "not_in_filing",
+  (p) => p.reason === "ein_not_recorded",
+  (p) => p.reason === "differs" && p.asFiled === "print",
+  (p) => p.reason === "differs" && p.asFiled !== "print" && !onlySupport(p.asFiled),
+  (p) => p.reason === "differs" && onlySupport(p.asFiled),
+];
+/** P5: the block of those who get the reason and its next step only. */
+const forSupport = (block: readonly Who[]): boolean =>
+  block[0]?.reason === "differs" && onlySupport(block[0].asFiled);
 export const blocksOf = ({ people }: Situation): Who[][] =>
-  ORDER.map((r) => people.filter((p) => p.reason === r)).filter((b) => b.length > 0);
+  BLOCKS.map((is) => people.filter(is)).filter((b) => b.length > 0);
+/** Why each of them can't be printed as filed. */
+const refusals = (block: readonly Who[]): string[] =>
+  block.flatMap((p) =>
+    p.reason !== "differs" || p.asFiled === undefined || p.asFiled === "print"
+      ? []
+      : [refusal(p.asFiled, p.name)],
+  );
 
 /** WHY of a block whose people have a W-2 here, for one and for several. */
 function whyTexts(here: string): Record<Reason, [string, string]> {
@@ -128,6 +165,7 @@ function whyTexts(here: string): Record<Reason, [string, string]> {
 }
 
 function why(block: readonly Who[], where: Where): string[] {
+  if (forSupport(block)) return [];
   const one = block.length === 1;
   const lost = block.filter((p) => p.noW2Now);
   const list = where === "page" ? "in the list below" : "on the W-2/W-3 page";
@@ -164,6 +202,15 @@ function stepsD(block: readonly Who[], page: boolean): string[] {
     ...(page ? [PENDING.D3[one ? "one" : "several"]] : []),
   ];
 }
+/** PAY-317: T82 to T85, and D3 last on the page. */
+function stepsPrint(block: readonly Who[], where: Where): string[] {
+  const noRow = block.filter((p) => p.noW2Now);
+  const name = (p: Who) => p.name;
+  return [
+    ...printSteps(block.map(name), noRow.map(name), where),
+    ...(where === "page" ? [PENDING.D3[block.length === 1 ? "one" : "several"]] : []),
+  ];
+}
 /** F1 to F5. */
 function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): string[] {
   const nobody = one ? "If there isn't," : "For anyone who doesn't,";
@@ -185,10 +232,15 @@ function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): strin
       : PENDING.F5_NOT_SAFE(one),
   ];
 }
-const steps = (block: readonly Who[], phase: Phase, safe: boolean, where: Where): string[] =>
-  block[0]?.reason === "not_in_filing"
-    ? stepsF(block.length === 1, phase, safe, where === "page")
+function steps(block: readonly Who[], phase: Phase, safe: boolean, where: Where): string[] {
+  const [first] = block;
+  if (forSupport(block)) return [];
+  if (first?.reason === "not_in_filing")
+    return stepsF(block.length === 1, phase, safe, where === "page");
+  return first?.reason === "differs" && first.asFiled === "print"
+    ? stepsPrint(block, where)
     : stepsD(block, where === "page");
+}
 
 const record = (one: boolean): string =>
   one
@@ -218,8 +270,6 @@ export const wList = (phase: Phase): string[] => [
   "If only the state or local boxes (15 to 20) were wrong, don't send the Form W-2c to SSA. Give it to the employee, and ask each state or local tax office in those boxes whether it wants one too, and whether reports you sent it need correcting.",
   "This app doesn't make Form W-2c. If you're not sure, ask a tax professional.",
 ];
-const DONE =
-  "Already gave them a W-2? If it matches the one you filed, and the filed one was right, there's nothing more to do.";
 
 /** The parts of the page's note, in order. */
 export function note(s: Situation, phase: Phase) {
@@ -237,11 +287,15 @@ export function note(s: Situation, phase: Phase) {
     record: record(one),
     blocks: blocks.map((b) => ({
       heading: blocks.length > 1 ? join(b.map((p) => p.name)) : null,
-      why: why(b, "page"),
+      why: [...why(b, "page"), ...refusals(b)],
       steps: steps(b, phase, s.safe === true, "page"),
+      /** Under the steps: the print of somebody who isn't in the list. */
+      buttons: b
+        .filter((p) => p.noW2Now && p.reason === "differs" && p.asFiled === "print")
+        .map((p) => `${T10(p.name)} ${T5} ${T1}`),
     })),
     wList: wList(phase),
-    already: `${DONE} We can't record that here yet, so this note stays.`,
+    already: T86,
   };
 }
 /** Everything a reader sees in the note, in order. */
@@ -253,7 +307,12 @@ export function noteText(s: Situation, phase: Phase): string {
     n.when,
     n.paper,
     n.record,
-    ...n.blocks.flatMap((b) => [...(b.heading === null ? [] : [b.heading]), ...b.why, ...b.steps]),
+    ...n.blocks.flatMap((b) => [
+      ...(b.heading === null ? [] : [b.heading]),
+      ...b.why,
+      ...b.steps,
+      ...b.buttons,
+    ]),
     PENDING.W_H,
     ...n.wList,
     n.already,
@@ -282,12 +341,12 @@ export function emailParts(s: Situation, phase: Phase): string[] {
     ...blocks.flatMap((b) => [
       ...(blocks.length > 1 ? [join(b.map((p) => p.name))] : []),
       ...why(b, "email"),
+      ...refusals(b),
       ...steps(b, phase, s.safe === true, "email"),
     ]),
     PENDING.EW(phase),
-    ...(phase === "late"
-      ? [DONE, last]
-      : [`${DONE} We can't record that in the app yet, so you may get this email again.`]),
+    T87(phase),
+    ...(phase === "late" ? [last] : []),
     EMAIL_LINK,
   ];
 }
@@ -345,8 +404,7 @@ export const COMPARE =
   "We didn't record which EIN you filed with. Before you give this W-2 out, compare it with what you sent. If box b or any amount is different, don't give it out. Contact support.";
 export const REFUSED = {
   summary: "Could not mark the W-2 as given",
-  detail: (name: string) =>
-    `${name}'s 2026 W-2 here may not match the one you filed, so marking it could record the wrong figures. Reload the page and follow the note at the top.`,
+  detail: T89,
 };
 export const LOAD_ERROR =
   "We couldn't load the 2026 W-2 list. Reload the page to try again. Until it loads, this page can't show whether any W-2 is on hold or whether an employee still needs one from you.";
@@ -368,8 +426,13 @@ export const EMPLOYEE = {
 export const DANA = "Dana Reyes";
 export const LEE = "Lee Park";
 export const SAM = "Sam Ortiz";
+/** A W-2 that differs from the filing can be printed as it was filed (PAY-317). */
 export const who = (reason: Reason, ...names: string[]): Who[] =>
-  names.map((name) => ({ name, reason }));
+  names.map((name) => ({
+    name,
+    reason,
+    ...(reason === "differs" ? { asFiled: "print" as const } : {}),
+  }));
 export const lost = (reason: Reason, ...names: string[]): Who[] =>
   who(reason, ...names).map((w) => ({ ...w, noW2Now: true }));
 

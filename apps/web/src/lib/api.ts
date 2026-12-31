@@ -7,9 +7,14 @@
  * non-2xx so views can toast uniformly.
  */
 
+import { COPIES_AS_FILED, W2_AS_FILED_TEXT_VERSION } from "@payroll/shared";
 import type { SentAnswers } from "@payroll/shared";
 import type {
+  AsFiledDetails,
+  AsFiledEntry,
   FiledMismatch,
+  GivenAsFiledEntry,
+  GivenDiffersEntry,
   StateNumberGiven,
   W2IssueCode,
   W2NotSentEmployee,
@@ -1627,6 +1632,12 @@ export interface W2FiguresRow {
   filedMismatch?: FiledMismatch;
 }
 
+/** PAY-317 — what the owner confirmed about the W-2 before a print. */
+interface AsFiledPrintInput {
+  revision: number;
+  confirmed: string[];
+}
+
 /** PAY-316 — an employee of a filed year who isn't sent their W-2, because it doesn't match the filing. */
 export interface W2NotSentRow extends W2NotSentEmployee {
   employeeId: number;
@@ -1648,6 +1659,18 @@ export interface FormerEmployeeW2Access {
   signIn: "can_sign_in" | "locked" | "setting_up" | "no_sign_in";
   /** Company-local date the current W-2 was handed on paper, else null. */
   paperHandedOn: string | null;
+  /** PAY-317 — "Mark handed on paper" is open for them. */
+  canMarkPaper?: boolean;
+}
+
+/** PAY-208 ((j)(5)(ii)) — an employee whose "your W-2 is ready" email failed. */
+export interface UndeliveredNotice {
+  employeeId: number;
+  legalName: string;
+  /** ISO date. */
+  failedOn: string;
+  /** PAY-317 — their W-2 of now can be printed. */
+  canPrint?: boolean;
 }
 
 /** PAY-162 — one W-2 year on the employee's list; `ready` = downloadable now. */
@@ -1762,6 +1785,8 @@ export const adminFilingsApi = {
       /** PAY-304: filed W-2/W-3; nobody can tell which business name and address were on file then. */
       employerNotKnown?: true;
       employerAsFiled?: EmployerAsFiled;
+      /** The company's time zone (IANA name): its calendar day is "today". */
+      timeZone?: string;
     }>(`/api/admin/tax-filings/${id}`),
   markFiled: (
     id: number,
@@ -1826,7 +1851,7 @@ export const adminFilingsApi = {
       /** PAY-208 — the W-2 contact is complete (online W-2s can open). */
       contactReady: boolean;
       /** PAY-208 ((j)(5)(ii)) — consented notices of the year that bounced. */
-      undeliveredNotices: { employeeId: number; legalName: string; failedOn: string }[];
+      undeliveredNotices: UndeliveredNotice[];
       /** PAY-217 — former employees who can still get this W-2 online. */
       formerEmployeeAccess: FormerEmployeeW2Access[];
       /** PAY-222 part 2: W-2s with a blank or held number whose given copy shows it. */
@@ -1837,7 +1862,32 @@ export const adminFilingsApi = {
       notSent: W2NotSentRow[];
       /** PAY-316: "Recompute worksheet" would only add the employees who aren't in the filing. */
       recomputeSafe: boolean;
+      /** PAY-317: who may need the W-2 as it was filed; [] unless filed (2026+), like the next two. */
+      asFiled: AsFiledEntry[];
+      /** PAY-317: who was given it. */
+      givenAsFiled: GivenAsFiledEntry[];
+      /** PAY-317: who has a W-2 while the one here differs from the filing. */
+      givenDiffers: GivenDiffersEntry[];
     }>(`/api/admin/annual-forms/w2?year=${year}`),
+  // PAY-317 — the W-2 as it was filed: what would print, the print, its PDF, and that it was given
+  w2AsFiled: (employeeId: number, year: number) =>
+    get<AsFiledDetails>(`/api/admin/annual-forms/w2/${employeeId}/as-filed?year=${year}`),
+  w2AsFiledPrint: (employeeId: number, year: number, input: AsFiledPrintInput) =>
+    post<{ printId: number; corrected: boolean }>(
+      `/api/admin/annual-forms/w2/${employeeId}/as-filed/prints?year=${year}`,
+      { ...input, textVersion: W2_AS_FILED_TEXT_VERSION },
+    ),
+  w2AsFiledPdfUrl: (employeeId: number, year: number, printId: number) =>
+    `/api/admin/annual-forms/w2/${employeeId}/as-filed/print-packet?year=${year}&print=${printId}`,
+  w2AsFiledGiven: (
+    employeeId: number,
+    year: number,
+    input: { printId: number; handedOn: string },
+  ) =>
+    post<{ furnished: "paper"; corrected: boolean }>(
+      `/api/admin/annual-forms/w2/${employeeId}/as-filed/given-on-paper?year=${year}`,
+      { ...input, confirmed: [COPIES_AS_FILED], textVersion: W2_AS_FILED_TEXT_VERSION },
+    ),
   // PAY-222 part 2: send the year's W-2s held only for this state's account number, number blank
   w2ReleaseStateId: (year: number, state: string) =>
     post<W2ReleaseResult>(`/api/admin/annual-forms/w2/${year}/state-id-releases`, { state }),
