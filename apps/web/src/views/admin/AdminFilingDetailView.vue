@@ -17,11 +17,12 @@
  * records copy, the two-up and more-than-one-W-2 help, the Business Services
  * Online copy (E1/E2) and the state filing checklist. Display logic and copy
  * live in lib/w2-filing.ts.
+ *
+ * PAY-317: printing a filed year's W-2 as it was filed, and recording it as
+ * given: composables/useAsFiledW2s.ts and the W2AsFiled* components.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import {
-  daysUntil,
-  duePhase,
   hasFiledTexts,
   type FilingAsk,
   type SentAnswers,
@@ -50,7 +51,12 @@ import FiledEmployerNote from "../../components/FiledEmployerNote.vue";
 // biome-ignore lint/style/useImportType: the template renders <FilingQuestions>; a type-only import would leave it out without an error.
 import FilingQuestions from "../../components/FilingQuestions.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
-import W2NotSentDocuments from "../../components/W2NotSentDocuments.vue";
+import W2AsFiledActions from "../../components/W2AsFiledActions.vue";
+import W2AsFiledGivenDialog from "../../components/W2AsFiledGivenDialog.vue";
+import W2AsFiledPrintDialog from "../../components/W2AsFiledPrintDialog.vue";
+import W2Documents from "../../components/W2Documents.vue";
+import W2GivenCopy from "../../components/W2GivenCopy.vue";
+import W2NotInList from "../../components/W2NotInList.vue";
 import W2NotSentNote from "../../components/W2NotSentNote.vue";
 import {
   adminFilingsApi,
@@ -62,6 +68,7 @@ import {
   type FormerEmployeeW2Access,
   type TaxAdjustmentRow,
   type TaxFilingRow,
+  type UndeliveredNotice,
   type W2FiguresRow,
   type W2Issue,
   type W2NotSentRow,
@@ -83,6 +90,7 @@ import {
   WORKSHEET_941_FIELDS as F941,
   type WorksheetLine,
 } from "../../lib/worksheet-labels";
+import { useAsFiledW2s } from "../../composables/useAsFiledW2s";
 import { useDates } from "../../composables/useDates";
 import { useMoney } from "../../composables/useMoney";
 import { useConfirm } from "primevue/useconfirm";
@@ -95,7 +103,6 @@ import {
   mustWaitForAll,
   RECONCILIATION_POINTER_TEXT,
   markFiledRefusalText,
-  onlyCopyHeld,
   STALE_TOTALS_TEXT,
   yearIssueStatesText,
   w2BlockedText,
@@ -117,7 +124,6 @@ import {
   CHANGED_W2_TAG,
   CONTACT_SUPPORT_TEXT,
   changedW2Banner,
-  DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
   CHECK_BEFORE_GIVING_TAG,
@@ -130,6 +136,17 @@ import {
   printWarning,
   W2_NOT_AS_FILED,
 } from "../../lib/w2-not-sent-rows";
+import {
+  DIFFERENT_LEAD,
+  DIFFERENT_TAG,
+  DIFFERENT_W2C_TEXT,
+  FORMER_GIVE_FILED,
+  formerIntroText,
+  givenAsFiledText,
+  NEEDS_FILED_TAG,
+  printedAsFiledText,
+  undeliveredTexts,
+} from "../../lib/w2-as-filed-rows";
 import {
   blockedCorrectionText,
   EMPLOYER_CHECK_TAG,
@@ -144,9 +161,12 @@ import {
   box15MissingIdText,
   box15MissingKept,
   bsoMultiFormText,
+  contactMissingText,
   lineStates,
   markFiledLeadText,
   multiW2Text,
+  type PaperPrint,
+  paperDeliveryText,
   STATE_CHECK_INTRO,
   STATE_CHECK_WITHHELD,
   stateCheckText,
@@ -155,9 +175,7 @@ import {
   stateLineText,
   reconsentBannerText,
   twoUpHelpText,
-  undeliveredNoticesText,
   unrecordedPayText,
-  W2_CONTACT_MISSING_ADMIN_TEXT,
   W2_DOWNLOAD_STEP,
   W3_ON_HOLD_TEXT,
   W3_RECORDS_NOTE,
@@ -202,7 +220,7 @@ const w2ReconsentNeeded = ref(0);
 /** PAY-208 (A6): the W-2 contact is complete. */
 const w2ContactReady = ref(true);
 /** PAY-208 ((j)(5)(ii)): consented notices of this year that bounced. */
-const w2Undelivered = ref<{ employeeId: number; legalName: string; failedOn: string }[]>([]);
+const w2Undelivered = ref<UndeliveredNotice[]>([]);
 /** PAY-217: former employees who can still get this W-2 online ((j)(6)). */
 const w2Former = ref<FormerEmployeeW2Access[]>([]);
 /** PAY-316: not sent their W-2, because it doesn't match the filing. */
@@ -252,6 +270,8 @@ const attachments = ref<FilingAttachment[]>([]);
 const corrections = ref<FilingCorrection[]>([]);
 
 const filed = computed(() => filing.value?.status === "filed");
+/** PAY-316: filed, and a tax year from 2026. */
+const filedTexts = computed(() => hasFiledTexts(filing.value?.year ?? 0, filed.value));
 /** PAY-162: the year whose federal tax settings are missing (409 on load). */
 const missingConfigYear = ref<number | null>(null);
 /** Spec 24 (PAY-116) PR-4 round 4: a W-2 itself is on hold, and the W-3 with it. */
@@ -262,9 +282,7 @@ const anyW2Blocked = computed(
 );
 /** PAY-316: in a filed year the banner is about giving W-2s out, so any hold counts. */
 const showBlockedBanner = computed(
-  () =>
-    anyW2Blocked.value ||
-    (hasFiledTexts(filing.value?.year ?? 0, filed.value) && w2Rows.value.some((r) => r.blocked)),
+  () => anyW2Blocked.value || (filedTexts.value && w2Rows.value.some((r) => r.blocked)),
 );
 /** Round 4: the year's block issues (a state's W-2 tax vs its issued pay runs). */
 const yearBlockIssues = computed(() => w2YearIssues.value.filter((i) => i.severity === "block"));
@@ -364,6 +382,25 @@ function applyW2List(list: Awaited<ReturnType<typeof adminFilingsApi.w2List>>): 
   einNotRecorded.value = list.einNotRecorded ?? false;
   w2NotSent.value = list.notSent ?? [];
   recomputeSafe.value = list.recomputeSafe ?? false;
+  asFiled.apply(list);
+}
+
+/** PAY-317: after a print, or once one was recorded as given. */
+async function reloadW2List(): Promise<void> {
+  const year = filing.value?.year;
+  if (year === undefined) return;
+  try {
+    applyW2List(await adminFilingsApi.w2List(year));
+    w2LoadError.value = false;
+  } catch {
+    w2LoadError.value = true;
+    clearFiledW2s();
+  }
+}
+/** Nothing is known about them without the list. */
+function clearFiledW2s(): void {
+  w2NotSent.value = [];
+  asFiled.apply(null);
 }
 
 /** Round 4: the row has a state line in a state whose year-level tax check holds the W-3. */
@@ -398,14 +435,13 @@ const employerFiledNote = computed(() => {
 const w2EmployerNote = computed(() => employerNote(w2Rows.value, filed.value));
 /** PAY-316: the note under the "Filed" message; null when it names nobody. */
 const notSentNote = computed(() => {
-  const f = filing.value;
-  if (!f || !filed.value || w2NotSent.value.length === 0) return null;
-  const { year, dueDate } = f;
+  if (!filing.value || !filed.value || w2NotSent.value.length === 0) return null;
+  const { year, dueDate, phase } = asFiled.due.value;
   return w2NotSentNote({
-    employees: w2NotSent.value,
+    employees: asFiled.notSentEmployees.value,
     year,
     dueDate,
-    phase: duePhase(daysUntil(dueDate, toIso(new Date()) ?? dueDate)),
+    phase,
     recomputeSafe: recomputeSafe.value,
   });
 });
@@ -415,23 +451,51 @@ const isNotSent = (row: Pick<W2FiguresRow, "employeeId">): boolean =>
   notSentIds.value.has(row.employeeId);
 /** The rows that the banners about changed and corrected W-2s are for. */
 const otherRows = computed(() => w2Rows.value.filter((r) => !isNotSent(r)));
+const asFiled = useAsFiledW2s({
+  filing,
+  rows: w2Rows,
+  notSent: w2NotSent,
+  undelivered: w2Undelivered,
+  isForSupport,
+  reload: reloadW2List,
+});
+const { task: asFiledTask, due: asFiledDue, notInList, anyDiffering } = asFiled;
+/** The page's part of a row, for the W-2 as filed (PAY-317). */
+const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
+const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
+/**
+ * The print packet and "Mark given on paper" of the W-2 of now. Not when it
+ * differs from the filing, unless a correction of the business name or address
+ * is owed: that one has the filed figures.
+ */
+const canPrintNow = (row: W2FiguresRow): boolean =>
+  !givenOf(row) &&
+  (row.filedMismatch !== "differs" ||
+    (row.employerCorrectionOwed === true && row.correctionToFurnish));
 /** The warning above a W-2's buttons, as paragraphs; [] when it has none. */
 function warningOf(row: W2FiguresRow): string[] {
-  const year = filing.value?.year ?? 0;
-  return isForSupport(row) ? [] : printWarning(row, { year, einNotRecorded: einNotRecorded.value });
+  if (isForSupport(row) || givenOf(row)) return [];
+  const actions = actionsOf(row);
+  const refused = actions && !actions.canPrint ? "refused" : "unknown";
+  return printWarning(row, {
+    year: filing.value?.year ?? 0,
+    einNotRecorded: einNotRecorded.value,
+    asFiled: actions?.canPrint ? "print" : refused,
+  });
 }
-/** The warnings are long for a table cell. */
+/** The texts are long for a table cell. */
 const documentsWidth = computed(() =>
-  otherRows.value.some((r) => !r.blocked && warningOf(r).length > 0) ? "min(24rem, 75vw)" : "11rem",
+  asFiled.actions.value.size > 0 ||
+  asFiled.given.value.size > 0 ||
+  otherRows.value.some((r) => !r.blocked && warningOf(r).length > 0)
+    ? "min(24rem, 75vw)"
+    : "11rem",
 );
-/** The ids of what a screen reader says with a W-2's print button. */
-function printHelpIds(row: W2FiguresRow): string | undefined {
-  const ids = [
-    ...(warningOf(row).length > 0 ? [`w2-compare-${row.employeeId}`] : []),
-    ...(row.employerNotKnown ? [`w2-employer-${row.employeeId}`] : []),
-  ];
-  return ids.length > 0 ? ids.join(" ") : undefined;
-}
+/** In a filed year, the button next to a name says which W-2 to print. */
+const paperPrint = computed<PaperPrint>(() => {
+  if (!filedTexts.value) return "packet";
+  return waitAll.value ? "wait" : "as_filed";
+});
 /** PAY-304: this W-2 changed, but a new copy could show another EIN, or other details, than the one sent. */
 function isForSupport(
   row: Pick<
@@ -449,7 +513,7 @@ const supportIds = computed(
 );
 /** PAY-206: still owed the corrected copy on paper. */
 const isOwedOnPaper = (r: W2FiguresRow): boolean =>
-  r.correctionToFurnish && !r.consented && !isForSupport(r);
+  r.correctionToFurnish && !r.consented && !isForSupport(r) && canPrintNow(r);
 const paperCorrectionRows = computed(() => w2Rows.value.filter(isOwedOnPaper));
 /** PAY-304: some of them for the business name or address, in a filed year. */
 const filedCorrectionOwed = computed(() =>
@@ -497,6 +561,10 @@ const paperCorrectionWarning = computed(() => {
  * A backfilled row (furnished before this record existed) is "Not recorded".
  */
 function furnishedText(row: W2FiguresRow): string {
+  const givenAsFiled = asFiled.givenAsFiled.value.get(row.employeeId);
+  if (givenAsFiled) return givenAsFiledText(date(givenAsFiled.on));
+  const print = actionsOf(row)?.entry.print;
+  if (print) return printedAsFiledText(date(print.on));
   if (isNotSent(row)) return notSentStatus(row.furnished, date(row.furnishedOn));
   const on = row.furnishedOn ? ` ${date(row.furnishedOn)}` : "";
   if (row.furnished === "online") return `Online since${on}`;
@@ -595,7 +663,7 @@ async function load() {
   stateNumberGiven.value = [];
   w2LoadError.value = false;
   w2FormAvailable.value = true;
-  w2NotSent.value = [];
+  clearFiledW2s();
   try {
     const res = await adminFilingsApi.detail(filingId);
     filing.value = res.filing;
@@ -1160,6 +1228,20 @@ onMounted(async () => {
       :content="filedEin"
       @hidden="onFiledEinHidden"
     />
+    <W2AsFiledPrintDialog
+      v-if="asFiledTask?.kind === 'print'"
+      :entry="asFiledTask.entry"
+      :due="asFiledDue"
+      @closed="asFiled.onClosed"
+    />
+    <W2AsFiledGivenDialog
+      v-else-if="asFiledTask?.entry.print"
+      :entry="asFiledTask.entry"
+      :print="asFiledTask.entry.print"
+      :year="asFiledDue.year"
+      :has-row="asFiledTask.hasRow"
+      @closed="asFiled.onClosed"
+    />
     <Skeleton v-if="loading" height="16rem" />
     <template v-else-if="missingConfigYear !== null">
       <PageHeader :title="`Forms W-2/W-3 — ${missingConfigYear}`">
@@ -1221,7 +1303,19 @@ onMounted(async () => {
           The worksheet is frozen.
         </Message>
       </div>
-      <W2NotSentNote v-if="notSentNote" :note="notSentNote" />
+      <W2NotSentNote
+        v-if="notSentNote"
+        :note="notSentNote"
+        :actions="asFiled.actions.value"
+        :year="filing.year"
+        @open="asFiled.open"
+      />
+      <W2NotInList
+        v-if="notInList.length"
+        :people="notInList"
+        :due="asFiledDue"
+        @open="asFiled.open"
+      />
 
       <section v-if="corrections.length" class="card table-scroll stack">
         <h3 style="margin: 0">Worksheet corrections</h3>
@@ -1400,16 +1494,16 @@ onMounted(async () => {
           :closable="false"
           data-testid="w2-contact-missing"
         >
-          {{ W2_CONTACT_MISSING_ADMIN_TEXT }}
+          {{ contactMissingText(paperPrint) }}
         </Message>
         <!-- PAY-208 (S8): reconsentNeeded employees agreed to earlier terms. -->
         <Message
-          v-if="!w2LoadError && reconsentBannerText(w2ReconsentNeeded, filing.year)"
+          v-if="!w2LoadError && reconsentBannerText(w2ReconsentNeeded, filing.year, paperPrint)"
           severity="warn"
           :closable="false"
           data-testid="w2-reconsent-banner"
         >
-          {{ reconsentBannerText(w2ReconsentNeeded, filing.year) }}
+          {{ reconsentBannerText(w2ReconsentNeeded, filing.year, paperPrint) }}
         </Message>
         <!-- PAY-208 ((j)(5)(ii)): undeliveredNotices — the W-2 email bounced. -->
         <Message
@@ -1418,7 +1512,13 @@ onMounted(async () => {
           :closable="false"
           data-testid="w2-undelivered-notices"
         >
-          {{ undeliveredNoticesText(w2Undelivered.map((u) => `${u.legalName} (email failed ${longDate(u.failedOn)})`), filing.year) }}
+          <p
+            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts })"
+            :key="text"
+            class="undelivered"
+          >
+            {{ text }}
+          </p>
         </Message>
 
         <!-- PAY-217 step (b): former employees who can still get this W-2 online. -->
@@ -1428,12 +1528,7 @@ onMounted(async () => {
           data-testid="w2-former-access"
         >
           <h4 style="margin: 0">Former employees who can still get this W-2 online</h4>
-          <p class="muted small" style="margin: 0">
-            These people no longer work here. A W-2 you gave them online must stay online through
-            the date shown, so they can still sign in to download it. If someone shows Locked out,
-            unlock them under Settings → Users. If someone can't sign in, give them a paper copy and
-            select Mark handed on paper.
-          </p>
+          <p class="muted small" style="margin: 0">{{ formerIntroText(filedTexts) }}</p>
           <div class="former-list" role="list">
             <div v-for="row in w2Former" :key="row.employeeId" class="former-row" role="listitem">
               <div class="former-cell">
@@ -1456,6 +1551,7 @@ onMounted(async () => {
                 <span class="muted small block">Paper copy</span>
                 <span v-if="row.paperHandedOn">Handed {{ longDate(row.paperHandedOn) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
+                <span v-else-if="filedTexts && row.canMarkPaper === false">{{ FORMER_GIVE_FILED }}</span>
                 <Button
                   v-else
                   label="Mark handed on paper"
@@ -1656,6 +1752,18 @@ onMounted(async () => {
           >
             <p class="identity-note">{{ filedCorrectionBlocked }}</p>
           </Message>
+          <!-- PAY-317: once for all rows marked "Different from what you filed". -->
+          <Message
+            v-if="anyDiffering"
+            class="dark-text"
+            severity="info"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-different-from-filed"
+          >
+            <p class="identity-note"><strong>{{ DIFFERENT_LEAD }}</strong> {{ DIFFERENT_W2C_TEXT }}</p>
+          </Message>
           <Message
             v-if="w2EmployerNote"
             class="dark-text"
@@ -1686,14 +1794,33 @@ onMounted(async () => {
             <Column header="Employee">
               <template #body="{ data }">
                 {{ data.legalName }}
-                <Tag v-if="data.corrected" value="Corrected" severity="info" style="margin-left: 0.25rem" />
+                <Tag
+                  v-if="data.corrected && !asFiled.isDiffering(data)"
+                  value="Corrected"
+                  severity="info"
+                  style="margin-left: 0.25rem"
+                />
+                <!-- PAY-317: on a phone the Documents column is out of sight. -->
+                <div v-if="actionsOf(data) || givenOf(data)" class="under-name">
+                  <W2AsFiledActions
+                    v-if="actionsOf(data)"
+                    :actions="actionsOf(data)!"
+                    place="name"
+                    :year="filing.year"
+                    @open="asFiled.open"
+                  />
+                  <template v-if="givenOf(data)">
+                    <W2GivenCopy :copy="givenOf(data)!" :year="filing.year" place="name" part="text" />
+                    <W2GivenCopy :copy="givenOf(data)!" :year="filing.year" place="name" part="reprint" />
+                  </template>
+                </div>
               </template>
             </Column>
             <!-- PAY-162: check results — codes rendered as fixed copy, never amounts. -->
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheckBeforeGiving(data)"
+                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheckBeforeGiving(data) || givenOf(data)?.differs"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1707,8 +1834,9 @@ onMounted(async () => {
                   />
                   <!-- Round 4: the year's state tax check for a state on this W-2. -->
                   <Tag v-if="inHeldState(data)" value="State tax doesn't match" severity="warn" />
+                  <Tag v-if="givenOf(data)?.differs" :value="DIFFERENT_TAG" severity="warn" />
                   <Tag
-                    v-if="needsCheckBeforeGiving(data)"
+                    v-else-if="needsCheckBeforeGiving(data)"
                     :value="CHECK_BEFORE_GIVING_TAG"
                     severity="warn"
                   />
@@ -1754,6 +1882,12 @@ onMounted(async () => {
                   style="display: block; margin-top: 0.25rem; width: fit-content"
                 />
                 <Tag
+                  v-else-if="givenOf(data)?.needsFiled"
+                  :value="NEEDS_FILED_TAG"
+                  severity="warn"
+                  style="display: block; margin-top: 0.25rem; width: fit-content"
+                />
+                <Tag
                   v-else-if="isOwedOnPaper(data)"
                   value="Corrected copy needed"
                   severity="warn"
@@ -1761,66 +1895,24 @@ onMounted(async () => {
                 />
               </template>
             </Column>
-            <!-- PAY-23: actions live in their own Documents column — "Download
-                 Copy D" reads as an action, not a label. Buttons stack. -->
+            <!-- PAY-23: actions live in their own Documents column. -->
             <Column header="Documents" :style="{ minWidth: documentsWidth }">
               <template #body="{ data }">
-                <div v-if="data.blocked" class="stack" style="gap: 0.25rem">
-                  <span class="muted small">On hold – see above</span>
-                  <a
-                    v-if="onlyCopyHeld(data) && w2FormAvailable"
-                    :href="adminFilingsApi.w2PdfUrl(data.employeeId, filing.year)"
-                    target="_blank"
-                    rel="noopener"
-                  >
-                    <Button label="Download Copy D" icon="pi pi-download" size="small" text />
-                  </a>
-                </div>
-                <span v-else-if="!w2FormAvailable" class="muted">—</span>
-                <W2NotSentDocuments v-else-if="isNotSent(data)" :row="data" :year="filing.year" />
-                <div v-else class="stack" style="gap: 0.25rem">
-                  <div
-                    v-if="warningOf(data).length"
-                    :id="`w2-compare-${data.employeeId}`"
-                    class="small print-warning"
-                  >
-                    <p v-for="text in warningOf(data)" :key="text">{{ text }}</p>
-                  </div>
-                  <a
-                    :href="adminFilingsApi.w2PdfUrl(data.employeeId, filing.year)"
-                    target="_blank"
-                    rel="noopener"
-                  >
-                    <Button label="Download Copy D" icon="pi pi-download" size="small" text />
-                  </a>
-                  <span v-if="isForSupport(data)" class="small">{{ DONT_PRINT_TEXT }}</span>
-                  <a
-                    v-else
-                    :aria-describedby="printHelpIds(data)"
-                    :href="adminFilingsApi.w2PrintPacketUrl(data.employeeId, filing.year)"
-                    target="_blank"
-                    rel="noopener"
-                  >
-                    <Button
-                      :label="data.corrected ? 'Print corrected W-2' : 'Print packet'"
-                      :aria-describedby="printHelpIds(data)"
-                      icon="pi pi-print"
-                      size="small"
-                      text
-                    />
-                  </a>
-                  <!-- PAY-206: only employees still owed the corrected copy on paper. -->
-                  <Button
-                    v-if="isOwedOnPaper(data)"
-                    label="Mark given on paper"
-                    :aria-label="`Mark ${data.legalName}'s corrected W-2 as given on paper`"
-                    icon="pi pi-check"
-                    size="small"
-                    text
-                    :loading="markPaperBusy === data.employeeId"
-                    @click="markGivenOnPaper(data)"
-                  />
-                </div>
+                <W2Documents
+                  :row="data"
+                  :year="filing.year"
+                  :form-available="w2FormAvailable"
+                  :is-named="isNotSent(data)"
+                  :is-for-support="isForSupport(data)"
+                  :can-print-now="canPrintNow(data)"
+                  :is-owed-on-paper="isOwedOnPaper(data)"
+                  :warning="warningOf(data)"
+                  :actions="actionsOf(data)"
+                  :given="givenOf(data)"
+                  :busy="markPaperBusy === data.employeeId"
+                  @open="asFiled.open"
+                  @mark-given="markGivenOnPaper(data)"
+                />
               </template>
             </Column>
             <Column header="Wages, tips, other compensation" style="text-align: right">
@@ -1855,8 +1947,7 @@ onMounted(async () => {
           </DataTable>
           <p class="muted small" style="margin: 0">
             PDFs are made when you open them and aren't stored. Social Security numbers are stored encrypted.
-            Print the packet (Copies B/C/2 + instructions) for employees on paper delivery; employees
-            who get W-2s online download their own.
+            {{ paperDeliveryText(paperPrint) }}
           </p>
           <!-- Spec 24 (PAY-116) PR-4 (U6): two-up pages. -->
           <p v-if="twoUpHelpText(filing.year, 'admin')" class="muted small" style="margin: 0">
@@ -2334,11 +2425,24 @@ onMounted(async () => {
   color: var(--p-text-color);
   margin: 0;
 }
-.print-warning p {
+.undelivered {
   margin: 0;
 }
-.print-warning p + p {
+.undelivered + .undelivered {
   margin-top: 0.5rem;
+}
+/* PAY-317: the same buttons are in Documents on a wider screen. */
+.under-name {
+  display: none;
+}
+@media (max-width: 575px) {
+  .under-name {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    width: min(18rem, 70vw);
+    margin-top: 0.5rem;
+  }
 }
 .identity-note + .identity-note {
   margin-top: 0.5rem;
