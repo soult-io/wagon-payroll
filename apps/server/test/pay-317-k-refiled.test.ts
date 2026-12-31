@@ -44,7 +44,6 @@ import {
   type Person,
   print,
   theList,
-  TODAY,
   twoRuns,
   voidPay,
   withdraw,
@@ -532,23 +531,41 @@ describe("K. revision 3 has her again", () => {
     return p;
   }
 
-  it.each(WHO)(
-    "%s, %s: her W-2 is the one on record, and it goes out",
-    async (_c, _n, make, runs) => {
-      const p = await again(make, runs);
+  it.each(PEOPLE)(
+    "%s, paid as in revision 1 again: her W-2 is the one on record, and it goes out",
+    async (_c, make) => {
+      const p = await again(make, [MARCH]);
       expect(await mismatch(env, p)).toBe("absent");
       expect(await offered(env, p)).toBeUndefined();
       expect(await notSent(env)).toEqual([]);
-      await bothWork(env, p, { runs });
+      await bothWork(env, p, { runs: [MARCH] });
     },
   );
 
-  it.each(AGAIN)("electronic, %s: one notice", async (_n, runs) => {
-    const p = await again(ann, runs);
+  it("electronic, paid as in revision 1 again: one notice", async () => {
+    const p = await again(ann, [MARCH]);
     await clearMail(env);
     await twoRuns(env);
     expect(await got(env, p)).toEqual(oneNotice());
-    expect(await amounts(await download(env, p))).toEqual([runs === BOTH ? TODAY : AS_FILED]);
+    expect(await amounts(await download(env, p))).toEqual([AS_FILED]);
+  });
+
+  it.each(PEOPLE)(
+    "%s, paid another amount: no W-2 by any route, and support (PAY-303)",
+    async (channel, make) => {
+      const p = await again(make, BOTH);
+      expect(await mismatch(env, p)).toBe("differs");
+      expect(await offered(env, p)).toEqual(cannot(p, DIFFERENT, { revision: 3 }));
+      expect(await notSent(env)).toEqual(channel === "electronic" ? [named(p, "differs")] : []);
+      await bothRefuse(env, p);
+    },
+  );
+
+  it("electronic, paid another amount: nothing is sent (PAY-303)", async () => {
+    const p = await again(ann, BOTH);
+    await clearMail(env);
+    await twoRuns(env);
+    expect(await got(env, p)).toEqual({ mails: [], rows: [] });
   });
 
   it.each(PEOPLE)(

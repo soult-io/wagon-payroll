@@ -227,7 +227,7 @@ describe("box b a different EIN: a copy with another amount is flagged", () => {
     expect(await form(env, packet(pat.employeeId))).toEqual(packetOf(filed, true));
   });
 
-  it("changed after the filing by a void: it stands until then, then it is flagged", async () => {
+  it("changed after the filing by a void and stored: not flagged, and the record is called changed (PAY-303)", async () => {
     const c = await couple(NY_ZERO);
     const [, pat] = c.people;
     const [extra] = await insertRuns(env, pat.employeeId, [run("2026-06", st("NY"), 0)]);
@@ -237,7 +237,11 @@ describe("box b a different EIN: a copy with another amount is flagged", () => {
     expect(await both(c)).toEqual([STANDS, STANDS]);
     await voidRun(env, extra?.id as number);
     await recompute(env as never, id);
-    expect(await both(c)).toEqual([STANDS, FLAGGED]);
+    expect(await both(c)).toEqual([STANDS, STANDS]);
+    const { givenDiffers } = (await list(env, 2026)).json as unknown as { givenDiffers: unknown[] };
+    expect(givenDiffers).toEqual([
+      expect.objectContaining({ employeeId: pat.employeeId, recordChanged: true }),
+    ]);
   });
 
   it("only the state tax differs: flagged", async () => {

@@ -94,11 +94,12 @@ describe.each(HOWS)("I. she has a W-2, %s", (how) => {
     await bothWork(env, p, {});
   });
 
-  it('64. "Recompute worksheet" stored the new amount: a corrected copy', async () => {
+  it('64. "Recompute worksheet" stored the new amount: refused, and listed for support (PAY-303)', async () => {
     const p = await has(env, how);
     const id = await thenFiled(env, p);
     await recompute(env as never, id);
-    await bothWork(env, p, { runs: BOTH, corrected: true });
+    await bothRefuse(env, p);
+    expect(await differing(env, p)).toMatchObject({ recordChanged: true });
   });
 
   /** She has 5,123.47; the filing has 6,123.47. */

@@ -141,6 +141,9 @@ describe("F. 43. the EIN as filed is not recorded, for somebody without a W-2", 
       },
       {},
     ],
+  ];
+  const CHANGED: [string, FxRun[], Change, Look?][] = [
+    // PAY-303: the record of the filing has two W-2s for them.
     [
       "the worksheet was recomputed with the new amount",
       [MARCH],
@@ -150,8 +153,6 @@ describe("F. 43. the EIN as filed is not recorded, for somebody without a W-2", 
       },
       { runs: [MARCH, JUNE] },
     ],
-  ];
-  const CHANGED: [string, FxRun[], Change][] = [
     // Box 1 6,123.47.
     ["another amount", [MARCH], later(JUNE)],
     // Box 2 621.29, box 1 as filed.
@@ -219,11 +220,14 @@ describe("F. 43. the EIN as filed is not recorded, for somebody without a W-2", 
     },
   );
 
-  it.each(CHANGED)("on paper, %s: both refused, and the list says so", async (_n, runs, change) => {
-    const p = await filedWithoutEin(pat, runs, change);
-    expect(await offered(env, p)).toEqual(refusal(p));
-    await refusesOrdinary(p);
-  });
+  it.each(CHANGED)(
+    "on paper, %s: both refused, and the list says so",
+    async (_n, runs, change, l) => {
+      const p = await filedWithoutEin(pat, runs, change);
+      expect(await offered(env, p)).toEqual(listedAs(p, l));
+      await refusesOrdinary(p);
+    },
+  );
 
   it("on paper, the figures as filed don't fit their hash: both refused", async () => {
     const p = await filedWithoutEin(pat, [MARCH], (who) => damageFiledRow(env, who));
