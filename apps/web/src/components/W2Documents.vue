@@ -2,7 +2,7 @@
 /**
  * The Documents cell of the W-2 list: what a W-2 is for, and its PDFs. PAY-23:
  * "Download Copy D" reads as an action, not a label; buttons stack. PAY-317: on
- * a phone the buttons for the W-2 as filed are under the name instead.
+ * a phone all of it is under the name instead, so the page has two of these.
  */
 import { computed } from "vue";
 import Button from "primevue/button";
@@ -25,6 +25,7 @@ import W2NotSentDocuments from "./W2NotSentDocuments.vue";
 
 const props = defineProps<{
   row: W2FiguresRow;
+  place: "documents" | "name";
   year: number;
   formAvailable: boolean;
   /** The note at the top names the employee. */
@@ -45,6 +46,9 @@ const emit = defineEmits<{
 }>();
 
 const id = computed(() => props.row.employeeId);
+const ownId = computed(() => (props.place === "name" ? `name-${id.value}` : String(id.value)));
+const warningId = computed(() => `w2-compare-${ownId.value}`);
+const copyDHelpId = computed(() => `w2-copy-d-${ownId.value}`);
 const hasWarning = computed(() => !props.row.blocked && props.warning.length > 0);
 /** The warning then comes after the reason. */
 const isWarningAfter = computed(() => props.actions !== undefined && !props.actions.canPrint);
@@ -64,8 +68,8 @@ const copyDHelp = computed(() => {
 const copyDHelpIds = computed(
   () =>
     [
-      props.given?.text ? `w2-given-documents-${id.value}` : "",
-      copyDHelp.value ? `w2-copy-d-${id.value}` : "",
+      props.given?.text ? `w2-given-${props.place}-${id.value}` : "",
+      copyDHelp.value ? copyDHelpId.value : "",
     ]
       .filter(Boolean)
       .join(" ") || undefined,
@@ -74,7 +78,7 @@ const copyDHelpIds = computed(
 const printHelpIds = computed(
   () =>
     [
-      props.warning.length > 0 ? `w2-compare-${id.value}` : "",
+      props.warning.length > 0 ? warningId.value : "",
       props.row.employerNotKnown ? `w2-employer-${id.value}` : "",
     ]
       .filter(Boolean)
@@ -86,31 +90,31 @@ const printHelpIds = computed(
   <span v-if="!formAvailable && !row.blocked" class="muted">—</span>
   <div v-else class="stack documents">
     <span v-if="row.blocked" class="muted small">On hold – see above</span>
-    <div v-if="hasWarning && !isWarningAfter" :id="`w2-compare-${id}`" class="small print-warning">
+    <div v-if="hasWarning && !isWarningAfter" :id="warningId" class="small print-warning">
       <p v-for="text in warning" :key="text">{{ text }}</p>
     </div>
     <W2AsFiledActions
       v-if="actions"
-      class="not-on-phone"
+      class="as-filed"
       :actions="actions"
-      place="documents"
+      :place="place"
       :year="year"
       @open="(...task) => emit('open', ...task)"
     />
-    <div v-if="hasWarning && isWarningAfter" :id="`w2-compare-${id}`" class="small print-warning">
+    <div v-if="hasWarning && isWarningAfter" :id="warningId" class="small print-warning">
       <p v-for="text in warning" :key="text">{{ text }}</p>
     </div>
     <W2GivenCopy
       v-if="given"
-      class="not-on-phone"
       :copy="given"
       :year="year"
-      place="documents"
+      :place="place"
       part="text"
     />
     <W2NotSentDocuments
       v-if="isNamed && !row.blocked"
       :row="row"
+      :place="place"
       :year="year"
       :copy-d-help="actions && isCopyDOther(actions) ? COPY_D_IS_TODAYS : null"
     />
@@ -130,13 +134,12 @@ const printHelpIds = computed(
           text
         />
       </a>
-      <p v-if="hasCopyD && copyDHelp" :id="`w2-copy-d-${id}`" class="small copy-d-help">{{ copyDHelp }}</p>
+      <p v-if="hasCopyD && copyDHelp" :id="copyDHelpId" class="small copy-d-help">{{ copyDHelp }}</p>
       <W2GivenCopy
         v-if="given"
-        class="not-on-phone"
         :copy="given"
         :year="year"
-        place="documents"
+        :place="place"
         part="reprint"
       />
       <span v-if="isForSupport && !row.blocked" class="small">{{ DONT_PRINT_TEXT }}</span>
@@ -175,8 +178,8 @@ const printHelpIds = computed(
 .documents {
   gap: 0.25rem;
 }
-.print-warning + .not-on-phone,
-.not-on-phone + .print-warning {
+.print-warning + .as-filed,
+.as-filed + .print-warning {
   margin-top: 0.5rem;
 }
 .print-warning p,
@@ -187,8 +190,8 @@ const printHelpIds = computed(
   margin-top: 0.5rem;
 }
 @media (max-width: 575px) {
-  .documents .not-on-phone {
-    display: none;
+  .documents :deep(.p-button) {
+    min-height: 44px;
   }
 }
 </style>

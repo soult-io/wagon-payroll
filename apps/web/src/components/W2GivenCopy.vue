@@ -69,6 +69,7 @@ const helpIds = computed(
   flex-direction: column;
   align-items: flex-start;
   gap: 0.25rem;
+  margin-top: 0.5rem;
 }
 @media (max-width: 575px) {
   .given-reprint :deep(.p-button) {

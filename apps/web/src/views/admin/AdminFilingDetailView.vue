@@ -51,11 +51,10 @@ import FiledEmployerNote from "../../components/FiledEmployerNote.vue";
 // biome-ignore lint/style/useImportType: the template renders <FilingQuestions>; a type-only import would leave it out without an error.
 import FilingQuestions from "../../components/FilingQuestions.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
-import W2AsFiledActions from "../../components/W2AsFiledActions.vue";
 import W2AsFiledGivenDialog from "../../components/W2AsFiledGivenDialog.vue";
 import W2AsFiledPrintDialog from "../../components/W2AsFiledPrintDialog.vue";
+import W2Delivery from "../../components/W2Delivery.vue";
 import W2Documents from "../../components/W2Documents.vue";
-import W2GivenCopy from "../../components/W2GivenCopy.vue";
 import W2NotInList from "../../components/W2NotInList.vue";
 import W2NotSentNote from "../../components/W2NotSentNote.vue";
 import {
@@ -592,6 +591,35 @@ function furnishedText(row: W2FiguresRow): string {
   if (row.furnished === "paper") return `Given on paper${on}`;
   if (row.furnished === "unknown") return "Not recorded";
   return NOT_YET_GIVEN;
+}
+
+/** What is still to do about a W-2, as a tag in Delivery. */
+function todoOf(row: W2FiguresRow): string | null {
+  if (isNotSent(row)) return NOT_SENT_TAG;
+  if (isForSupport(row)) return CHANGED_W2_TAG;
+  if (givenOf(row)?.needsFiled) return NEEDS_FILED_TAG;
+  return isOwedOnPaper(row) ? "Corrected copy needed" : null;
+}
+/** What the Delivery and Documents cells show; on a phone they are under the name. */
+function deliveryOf(row: W2FiguresRow) {
+  const text = furnishedText(row);
+  const isMuted = text === NOT_YET_GIVEN;
+  return { row, text, isMuted, isNamed: isNotSent(row), todo: todoOf(row) };
+}
+function documentsOf(row: W2FiguresRow) {
+  return {
+    row,
+    year: filing.value?.year ?? 0,
+    formAvailable: w2FormAvailable.value,
+    isNamed: isNotSent(row),
+    isForSupport: isForSupport(row),
+    canPrintNow: canPrintNow(row),
+    isOwedOnPaper: isOwedOnPaper(row),
+    warning: warningOf(row),
+    actions: actionsOf(row),
+    given: givenOf(row),
+    busy: markPaperBusy.value === row.employeeId,
+  };
 }
 
 /** PAY-206: record that the corrected W-2 was handed over on paper. */
@@ -1451,7 +1479,7 @@ onMounted(async () => {
         <Message v-if="w2LoadError" severity="error" :closable="false" data-testid="w2-load-error">
           {{ w2LoadErrorText(filing.year, filed) }}
         </Message>
-        <Message v-else-if="showBlockedBanner" severity="error" :closable="false" data-testid="w2-blocked-banner">
+        <Message v-else-if="showBlockedBanner" class="dark-text" severity="error" :closable="false" data-testid="w2-blocked-banner">
           <div class="stack">
             <span>{{
               w2BlockedText(
@@ -1510,6 +1538,7 @@ onMounted(async () => {
         <!-- PAY-208 (S12, A6): no W-2 contact — online W-2s are off. -->
         <Message
           v-if="!w2LoadError && !w2ContactReady && filing.year >= 2026"
+          class="dark-text"
           severity="warn"
           :closable="false"
           data-testid="w2-contact-missing"
@@ -1519,6 +1548,7 @@ onMounted(async () => {
         <!-- PAY-208 (S8): reconsentNeeded employees agreed to earlier terms. -->
         <Message
           v-if="!w2LoadError && reconsentBannerText(w2ReconsentNeeded, filing.year, paperPrint)"
+          class="dark-text"
           severity="warn"
           :closable="false"
           data-testid="w2-reconsent-banner"
@@ -1821,19 +1851,16 @@ onMounted(async () => {
                   severity="info"
                   style="margin-left: 0.25rem"
                 />
-                <!-- PAY-317: on a phone the Documents column is out of sight. -->
-                <div v-if="actionsOf(data) || givenOf(data)" class="under-name">
-                  <W2AsFiledActions
-                    v-if="actionsOf(data)"
-                    :actions="actionsOf(data)!"
+                <!-- PAY-317: on a phone the other columns are out of sight. -->
+                <div class="under-name">
+                  <W2Delivery v-bind="deliveryOf(data)" />
+                  <Tag v-if="givenOf(data)?.differs" :value="DIFFERENT_TAG" severity="warn" />
+                  <W2Documents
+                    v-bind="documentsOf(data)"
                     place="name"
-                    :year="filing.year"
                     @open="asFiled.open"
+                    @mark-given="markGivenOnPaper(data)"
                   />
-                  <template v-if="givenOf(data)">
-                    <W2GivenCopy :copy="givenOf(data)!" :year="filing.year" place="name" part="text" />
-                    <W2GivenCopy :copy="givenOf(data)!" :year="filing.year" place="name" part="reprint" />
-                  </template>
                 </div>
               </template>
             </Column>
@@ -1855,7 +1882,12 @@ onMounted(async () => {
                   />
                   <!-- Round 4: the year's state tax check for a state on this W-2. -->
                   <Tag v-if="inHeldState(data)" value="State tax doesn't match" severity="warn" />
-                  <Tag v-if="givenOf(data)?.differs" :value="DIFFERENT_TAG" severity="warn" />
+                  <Tag
+                    v-if="givenOf(data)?.differs"
+                    class="not-on-phone"
+                    :value="DIFFERENT_TAG"
+                    severity="warn"
+                  />
                   <Tag
                     v-else-if="needsCheckBeforeGiving(data)"
                     :value="CHECK_BEFORE_GIVING_TAG"
@@ -1874,63 +1906,15 @@ onMounted(async () => {
             <!-- PAY-23: status (Delivery) and actions (Documents) stay separate
                  columns. PAY-206: the delivery channel, then how and when the
                  latest copy reached the employee. -->
-            <Column header="Delivery" style="min-width: 10rem">
-              <template #body="{ data }">
-                <!-- PAY-208 (S9): consentOutdated = paper until they agree again. -->
-                <Tag
-                  v-if="data.consentOutdated"
-                  value="paper — needs to agree again"
-                  severity="warn"
-                />
-                <Tag
-                  v-else
-                  :value="data.consented ? 'electronic' : 'paper'"
-                  :severity="data.consented && !isNotSent(data) ? 'success' : 'secondary'"
-                />
-                <span :class="{ muted: furnishedText(data) === NOT_YET_GIVEN }" style="display: block; margin-top: 0.25rem">
-                  {{ furnishedText(data) }}
-                </span>
-                <Tag
-                  v-if="isNotSent(data)"
-                  :value="NOT_SENT_TAG"
-                  severity="warn"
-                  style="display: block; margin-top: 0.25rem; width: fit-content"
-                />
-                <Tag
-                  v-else-if="isForSupport(data)"
-                  :value="CHANGED_W2_TAG"
-                  severity="warn"
-                  style="display: block; margin-top: 0.25rem; width: fit-content"
-                />
-                <Tag
-                  v-else-if="givenOf(data)?.needsFiled"
-                  :value="NEEDS_FILED_TAG"
-                  severity="warn"
-                  style="display: block; margin-top: 0.25rem; width: fit-content"
-                />
-                <Tag
-                  v-else-if="isOwedOnPaper(data)"
-                  value="Corrected copy needed"
-                  severity="warn"
-                  style="display: block; margin-top: 0.25rem; width: fit-content"
-                />
-              </template>
+            <Column header="Delivery" class="not-on-phone" style="min-width: 10rem">
+              <template #body="{ data }"><W2Delivery v-bind="deliveryOf(data)" /></template>
             </Column>
             <!-- PAY-23: actions live in their own Documents column. -->
-            <Column header="Documents" :style="{ minWidth: documentsWidth }">
+            <Column header="Documents" class="not-on-phone" :style="{ minWidth: documentsWidth }">
               <template #body="{ data }">
                 <W2Documents
-                  :row="data"
-                  :year="filing.year"
-                  :form-available="w2FormAvailable"
-                  :is-named="isNotSent(data)"
-                  :is-for-support="isForSupport(data)"
-                  :can-print-now="canPrintNow(data)"
-                  :is-owed-on-paper="isOwedOnPaper(data)"
-                  :warning="warningOf(data)"
-                  :actions="actionsOf(data)"
-                  :given="givenOf(data)"
-                  :busy="markPaperBusy === data.employeeId"
+                  v-bind="documentsOf(data)"
+                  place="documents"
                   @open="asFiled.open"
                   @mark-given="markGivenOnPaper(data)"
                 />
@@ -2452,15 +2436,19 @@ onMounted(async () => {
 .undelivered + .undelivered {
   margin-top: 0.5rem;
 }
-/* PAY-317: the same buttons are in Documents on a wider screen. */
+/* PAY-317: Delivery and Documents; on a wider screen they are columns. */
 .under-name {
   display: none;
 }
 @media (max-width: 575px) {
+  .w2-table :deep(.not-on-phone) {
+    display: none;
+  }
   .under-name {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    align-items: flex-start;
+    gap: 0.5rem;
     width: min(18rem, 70vw);
     margin-top: 0.5rem;
   }

@@ -209,7 +209,7 @@ const onHidden = (): void =>
           :key="q.id"
           :question="q"
           :answer="answers[q.id]"
-          :is-missed="missed.includes(q.id)"
+          :is-missed="!isStopped && missed.includes(q.id)"
           :disabled="busy"
           @update:answer="(value) => answer(q.id, value)"
         />
