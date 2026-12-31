@@ -7,6 +7,7 @@
 
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { LIVE_QA, loadEphemeralState, newAuthedPage } from "./qa.js";
+import { shownText } from "./support/look.js";
 
 const ID = 990305;
 const FILED_ON = "2027-01-20";
@@ -917,8 +918,8 @@ test("a filed year whose EIN isn't known: changed W-2s go to support, the others
     );
     for (const name of ["Ana One", "Ben Two"]) {
       const row = rowOf(page, name);
-      await expect(row.getByText(TAG)).toBeVisible();
-      await expect(row.getByText("Don't print a new copy. Contact support.")).toBeVisible();
+      await expect(shownText(row, TAG)).toBeVisible();
+      await expect(shownText(row, "Don't print a new copy. Contact support.")).toBeVisible();
       await expect(row.getByRole("button")).toHaveText(["Download Copy D"]);
       await expect(row.getByText(COMPARE)).toHaveCount(0);
     }
@@ -927,7 +928,7 @@ test("a filed year whose EIN isn't known: changed W-2s go to support, the others
       ["Dee Four", "Print corrected W-2"],
     ] as const) {
       const row = rowOf(page, name);
-      await expect(row.getByText(COMPARE)).toBeVisible();
+      await expect(shownText(row, COMPARE)).toBeVisible();
       await expect(row.getByRole("button", { name: label })).toHaveAccessibleDescription(COMPARE);
       await expect(row.getByText(TAG)).toHaveCount(0);
     }
@@ -947,7 +948,7 @@ test("a filed year whose EIN isn't known: changed W-2s go to support, the others
     await expect(known.getByTestId("w2-paper-correction-banner")).toContainText(
       "1 employee needs a corrected paper W-2 for 2026.",
     );
-    await expect(rowOf(known, "Ana One").getByText("Corrected copy needed")).toBeVisible();
+    await expect(shownText(rowOf(known, "Ana One"), "Corrected copy needed")).toBeVisible();
     await expect(rowOf(known, "Ana One").getByRole("button")).toHaveCount(3);
     await expect(rowOf(known, "Ben Two").getByText("Corrected copy needed")).toHaveCount(0);
     await expect(formerRow(known, "Ben Two").getByRole("button")).toHaveCount(1);
