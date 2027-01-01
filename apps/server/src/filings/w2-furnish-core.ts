@@ -395,6 +395,16 @@ export function isCorrected(
   return rows.some((r) => !sameFigures(r, currentHash, version));
 }
 
+/** The packet of the W-2 `f` says CORRECTED for somebody with these rows. */
+export function packetCorrected(
+  rows: readonly FurnishingRow[],
+  taxYear: number,
+  f: CopyFigures & { employeeId: number },
+): boolean {
+  const hash = copyHash(f.employeeId, taxYear, f);
+  return isCorrected(countedRows(rows, f), hash, hashVersionFor(taxYear));
+}
+
 /** Review round D9: the access window's last day lives in @payroll/shared. */
 export { electronicW2AccessThrough } from "@payroll/shared";
 
@@ -1224,12 +1234,13 @@ interface FiledRules {
  * Whoever has a W-2 of a filed year gets no new one that differs from the
  * filing: such an error takes a Form W-2c. They still get the copy they have
  * again, the filed figures, a correction owed for box c, and, when SSA has no
- * W-2 of theirs yet, the W-2 of now.
+ * W-2 of theirs yet, the W-2 of now. PAY-303: where the revisions of the filing
+ * don't agree, only the copy they have, with the mark it has.
  */
 function filedRule(
   { filed, mismatches, electronic, asFiled }: FiledRules,
   f: CopyFigures & { employeeId: number },
-  given: { rows: readonly FurnishingRow[]; isHeld: boolean; owed: boolean },
+  given: { rows: readonly FurnishingRow[]; mayReprint: boolean; owed: boolean },
 ): Ordinary {
   const { employeeId, inForce } = f;
   if (inForce?.asFiled) {
@@ -1241,7 +1252,7 @@ function filedRule(
     return firstCopyRule(mismatch, electronic.has(employeeId), asFiled.has(employeeId));
   }
   const allowed =
-    given.owed || mismatch === "not_in_filing" || given.isHeld || asFiled.has(employeeId);
+    given.owed || mismatch === "not_in_filing" || given.mayReprint || asFiled.has(employeeId);
   return both(allowed ? "ok" : "w2_not_as_filed");
 }
 
@@ -1272,7 +1283,11 @@ export async function ordinaryCopies(
     const next = copyHash(f.employeeId, taxYear, f);
     const isHeld = held !== null && sameFigures(held, next, hashVersionFor(taxYear));
     const correction = corrections.get(f.employeeId);
-    const given = { rows: own, isHeld, owed: correction === "owed" };
+    // Where nobody can tell which W-2 SSA has, the same figures with another mark are a new copy.
+    const needsSameMark = filed !== null && revisionsDisagree(filed.revision, f.employeeId);
+    const isSameMark = held?.corrected === packetCorrected(own, taxYear, f);
+    const mayReprint = isHeld && (!needsSameMark || isSameMark);
+    const given = { rows: own, mayReprint, owed: correction === "owed" };
     const rule = rules ? filedRule(rules, f, given) : both("ok");
     const isStopped = correction === "blocked" || correction === "ein_not_recorded";
     out.set(f.employeeId, { ...outcomeOf(f, own, rule, isStopped), isHeld });
@@ -1700,11 +1715,10 @@ export async function furnishCurrent(
     actorId: string | null;
   },
 ): Promise<{ corrected: boolean; inserted: boolean }> {
-  const hash = copyHash(row.employeeId, row.taxYear, row.figures);
-  const corrected = isCorrected(
-    countedRows(await furnishingRows(tx, row.employeeId, row.taxYear), row.figures),
-    hash,
-    hashVersionFor(row.taxYear),
+  const corrected = packetCorrected(
+    await furnishingRows(tx, row.employeeId, row.taxYear),
+    row.taxYear,
+    { ...row.figures, employeeId: row.employeeId },
   );
   const inserted = await recordFurnishing(tx, {
     employeeId: row.employeeId,

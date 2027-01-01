@@ -76,6 +76,7 @@ import {
   offChannelCutoff,
   offChannelCutoffs,
   ordinaryCopies,
+  packetCorrected,
   recordChanged,
   recordFurnishing,
   showsStateNumber,
@@ -194,7 +195,8 @@ export async function currentFiguresWentOnline(
  * before the reconcile posts it.
  *
  * PAY-317: the packet of an employee who was given the W-2 as it was filed is
- * that copy again (reprintAsFiled), whatever their W-2 says now.
+ * that copy again (reprintAsFiled), whatever their W-2 says now. PAY-303: a
+ * download that only the copies online decide comes before it too (keptOnline).
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -211,11 +213,13 @@ export async function furnishAndRender(
     if (furnishing.formerEmployee) {
       await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
-    const link =
-      furnishing.method === "admin_print" ? await linkInForce(tx, employeeId, year) : null;
-    if (link) {
-      return reprintAsFiled({ db: tx, config: deps.config }, link, furnishing.actorId);
-    }
+    const given = await packetAsGiven(
+      { db: tx, config: deps.config },
+      employeeId,
+      year,
+      furnishing,
+    );
+    if (given) return given;
     const { input, boxes } = await w2InputWithBoxes(
       { db: tx, config: deps.config },
       employeeId,
@@ -229,8 +233,8 @@ export async function furnishAndRender(
       await assertWentOnline(tx, employeeId, year, hash);
     }
     if (earlier) {
-      const given = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
-      return renderW2EmployeePacket(given, { corrected: earlier.corrected });
+      const kept = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
+      return renderW2EmployeePacket(kept, { corrected: earlier.corrected });
     }
     const { corrected } = await furnishCurrent(tx, {
       employeeId,
@@ -244,6 +248,47 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/**
+ * The packet of a copy the employee has, whatever their W-2 says now: the W-2 as
+ * filed again, or online what keptOnline says. null: their W-2 of now decides.
+ */
+async function packetAsGiven(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  { method, actorId }: { method: "employee_download" | "admin_print"; actorId: string },
+): Promise<Buffer | null> {
+  if (method === "admin_print") {
+    const link = await linkInForce(deps.db, employeeId, year);
+    return link && reprintAsFiled(deps, link, actorId);
+  }
+  const online = await keptOnline(deps.db, employeeId, year);
+  return online === undefined ? null : renderOnline(deps, employeeId, year, online);
+}
+
+/** The download that keptOnline decides. It records nothing: the employee has this copy already. */
+async function renderOnline(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  copy: KeptCopy | "refused",
+): Promise<Buffer> {
+  assertW2Available(year, deps.config);
+  if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
+  if (copy === "refused") throw new W2BlockedError([]);
+  const input = await inForceInput(deps, employeeId, year, copy);
+  return renderW2EmployeePacket(input, { corrected: copy.corrected });
+}
+
+/** The January gate, by the company's calendar. */
+function assertW2Available(year: number, { appTz }: Pick<AppConfig, "appTz">): void {
+  if (isW2Available(year, localDate(new Date(), appTz))) return;
+  throw new FilingServiceError(
+    "invalid_transition",
+    `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
+  );
 }
 
 /**
@@ -400,13 +445,7 @@ export async function markFurnishedOnPaper(
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
     if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
-    // R3-5: the company-local date, like every other January gate.
-    if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
-      throw new FilingServiceError(
-        "invalid_transition",
-        `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
-      );
-    }
+    assertW2Available(year, deps.config);
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
     if (figures.inForce?.unverified) throw new W2BlockedError([]);
@@ -741,25 +780,63 @@ async function onlineCopy(
   employeeId: number,
   year: number,
 ): Promise<KeptCopy | null> {
+  const kept = await keptOnline(db, employeeId, year);
+  if (kept) return kept === "refused" ? null : kept;
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);
   if (choice === "refused") return null;
   if (choice !== "now") return choice;
-  const boxesHash = copyHash(employeeId, year, figures);
-  const rows = countedRows(await furnishingRows(db, employeeId, year), figures);
-  return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
+  const rows = await furnishingRows(db, employeeId, year);
+  return {
+    boxesHash: copyHash(employeeId, year, figures),
+    corrected: packetCorrected(rows, year, figures),
+  };
 }
 
 /** A given copy and whether it says CORRECTED. */
 type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
 
 /**
+ * The W-2 online of somebody whose W-2 of now doesn't matter: the newest one that
+ * was posted or downloaded, with its own mark, because what went online stays
+ * there (26 CFR 31.6051-1(j)(6)). "refused": nothing went online. undefined: their
+ * W-2 of now decides (onlineChoice), so this is asked before it is read.
+ */
+async function keptOnline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<KeptCopy | "refused" | undefined> {
+  if (!(await onlyKeptOnline(db, employeeId, year))) return undefined;
+  const rows = await furnishingRows(db, employeeId, year);
+  const copy = latestRow(rows.filter((r) => ONLINE_METHODS.has(r.method)));
+  return copy ? { boxesHash: copy.boxesHash, corrected: copy.corrected } : "refused";
+}
+
+/**
+ * PAY-303: the revisions of the filing don't agree on their W-2, so online they
+ * get no other one. Not once they were given the W-2 as it was filed (PAY-317):
+ * that is the one they get.
+ */
+async function onlyKeptOnline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<boolean> {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return false;
+  const filed = await filedYearOf(db, year);
+  if (filed === null || !revisionsDisagree(filed.revision, employeeId)) return false;
+  return (await linkInForce(db, employeeId, year)) === null;
+}
+
+/**
  * What the employee gets online: their W-2 of now, a given copy they keep
  * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
  * once: "Mark as filed" doesn't take the employee lock, so a second reading
  * could see a filing that the first one didn't. PAY-317: a W-2 given as it was
- * filed is what they get, whatever their W-2 says now.
+ * filed is what they get, whatever their W-2 says now. keptOnline comes before
+ * all of it.
  */
 async function onlineChoice(
   db: Pick<Db, "select">,
@@ -789,6 +866,9 @@ export async function myW2FormCount(
   year: number,
 ): Promise<number | null> {
   if (!hasTemplate(year, "fw2")) return null;
+  const kept = await keptOnline(db, employeeId, year);
+  if (kept === "refused") return null;
+  if (kept) return printableFormCount(db, employeeId, year, kept.boxesHash);
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);
