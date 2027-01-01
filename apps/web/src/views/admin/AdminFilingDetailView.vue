@@ -125,6 +125,7 @@ import {
   CHANGED_W2_TAG,
   CONTACT_SUPPORT_TEXT,
   changedW2Banner,
+  DONT_PRINT_TEXT,
 } from "../../lib/ein-not-recorded-copy";
 import {
   CHECK_BEFORE_GIVING_TAG,
@@ -151,12 +152,17 @@ import {
 } from "../../lib/w2-as-filed-rows";
 import {
   blockedCorrectionText,
+  ELECTRONIC_ON_PAPER_TEXT,
   EMPLOYER_CHECK_TAG,
   employerNote,
   FILED_CORRECTION_ONLINE_TEXT,
   FILED_CORRECTION_TEXT,
+  filedW2OnlineTexts,
   MARK_FILED_EMPLOYER_TEXT,
+  onlineForSupportText,
+  paperTooText,
   w3EmployerNotKnownText,
+  WILL_BE_POSTED_TAG,
 } from "../../lib/w2-employer-copy";
 import {
   box15MissingIdState,
@@ -520,6 +526,7 @@ function canPrintNow(row: W2FiguresRow): boolean {
 /** The warning above a W-2's buttons, as paragraphs; [] when it has none. */
 function warningOf(row: W2FiguresRow): string[] {
   if (isNotSent(row) || isForSupport(row) || givenOf(row)) return [];
+  if (row.filedCorrection === "to_post" && isOwedOnPaper(row)) return [paperTooText(row.legalName)];
   if (row.filedMismatch === "ein_not_recorded" && isRefused(row)) return [];
   const actions = actionsOf(row);
   const otherwise = isRefused(row) ? "refused" : "unknown";
@@ -533,7 +540,9 @@ function warningOf(row: W2FiguresRow): string[] {
 const documentsWidth = computed(() =>
   asFiled.actions.value.size > 0 ||
   asFiled.given.value.size > 0 ||
-  otherRows.value.some((r) => !r.blocked && warningOf(r).length > 0)
+  otherRows.value.some(
+    (r) => !r.blocked && (warningOf(r).length > 0 || r.filedCorrection === "support"),
+  )
     ? "min(24rem, 75vw)"
     : "11rem",
 );
@@ -546,22 +555,30 @@ const paperPrint = computed<PaperPrint>(() => {
 function isForSupport(
   row: Pick<
     W2FiguresRow,
-    "employeeId" | "correctionToFurnish" | "employerCorrectionOwed" | "employerCorrectionBlocked"
+    | "employeeId"
+    | "correctionToFurnish"
+    | "employerCorrectionOwed"
+    | "employerCorrectionBlocked"
+    | "filedCorrection"
   >,
 ): boolean {
   // The W-2 as filed is no new copy of the W-2 here, so none of this is about it.
   if (asFiled.actions.value.get(row.employeeId)?.canPrint) return false;
   return (
     (einNotRecorded.value && (row.correctionToFurnish || row.employerCorrectionOwed === true)) ||
-    row.employerCorrectionBlocked === true
+    row.employerCorrectionBlocked === true ||
+    row.filedCorrection === "support"
   );
 }
 const supportIds = computed(
   () => new Set(otherRows.value.filter(isForSupport).map((r) => r.employeeId)),
 );
-/** PAY-206: still owed the corrected copy on paper. */
+/** PAY-206: still owed the corrected copy on paper; PAY-303: also when we can't reach them online. */
 const isOwedOnPaper = (r: W2FiguresRow): boolean =>
-  r.correctionToFurnish && !r.consented && !isForSupport(r) && canPrintNow(r);
+  r.correctionToFurnish &&
+  (!r.consented || r.filedCorrection === "on_paper") &&
+  !isForSupport(r) &&
+  canPrintNow(r);
 const paperCorrectionRows = computed(() => w2Rows.value.filter(isOwedOnPaper));
 /** PAY-304: some of them for the business name or address, in a filed year. */
 const filedCorrectionOwed = computed(() =>
@@ -578,6 +595,12 @@ const filedCorrectionOnline = computed(() =>
       !isForSupport(r),
   ),
 );
+/** PAY-303: the app posts the W-2 as filed for them. */
+const toPostRows = computed(() => w2Rows.value.filter((r) => r.filedCorrection === "to_post"));
+/** Of these, those who don't need it on paper as well. */
+const repostedIds = computed(
+  () => new Set(toPostRows.value.filter((r) => !isOwedOnPaper(r)).map((r) => r.employeeId)),
+);
 const filedCorrectionBlocked = computed(() =>
   blockedCorrectionText(
     otherRows.value.filter((r) => r.employerCorrectionBlocked && isForSupport(r)).length,
@@ -585,17 +608,22 @@ const filedCorrectionBlocked = computed(() =>
   ),
 );
 const markPaperBusy = ref<number | null>(null);
+/**
+ * The rows that the paper-correction banner counts. Those owed for the name or
+ * address have their own note above the list, and one that doesn't match the
+ * filing has its own warning (PAY-316): "print it" would be wrong.
+ */
+const bannerRows = computed(() =>
+  paperCorrectionRows.value.filter((r) => !r.employerCorrectionOwed && !r.filedMismatch),
+);
+const isElectronicOnPaper = computed(() => bannerRows.value.some((r) => r.consented));
 /** PAY-206: the paper-correction banner, singular or plural. */
 const paperCorrectionBanner = computed(() => {
   const y = filing.value?.year ?? 0;
   // Its text is about the EIN; the other rows for support have their own note above the list.
   if (einNotRecorded.value && supportIds.value.size > 0)
     return changedW2Banner(supportIds.value.size, y);
-  // Those owed for the name or address have their own note above the list, and
-  // one that doesn't match the filing has its own warning (PAY-316): "print it" would be wrong.
-  const n = paperCorrectionRows.value.filter(
-    (r) => !r.employerCorrectionOwed && !r.filedMismatch,
-  ).length;
+  const n = bannerRows.value.length;
   if (n === 0) return null;
   return n === 1
     ? `1 employee needs a corrected paper W-2 for ${y}. Print it, give or mail it to them, then choose "Mark given on paper".`
@@ -633,7 +661,8 @@ function todoOf(row: W2FiguresRow): string | null {
   if (isNotSent(row)) return NOT_SENT_TAG;
   if (isForSupport(row)) return CHANGED_W2_TAG;
   if (givenOf(row)?.needsFiled) return NEEDS_FILED_TAG;
-  return isOwedOnPaper(row) ? "Corrected copy needed" : null;
+  if (isOwedOnPaper(row)) return "Corrected copy needed";
+  return row.filedCorrection === "to_post" ? WILL_BE_POSTED_TAG : null;
 }
 /** The delivery channel, as a tag. PAY-208 (S9): consentOutdated = paper until they agree again. */
 function channelOf(row: W2FiguresRow) {
@@ -656,6 +685,8 @@ function documentsOf(row: W2FiguresRow) {
     isForSupport: isForSupport(row),
     canPrintNow: canPrintNow(row),
     isOwedOnPaper: isOwedOnPaper(row),
+    supportText:
+      row.filedCorrection === "support" ? onlineForSupportText(row.legalName) : DONT_PRINT_TEXT,
     warning: warningOf(row),
     actions: actionsOf(row),
     given: givenOf(row),
@@ -1567,7 +1598,8 @@ onMounted(async () => {
           :closable="false"
           data-testid="w2-paper-correction-banner"
         >
-          {{ paperCorrectionBanner }}
+          <p class="undelivered">{{ paperCorrectionBanner }}</p>
+          <p v-if="isElectronicOnPaper" class="undelivered">{{ ELECTRONIC_ON_PAPER_TEXT }}</p>
         </Message>
         <Message
           v-if="!w2LoadError && anyW2Corrected && !filed"
@@ -1620,7 +1652,7 @@ onMounted(async () => {
           data-testid="w2-undelivered-notices"
         >
           <p
-            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds })"
+            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds, reposted: repostedIds })"
             :key="text"
             class="undelivered"
           >
@@ -1847,6 +1879,19 @@ onMounted(async () => {
             data-testid="w2-filed-correction-online"
           >
             <p v-for="text in FILED_CORRECTION_ONLINE_TEXT" :key="text" class="identity-note">
+              {{ text }}
+            </p>
+          </Message>
+          <Message
+            v-if="toPostRows.length > 0"
+            class="dark-text"
+            severity="info"
+            :closable="false"
+            role="note"
+            aria-live="off"
+            data-testid="w2-filed-w2-online"
+          >
+            <p v-for="text in filedW2OnlineTexts(filing.year)" :key="text" class="identity-note">
               {{ text }}
             </p>
           </Message>

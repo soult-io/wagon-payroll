@@ -178,6 +178,26 @@ function bouncedBy(
   }[duePhase(daysUntil(by, today))];
 }
 
+/**
+ * PAY-303: their email failed, and we post the corrected W-2 with a new email. When
+ * to give it on paper if that doesn't help: the limit is the W-2's due date, then
+ * the 30th day after the email failed.
+ */
+function willBePostedText(
+  { legalName: name, failedOn }: UndeliveredNotice,
+  { year, dueDate, today }: DueContext & { year: number },
+): string {
+  const post = `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). We'll post a corrected W-2 and email them again, usually by the next morning.`;
+  const lastDay = lastDayAfter(failedOn);
+  const by = lastDay < dueDate ? lastDay : dueDate;
+  if (today === by || today === lastDay) {
+    return `${post} Don't wait for that. Give them the corrected W-2 on paper today.`;
+  }
+  const limit = lastDay < today ? "" : ", and no later than 30 days after the email failed";
+  const when = today < by ? `by ${longIsoDate(by)}` : `as soon as you can${limit}`;
+  return `${post} If this message is still here after that, give them the corrected W-2 on paper ${when}.`;
+}
+
 const doThis = (phase: DuePhase, dueDate: string): string =>
   `Do this ${fileByText(phase, dueDate)}.`;
 
@@ -331,7 +351,8 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
  * The employees whose "your W-2 is ready" email failed. In a filed year (from
  * 2026) those whose W-2 can't be printed here have their own paragraph, and so
  * have the `differing`: their packet could be a copy other than the filed one.
- * The `changed` are for support, each with the reason.
+ * The `changed` are for support, each with the reason. The `reposted` get a
+ * corrected W-2 online with a new email, so paper comes second.
  */
 export function undeliveredTexts(
   notices: readonly UndeliveredNotice[],
@@ -340,6 +361,7 @@ export function undeliveredTexts(
     filed,
     differing,
     changed,
+    reposted,
     dueDate,
     today,
   }: DueContext & {
@@ -347,10 +369,12 @@ export function undeliveredTexts(
     filed: boolean;
     differing: ReadonlySet<number>;
     changed: ReadonlySet<number>;
+    reposted: ReadonlySet<number>;
   },
 ): string[] {
   const forSupport = notices.filter((u) => changed.has(u.employeeId));
-  const rest = notices.filter((u) => !changed.has(u.employeeId));
+  const toPost = notices.filter((u) => reposted.has(u.employeeId) && !forSupport.includes(u));
+  const rest = notices.filter((u) => !forSupport.includes(u) && !toPost.includes(u));
   const refused = filed
     ? rest.filter((u) => u.canPrint === false || differing.has(u.employeeId))
     : [];
@@ -364,6 +388,7 @@ export function undeliveredTexts(
     ...(refused.length === 0
       ? []
       : [cantPrintUndelivered(refused, { year, by: bouncedBy(dueDate, failedOn, today) })]),
+    ...toPost.map((u) => willBePostedText(u, { year, dueDate, today })),
     ...forSupport.map((u) => failedRecordChangedText(u, { year, today })),
   ];
 }

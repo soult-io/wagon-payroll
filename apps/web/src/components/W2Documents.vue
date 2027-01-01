@@ -8,7 +8,6 @@ import { computed } from "vue";
 import Button from "primevue/button";
 import type { AsFiledEntry } from "@payroll/shared";
 import { adminFilingsApi, type W2FiguresRow } from "../lib/api";
-import { DONT_PRINT_TEXT } from "../lib/ein-not-recorded-copy";
 import {
   type AsFiledActions,
   type AsFiledPlace,
@@ -34,6 +33,8 @@ const props = defineProps<{
   /** The print packet of the W-2 of now, or its correction, may go out. */
   canPrintNow: boolean;
   isOwedOnPaper: boolean;
+  /** Instead of the print button of a row for support. */
+  supportText: string;
   /** The warning above the buttons, as paragraphs. */
   warning: string[];
   actions: AsFiledActions | undefined;
@@ -49,6 +50,8 @@ const id = computed(() => props.row.employeeId);
 const ownId = computed(() => (props.place === "name" ? `name-${id.value}` : String(id.value)));
 const warningId = computed(() => `w2-compare-${ownId.value}`);
 const copyDHelpId = computed(() => `w2-copy-d-${ownId.value}`);
+const supportId = computed(() => `w2-support-${ownId.value}`);
+const hasSupportText = computed(() => props.isForSupport && !props.row.blocked);
 const hasWarning = computed(() => !props.row.blocked && props.warning.length > 0);
 /** The warning then comes after the reason. */
 const isWarningAfter = computed(() => props.actions !== undefined && !props.actions.canPrint);
@@ -70,6 +73,7 @@ const copyDHelpIds = computed(
     [
       props.given?.text ? `w2-given-${props.place}-${id.value}` : "",
       copyDHelp.value ? copyDHelpId.value : "",
+      hasSupportText.value ? supportId.value : "",
     ]
       .filter(Boolean)
       .join(" ") || undefined,
@@ -142,7 +146,7 @@ const printHelpIds = computed(
         :place="place"
         part="reprint"
       />
-      <span v-if="isForSupport && !row.blocked" class="small">{{ DONT_PRINT_TEXT }}</span>
+      <span v-if="hasSupportText" :id="supportId" class="small">{{ supportText }}</span>
       <template v-else-if="canPrintNow && !row.blocked">
         <a
           :aria-describedby="printHelpIds"
@@ -163,6 +167,7 @@ const printHelpIds = computed(
           v-if="isOwedOnPaper"
           :label="MARK_GIVEN"
           :aria-label="`Mark ${row.legalName}'s corrected W-2 as given on paper`"
+          :aria-describedby="row.filedCorrection ? printHelpIds : undefined"
           icon="pi pi-check"
           size="small"
           text
