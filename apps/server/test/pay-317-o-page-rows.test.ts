@@ -385,8 +385,10 @@ describe("O. 23. without a row", () => {
     it.each(PHASES)("they got an older W-2, and support isn't needed, phase %s", async (phase) => {
       today(DAY[phase]);
       const p = await open(listWith([], { ownCopy: [mayOwn(row(SAM), OLDER)] }));
-      showsOnly(apart(p), [T.T102, FIRST, O.T132([SAM]), T.T10(SAM), O.T127(SAM, phase), O.T121]);
-      inOrder(apart(p), [T.T102, FIRST, O.T132([SAM]), T.T10(SAM), O.T127(SAM, phase), O.T121]);
+      // CORRECTED is said in the steps, so not once more above the button.
+      const steps = [T.T10(SAM), O.T127(SAM, phase), O.T123(SAM), O.T121];
+      showsOnly(apart(p), [T.T102, FIRST, O.T132([SAM]), ...steps]);
+      inOrder(apart(p), [T.T102, FIRST, O.T132([SAM]), ...steps]);
       expect(nameOf(button(apart(p), O.T121))).toBe(O.T122(SAM));
     });
 
@@ -410,11 +412,13 @@ describe("O. 23. without a row", () => {
     describe("they have a W-2, our record was changed, and they have none here now", () => {
       const changed = (r: Row, over: Over = {}) =>
         differs(r, "filed", { recordChanged: true, ...over });
+      /** The entry of somebody without a W-2 now has the name, because no row has it. */
+      const gone = (r: Row, over: Over = {}) => changed(r, { legalName: r.legalName, ...over });
       /** How often the page says it, in every form. */
       const said = (p: Page) => times(p.root, T.REVISIONS_DIFFER(SAM));
 
       it("nothing to record: named here once, with the reason and support", async () => {
-        const p = await open(listWith([], { givenDiffers: [changed(row(SAM))] }));
+        const p = await open(listWith([], { givenDiffers: [gone(row(SAM))] }));
         inOrder(apart(p), [T.T102, T.T10(SAM), T206(SAM)]);
         expect([said(p), times(apart(p), T206(SAM))]).toEqual([1, 1]);
         expect(buttons(p.root, O.T121)).toEqual([]);
@@ -424,7 +428,7 @@ describe("O. 23. without a row", () => {
       it("can be recorded: the button under it, once", async () => {
         const r = row(SAM);
         const own = mayOwn(r, { ...SUPPORT, markHint: true });
-        const p = await open(listWith([], { givenDiffers: [changed(r)], ownCopy: [own] }));
+        const p = await open(listWith([], { givenDiffers: [gone(r)], ownCopy: [own] }));
         inOrder(apart(p), [T.T10(SAM), T206(SAM), O.T218, O.T126(SAM), O.T121]);
         expect([said(p), buttons(p.root, O.T121).length]).toEqual([1, 1]);
       });
@@ -436,7 +440,7 @@ describe("O. 23. without a row", () => {
         const r = row(SAM);
         const p = await open(
           listWith([], {
-            givenDiffers: [changed(r, { bounced: true })],
+            givenDiffers: [gone(r, { bounced: true })],
             undeliveredNotices: [notice(r)],
             ownCopy: canRecord ? [mayOwn(r, SUPPORT)] : [],
           }),

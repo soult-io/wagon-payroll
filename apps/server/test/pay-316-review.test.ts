@@ -149,14 +149,19 @@ describe("V14 (b): the employee's list describes the copy they keep", () => {
     },
   );
 
-  it("guard: a former employee: the form count of the W-2 of now, not downloadable, as before", async () => {
+  it("a former employee: the copy that went online, with its form count (PAY-317)", async () => {
     const ann = await keepsOneForm("portal_notice");
     await env.t.pglite.query(
       "UPDATE employees SET status = 'terminated', termination_date = '2027-01-13' WHERE id = $1",
       [ann.employeeId],
     );
-    expect(await mine(env, ann)).toEqual({ ready: true, downloadable: false, formCount: 2 });
-    expect(answer(await download(env, ann))).toEqual([409, "w2_not_available"]);
+    expect(await mine(env, ann)).toEqual({ ready: true, downloadable: true, formCount: 1 });
+    const before = await allRows(env);
+    const res = await download(env, ann);
+    expect(answer(res)).toEqual([200, "PDF"]);
+    expect(await amounts(res)).toEqual([AS_FILED]);
+    expect((await shown(res.rawPayload)).corrected).toBe(false);
+    expect(await allRows(env), "nothing is recorded").toEqual(before);
   });
 });
 

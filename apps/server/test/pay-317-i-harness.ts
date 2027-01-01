@@ -128,6 +128,8 @@ export interface GivenDiffers {
   recordChanged?: true;
   /** A W-2 from after the filing reached them, and it is another one than the filed. */
   changedAfter?: true;
+  /** Only with recordChanged and without a W-2 now: no row has the name. */
+  legalName?: string;
 }
 interface Lists {
   w2s: (Record<string, unknown> & { employeeId: number })[];
