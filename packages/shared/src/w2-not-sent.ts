@@ -83,7 +83,25 @@ interface Place {
   leaves: string;
   /** Where "Print W-2 as filed" is. */
   printButton: (block: readonly W2NotSentEmployee[]) => string;
+  /** Where MARK_OWN_COPIES is, after "select Mark own copies as given". */
+  ownButton: (people: readonly W2NotSentEmployee[], year: number) => string;
 }
+
+/** The button that records the owner's own copies. */
+export const MARK_OWN_COPIES = "Mark own copies as given";
+
+/** An employee without a W-2 now has no row, so their button is in the note. */
+function ownButtonOnPage(people: readonly W2NotSentEmployee[], year: number): string {
+  const noRow = people.filter((e) => e.noW2Now).map((e) => e.legalName);
+  const one = people.length === 1;
+  if (noRow.length === people.length) {
+    return one ? `under "${noRow[0]}'s ${year} W-2" in this note` : "under each name in this note";
+  }
+  if (one) return "next to their name in the list below";
+  const inNote = noRow.length > 0 ? `. For ${joinLabels(noRow)}, the button is in this note` : "";
+  return `next to each name in the list below${inNote}`;
+}
+
 /** An employee without a W-2 now has no row, so their button is in the note. */
 function printButtonOnPage(block: readonly W2NotSentEmployee[]): string {
   const noRow = block.filter((e) => e.noW2Now).map((e) => e.legalName);
@@ -102,6 +120,7 @@ const PAGE: Place = {
   hasW2cSteps: true,
   leaves: "They leave this list",
   printButton: (block) => `Select Print W-2 as filed ${printButtonOnPage(block)}.`,
+  ownButton: ownButtonOnPage,
 };
 const EMAIL: Place = {
   list: "on the W-2/W-3 page",
@@ -114,6 +133,7 @@ const EMAIL: Place = {
   leaves: "They leave the list on that page",
   printButton: (block) =>
     `On the W-2/W-3 page, select Print W-2 as filed for ${block.length === 1 ? "them" : "each of them"}.`,
+  ownButton: (people) => `on the W-2/W-3 page${people.length === 1 ? "" : " for each of them"}`,
 };
 
 const SOME_STATES_EARLIER = "Some states set an earlier date, especially for someone who has left.";
@@ -183,13 +203,30 @@ function whyOf(
   return lost.length > 0 ? [why, someWithoutW2Text(lost, year, place)] : [why];
 }
 
+/** They have a different W-2 from before the filing, so the next copies need CORRECTED. */
+const hasOlderCopy = ({ asFiled }: W2NotSentEmployee): boolean => asFiled?.olderCopy === true;
+const isAllOlder = (people: readonly W2NotSentEmployee[]): boolean => people.every(hasOlderCopy);
+const olderNames = (people: readonly W2NotSentEmployee[]): string =>
+  joinLabels(people.filter(hasOlderCopy).map((e) => e.legalName));
+
+/** Before the copies are given out; []: nobody in the block needs the mark. */
+function writeCorrected(block: readonly W2NotSentEmployee[]): string[] {
+  if (!block.some(hasOlderCopy)) return [];
+  const whose = isAllOlder(block) ? "" : ` for ${olderNames(block)}`;
+  return [`Write CORRECTED on copies B, C and 2 first${whose}.`];
+}
+
 /** They were in the filing: give them the W-2 that was sent. */
-function giveFiledW2Steps(block: readonly W2NotSentEmployee[], place: Place): string[] {
+function giveFiledW2Steps(
+  block: readonly W2NotSentEmployee[],
+  year: number,
+  place: Place,
+): string[] {
   const one = block.length === 1;
   const compare = block.every((e) => e.noW2Now)
     ? ""
     : ` To compare, select Download Copy D ${place.list}.`;
-  const steps = one
+  const [find = "", give = ""] = one
     ? [
         `Find your own copy of the W-2 you sent to Social Security (SSA) for them. Check that it's right.${compare} If you don't have your own copy, contact support.`,
         `Give them ${GIVE_COPIES} to SSA. Don't use a W-2 from this app, because it may not match.`,
@@ -198,7 +235,13 @@ function giveFiledW2Steps(block: readonly W2NotSentEmployee[], place: Place): st
         `Find your own copies of the W-2s you sent to Social Security (SSA) for them. Check that they're right.${compare} If you don't have your own copies, contact support.`,
         `Give each of them ${GIVE_COPIES} to SSA. Don't use W-2s from this app, because they may not match.`,
       ];
-  return [...steps, ...sentWrongStep(one, place)];
+  return [
+    find,
+    ...writeCorrected(block),
+    give,
+    `Then select ${MARK_OWN_COPIES} ${place.ownButton(block, year)}. ${place.leaves}, and we stop emailing you about them.`,
+    ...sentWrongStep(one, place),
+  ];
 }
 
 /** The last step on the page. */
@@ -219,31 +262,37 @@ function printAsFiledSteps(block: readonly W2NotSentEmployee[], place: Place): s
       ? ` For ${joinLabels(noRow)}, the button is under these steps.`
       : "";
   const button = place.printButton(block);
+  const ownCopies = [
+    `Give them your own copies (B, C and 2) of the W-2 you filed, then select ${MARK_OWN_COPIES}.`,
+    ...writeCorrected(block),
+    "If you don't have any, contact support.",
+  ].join(" ");
   const steps = one
     ? [
         `${button} Compare the details we show with your own copy of the W-2 you filed.`,
         `Print copies B, C and 2, and give or mail them to ${block[0]?.legalName}. Don't give them any other W-2 from this app.`,
         `Then select Mark given on paper. ${place.leaves}, and we stop emailing you about them.`,
-        "If the details don't match the W-2 you filed, or you're not sure, don't print it. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support.",
+        `If the details don't match the W-2 you filed, or you're not sure, don't print it. ${ownCopies}`,
       ]
     : [
         `${button} Compare the details we show with your own copies of the W-2s you filed.${under}`,
         "Print copies B, C and 2 for each of them, and give or mail them out. Don't give out any other W-2s from this app.",
         `Then select Mark given on paper for each one. ${place.leaves}, and we stop emailing you about them.`,
-        "If someone's details don't match the W-2 you filed, or you're not sure, don't print that W-2. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support.",
+        `If someone's details don't match the W-2 you filed, or you're not sure, don't print that W-2. ${ownCopies}`,
       ];
   return [...steps, ...sentWrongStep(one, place)];
 }
 
 /** They may not have been in the filing: check that first. */
-function leftOutSteps(one: boolean, d: W2NotSent, place: Place): string[] {
+function leftOutSteps(block: readonly W2NotSentEmployee[], d: W2NotSent, place: Place): string[] {
+  const one = block.length === 1;
   const has = one ? "If there is," : "For anyone who has one,";
   const hasNone = one ? "If there isn't," : "For anyone who doesn't,";
   const others = one ? "the other employees' W-2s" : "the W-2s you already sent";
   const file = fileLeftOutW2Text(fileByText(d.phase, d.dueDate), others);
   return [
     `Look at your own copy of what you sent to Social Security (SSA), or contact support if you don't have one. Is there a W-2 for ${one ? "them" : "each of them"}?`,
-    `${has} give them ${GIVE_COPIES}. Don't print one from this app.`,
+    `${has} give them ${GIVE_COPIES}. Don't print one from this app. Then select ${MARK_OWN_COPIES} ${place.ownButton(block, d.year)}.`,
     `${hasNone} ${place.checkW2} ${file} Then select Print packet and give it to them. If the name, SSN, amounts or EIN aren't right, contact support before you file it or give it out.`,
     `${hasNone} also check any state or local wage and tax reports you filed for ${d.year}. If they're missing there too, ask that agency how to add them.`,
     d.recomputeSafe
@@ -308,8 +357,10 @@ function stepsOf(
   place: Place,
 ): string[] {
   if (kind === "support") return [];
-  if (kind === "not_in_filing") return leftOutSteps(block.length === 1, d, place);
-  return kind === "print" ? printAsFiledSteps(block, place) : giveFiledW2Steps(block, place);
+  if (kind === "not_in_filing") return leftOutSteps(block, d, place);
+  return kind === "print"
+    ? printAsFiledSteps(block, place)
+    : giveFiledW2Steps(block, d.year, place);
 }
 
 function blocksOf<E extends W2NotSentEmployee>(d: W2NotSent<E>, place: Place): W2NotSentBlock<E>[] {
@@ -330,7 +381,38 @@ export function isAllForSupport(employees: readonly W2NotSentEmployee[]): boolea
   return employees.every(isSupportOnly);
 }
 
+/** In place of "no record that we sent it": they did get a W-2, an older one. */
+export function olderCopyRecordText(names: readonly string[]): string {
+  return names.length === 1
+    ? `${names[0]} got a W-2 from this app before you filed, and it may have shown different details. We have no record that we sent them the W-2 you filed marked CORRECTED, or that you marked it as given.`
+    : `${joinLabels(names)} got W-2s from this app before you filed, and those may have shown different details. We have no record that we sent them the W-2s you filed marked CORRECTED, or that you marked them as given.`;
+}
+
+/** The same about the others, next to olderCopyRecordText. */
+export function noRecordForText(names: readonly string[], maybeNotFiled: boolean): string {
+  const one = names.length === 1;
+  const filed = one ? "the W-2 you filed" : "the W-2s you filed";
+  const theirs = one ? "their W-2" : "their W-2s";
+  return `For ${joinLabels(names)}, we have no record that we sent ${maybeNotFiled ? theirs : filed}, or that you marked ${one ? "it" : "them"} as given.`;
+}
+
 function recordText(employees: readonly W2NotSentEmployee[]): string {
+  const older = employees.filter(hasOlderCopy);
+  if (older.length > 0) {
+    const others = employees.filter((e) => !hasOlderCopy(e));
+    const maybeNotFiled = others.some((e) => e.reason === "not_in_filing");
+    return [
+      ...(others.length > 0
+        ? [
+            noRecordForText(
+              others.map((e) => e.legalName),
+              maybeNotFiled,
+            ),
+          ]
+        : []),
+      olderCopyRecordText(older.map((e) => e.legalName)),
+    ].join(" ");
+  }
   const one = employees.length === 1;
   const gotAnother = employees.some((e) => e.asFiled?.reason === "w2_changed_after_filing");
   // The reason says "got a different W-2", and "it" would read as that one.
@@ -349,9 +431,15 @@ const wasDueText = (one: boolean, due: string): string =>
   `${one ? "It was" : "They were"} due by ${due} at the latest.`;
 
 const ALREADY_GAVE = "Already gave them your own copy?";
-const ALREADY_GAVE_DONE =
-  "If it matches the one you filed, and the filed one was right, there's nothing more to do.";
 const TELL_SUPPORT = "Tell support when you contact them.";
+
+/** After ALREADY_GAVE: how to record it. `then`: what that changes. */
+function alreadyGaveText({ employees, year }: W2NotSent, place: Place, then: string): string {
+  const select = `If it matches the one you filed, select ${MARK_OWN_COPIES} ${place.ownButton(employees, year)}.`;
+  if (!employees.some(hasOlderCopy)) return `${select} ${then}`;
+  const did = isAllOlder(employees) ? "Did" : `For ${olderNames(employees)}: did`;
+  return `${select} ${then} ${did} the copies you gave not say CORRECTED? Give a new set with CORRECTED written on it, and record the day you do that.`;
+}
 
 export interface W2NotSentNote<E extends W2NotSentEmployee = W2NotSentEmployee> {
   heading: string;
@@ -386,18 +474,23 @@ function sentWrongItems(phase: DuePhase, due: string): string[] {
 
 type NoteLead = Pick<W2NotSentNote, "heading" | "when">;
 
+const markedW2s = (one: boolean, year: number): string =>
+  one ? `a ${year} W-2 marked CORRECTED` : `${year} W-2s marked CORRECTED`;
+
 function giveNoteLead({ employees, year, phase, dueDate }: W2NotSent): NoteLead {
   const due = longIsoDate(dueDate);
   const one = employees.length === 1;
-  const give = one
-    ? `Give ${employees[0]?.legalName} their ${year} W-2`
-    : `Give ${employees.length} employees their ${year} W-2s`;
+  const isOlder = isAllOlder(employees);
+  const who = one ? `Give ${employees[0]?.legalName}` : `Give ${employees.length} employees`;
+  const give = `${who} ${isOlder ? markedW2s(one, year) : `their ${year} ${one ? "W-2" : "W-2s"}`}`;
+  // They did get a W-2, so nothing says that one was due.
+  const wasDue = isOlder ? "" : `${wasDueText(one, due)} `;
   return {
     heading: `${give} ${{ before: `by ${due}`, on: `today, ${due}`, late: "now" }[phase]}`,
     when: {
       before: `Do it as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
       on: `Do it today. ${SOME_STATES_EARLIER}`,
-      late: `${wasDueText(one, due)} ${one ? "Give it to them" : "Give them out"} as soon as you can.`,
+      late: `${wasDue}${one ? "Give it to them" : "Give them out"} as soon as you can.`,
     }[phase],
   };
 }
@@ -439,7 +532,7 @@ export function w2NotSentNote<E extends W2NotSentEmployee>(d: W2NotSent<E>): W2N
       question: ALREADY_GAVE,
       text: forSupport
         ? TELL_SUPPORT
-        : `${ALREADY_GAVE_DONE} We can't record that here yet, so this note stays.`,
+        : alreadyGaveText(d, PAGE, `${PAGE.leaves}, and we stop emailing you about them.`),
     },
   };
 }
@@ -454,11 +547,13 @@ export interface W2NotSentEmail {
 function giveEmailLead({ employees, year, phase, dueDate }: W2NotSent): string {
   const due = longIsoDate(dueDate);
   const one = employees.length === 1;
-  const give = `Please give ${joinLabels(employees.map((e) => e.legalName))} their ${year} ${one ? "W-2" : "W-2s"}`;
+  const isOlder = isAllOlder(employees);
+  const what = isOlder ? markedW2s(one, year) : `their ${year} ${one ? "W-2" : "W-2s"}`;
+  const give = `Please give ${joinLabels(employees.map((e) => e.legalName))} ${what}`;
   return {
     before: `${give} as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
     on: `${give} today, ${due}. ${SOME_STATES_EARLIER}`,
-    late: `${give} now. ${wasDueText(one, due)}`,
+    late: `${give} now.${isOlder ? "" : ` ${wasDueText(one, due)}`}`,
   }[phase];
 }
 
@@ -473,12 +568,13 @@ function supportEmailLead({ employees, year, phase, dueDate }: W2NotSent): strin
   }[phase];
 }
 
-const noMoreEmailsText = (one: boolean): string =>
-  `We don't plan to email you about this again unless something changes. ${
-    one
-      ? "The W-2 is still owed until you've given it to them"
-      : "These W-2s are still owed until you've given them out"
-  }, and the W-2/W-3 page keeps showing who needs one.`;
+function noMoreEmailsText(one: boolean, isOlder: boolean): string {
+  const marked = isOlder ? " marked CORRECTED" : "";
+  const owed = one
+    ? `The W-2${marked} is still owed until you've given it to them`
+    : `These W-2s${marked} are still owed until you've given them out`;
+  return `We don't plan to email you about this again unless something changes. ${owed}, and the W-2/W-3 page keeps showing who needs one.`;
+}
 
 /** The body of the email to the owner, without its link. */
 export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
@@ -487,23 +583,27 @@ export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
   const late = phase === "late";
   const record = recordText(employees);
   const blocks = blocksOf(d, EMAIL);
-  const last = late ? [noMoreEmailsText(one)] : [];
-  if (isAllForSupport(employees)) {
+  const forSupport = isAllForSupport(employees);
+  const last = late ? [noMoreEmailsText(one, !forSupport && isAllOlder(employees))] : [];
+  if (forSupport) {
     return {
       before: [supportEmailLead(d), record],
       blocks,
       after: [`${ALREADY_GAVE} ${TELL_SUPPORT}`, ...last],
     };
   }
-  const already = `${ALREADY_GAVE} ${ALREADY_GAVE_DONE}`;
   return {
     before: [giveEmailLead(d), `${record} ${paperText(one)}`],
     blocks,
     after: [
       `Was a name, SSN, EIN, amount, code or checkbox wrong on a W-2 you sent? Still give it to the employee ${late ? "now" : "on time"}. ${NEEDS_W2C}, which this app doesn't make. The W-2/W-3 page tells you what to do, also about your state.`,
-      late
-        ? already
-        : `${already} We can't record that in the app yet, so you may get this email again.`,
+      `${ALREADY_GAVE} ${alreadyGaveText(
+        d,
+        EMAIL,
+        late
+          ? "They then leave the list on that page."
+          : "Until you do, you may get this email again.",
+      )}`,
       ...last,
     ],
   };
