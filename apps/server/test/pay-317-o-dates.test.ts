@@ -238,17 +238,20 @@ describe("O. 14. the company's day", () => {
   });
 
   it.each([
-    ["Europe/Madrid", "2027-01-08", "2027-01-09"],
-    ["America/New_York", "2027-01-07", "2027-01-08"],
-  ])("downloaded at 03:00 UTC on the 9th, in %s: from %3$s on", async (zone, before, earliest) => {
-    const p = await ann(env);
-    await setClock(env, "2027-01-09T03:00:00Z");
-    expect((await download(env, p)).statusCode).toBe(200);
-    await goTo(env, 10);
-    await addRuns(env, p, [JUNE]);
-    await filedThen(env, p, [AUGUST]);
-    await companyIn(env, zone, () => from(p, before, earliest, MARKED));
-  });
+    ["Europe/Madrid", "2027-01-09", "2027-01-08"],
+    ["America/New_York", "2027-01-08", "2027-01-07"],
+  ])(
+    "downloaded at 03:00 UTC on the 9th, in %s: the day before %s is refused",
+    async (zone, earliest, before) => {
+      const p = await ann(env);
+      await setClock(env, "2027-01-09T03:00:00Z");
+      expect((await download(env, p)).statusCode).toBe(200);
+      await goTo(env, 10);
+      await addRuns(env, p, [JUNE]);
+      await filedThen(env, p, [AUGUST]);
+      await companyIn(env, zone, () => from(p, before, earliest, MARKED));
+    },
+  );
 
   it("on the first hours of 2027 in Madrid it is still 2026 in New York: no W-2 for 2026 yet", async () => {
     const p = await ann(env);

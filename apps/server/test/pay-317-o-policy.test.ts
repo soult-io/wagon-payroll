@@ -177,7 +177,7 @@ describe("O. 31. when support has to say which W-2 is right", () => {
     ],
     ["identity not recorded alone", { ...filed, ...hidden }, false, null],
   ] as [string, Record<string, unknown>, boolean, string | null][])(
-    "%s: %4$s",
+    "%s",
     async (_n, f, another, answer) => {
       expect((await policy()).supportReason(f, another)).toBe(answer);
     },

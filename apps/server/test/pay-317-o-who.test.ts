@@ -347,7 +347,7 @@ describe("O. 13. what the owner confirms", () => {
     ["the business name, and nobody recorded why", () => save(env, "N"), false],
     ["nothing", async () => undefined, false],
   ] as [string, (p: Person) => Promise<unknown>, boolean][])(
-    "between the download and the filing changed %s (CORRECTED: %3$s)",
+    "between the download and the filing changed %s",
     async (_n, change, marked) => {
       const p = await changedBetween(change);
       expect((await may(env, p))?.ask).toEqual(marked ? MARKED : PLAIN);

@@ -20,6 +20,7 @@ import { expect } from "vitest";
 import { registerAppTz } from "../src/payroll/run-dates.js";
 import { clearMail } from "./pay-295-harness.js";
 import { bounce, insertGiven } from "./pay-317-i-harness.js";
+import { COPIES, MARKED, PLAIN, WRITTEN } from "./pay-317-o-codes.js";
 import {
   addRuns,
   damageFiledRow,
@@ -55,11 +56,7 @@ import {
 import { setPii, UNREADABLE } from "./pay-222-harness.js";
 import { recompute } from "./pay-236-harness.js";
 
-export const COPIES = "own_copies_as_filed";
-export const WRITTEN = "corrected_written";
-/** What is asked: always, and when an older copy differs. */
-export const PLAIN = [COPIES];
-export const MARKED = [COPIES, WRITTEN];
+export { COPIES, MARKED, PLAIN, WRITTEN };
 
 export const OWN_GIVEN = "w2_furnishing.own_copy_given";
 export const TAKEN_BACK = "w2_furnishing.own_copy_taken_back";
