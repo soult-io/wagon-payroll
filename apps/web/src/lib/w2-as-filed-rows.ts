@@ -19,6 +19,7 @@ import {
   longIsoDate,
 } from "@payroll/shared";
 import type { UndeliveredNotice, W2FiguresRow } from "./api";
+import { onlineForSupportReason } from "./w2-employer-copy";
 import { undeliveredNoticesText } from "./w2-filing";
 
 export const PRINT_AS_FILED = "Print W-2 as filed";
@@ -267,13 +268,13 @@ export const recordChangedText = (
     ? asFiledRefusalLine("w2_revisions_differ", { name, year })
     : givenRecordChangedText(name, year);
 
-/** The same where the email about their W-2 failed. */
-function failedRecordChangedText(
-  notice: UndeliveredNotice,
+/** Somebody for support whose email about the W-2 failed. `reason`: why, and what not to do. */
+function failedForSupportText(
+  { legalName: name, failedOn }: UndeliveredNotice,
+  reason: string,
   { year, today }: { year: number; today: string },
 ): string {
-  const { legalName: name, failedOn } = notice;
-  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${thirtyDayLimit(failedOn, today)}.`;
+  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${reason} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${thirtyDayLimit(failedOn, today)}.`;
 }
 
 /** They downloaded another W-2 after the filing, and no W-2 can be printed for them: support decides. */
@@ -358,7 +359,8 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
  * 2026) those whose W-2 can't be printed here have their own paragraph, and so
  * have the `differing`: their packet could be a copy other than the filed one.
  * The `changed` are for support, each with the reason. The `reposted` get a
- * corrected W-2 online with a new email, so paper comes second.
+ * corrected W-2 online with a new email, so paper comes second. The
+ * `onlineForSupport` have a W-2 online that only support can correct.
  */
 export function undeliveredTexts(
   notices: readonly UndeliveredNotice[],
@@ -368,6 +370,7 @@ export function undeliveredTexts(
     differing,
     changed,
     reposted,
+    onlineForSupport,
     dueDate,
     today,
   }: DueContext & {
@@ -376,11 +379,22 @@ export function undeliveredTexts(
     differing: ReadonlySet<number>;
     changed: ReadonlySet<number>;
     reposted: ReadonlySet<number>;
+    onlineForSupport: ReadonlySet<number>;
   },
 ): string[] {
-  const forSupport = notices.filter((u) => changed.has(u.employeeId));
-  const toPost = notices.filter((u) => reposted.has(u.employeeId) && !forSupport.includes(u));
-  const rest = notices.filter((u) => !forSupport.includes(u) && !toPost.includes(u));
+  const rest: UndeliveredNotice[] = [];
+  const own: string[] = [];
+  for (const u of notices) {
+    const { employeeId: id, legalName: name } = u;
+    if (changed.has(id)) {
+      const reason = `${recordChangedReason(name, year)} ${NO_NEW_W2}`;
+      own.push(failedForSupportText(u, reason, { year, today }));
+    } else if (onlineForSupport.has(id)) {
+      own.push(failedForSupportText(u, onlineForSupportReason(name), { year, today }));
+    } else if (reposted.has(id)) {
+      own.push(willBePostedText(u, { year, dueDate, today }));
+    } else rest.push(u);
+  }
   const refused = filed
     ? rest.filter((u) => u.canPrint === false || differing.has(u.employeeId))
     : [];
@@ -394,8 +408,7 @@ export function undeliveredTexts(
     ...(refused.length === 0
       ? []
       : [cantPrintUndelivered(refused, { year, by: bouncedBy(dueDate, failedOn, today) })]),
-    ...toPost.map((u) => willBePostedText(u, { year, dueDate, today })),
-    ...forSupport.map((u) => failedRecordChangedText(u, { year, today })),
+    ...own,
   ];
 }
 

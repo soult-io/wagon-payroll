@@ -98,9 +98,12 @@ export const paperTooText = (name: string): string =>
 /** After the banner that counts the corrected paper W-2s. */
 export const ELECTRONIC_ON_PAPER_TEXT =
   'Anyone counted here who is marked "electronic" needs it on paper because our email about their W-2 failed.';
-/** On a row whose W-2 online only support can correct. */
+/** Only support can correct their W-2 online; the next sentence sends the owner there. */
+export const onlineForSupportReason = (name: string): string =>
+  `The W-2 ${name} got online may be different from the one you filed, and we can't correct it from here. Don't print a new copy.`;
+/** On the row. */
 export const onlineForSupportText = (name: string): string =>
-  `The W-2 ${name} got online may be different from the one you filed, and we can't correct it from here. Don't print a new copy. Contact support.`;
+  `${onlineForSupportReason(name)} Contact support.`;
 
 /** The same for the rows with `employerCorrectionBlocked`; null when there is none. */
 export function blockedCorrectionText(count: number, year: number): string | null {

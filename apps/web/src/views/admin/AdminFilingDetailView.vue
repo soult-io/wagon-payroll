@@ -601,6 +601,11 @@ const toPostRows = computed(() => w2Rows.value.filter((r) => r.filedCorrection =
 const repostedIds = computed(
   () => new Set(toPostRows.value.filter((r) => !isOwedOnPaper(r)).map((r) => r.employeeId)),
 );
+/** PAY-303: whose W-2 online only support can correct. */
+const onlineForSupportIds = computed(
+  () =>
+    new Set(w2Rows.value.filter((r) => r.filedCorrection === "support").map((r) => r.employeeId)),
+);
 const filedCorrectionBlocked = computed(() =>
   blockedCorrectionText(
     otherRows.value.filter((r) => r.employerCorrectionBlocked && isForSupport(r)).length,
@@ -1652,7 +1657,7 @@ onMounted(async () => {
           data-testid="w2-undelivered-notices"
         >
           <p
-            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds, reposted: repostedIds })"
+            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds, reposted: repostedIds, onlineForSupport: onlineForSupportIds })"
             :key="text"
             class="undelivered"
           >
