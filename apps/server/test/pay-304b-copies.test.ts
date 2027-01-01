@@ -2,7 +2,7 @@
  * PAY-304 item 2, PR 1 — W-2s given to employees, and the mails, once the
  * year is filed without a New York number. Ruling 7: the box 15 answer alone
  * never corrects a copy; a copy with a blank box b is flagged when the year is
- * filed with an EIN. Independent test author, fail-first on 3ef1428; the
+ * filed with an EIN, and one that was posted online is then corrected online (PAY-303). Independent test author, fail-first on 3ef1428; the
  * implementer may not edit this file. The rule and how the filed rows get
  * into the database: pay-304b-harness.ts. "guard:" = green before the change
  * too. Synthetic data only.
@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Env222, hold, holdMail, run, visible } from "./pay-222-harness.js";
 import { caRun, mails, online, packet, paper, pdf, release } from "./pay-222-p2-pr2-harness.js";
+import { tickAt } from "./pay-295-harness.js";
 import {
   copies,
   digits,
@@ -189,20 +190,26 @@ describe("copies given after the year is filed", () => {
 describe("copies given with a blank box b, before the first EIN (New York without tax)", () => {
   // Box b "other" is left out: ruling 17 (PR 2) keeps such a copy in force.
   it.each(["on_file"] as const)(
-    "box b %s: both are flagged for the EIN; the corrected copy leaves New York blank",
+    "box b %s: online one corrected W-2 (PAY-303), on paper flagged for the EIN; both leave New York blank",
     async (ein) => {
       const c = await couple(NY_ZERO);
-      await dailyJob(env);
+      // Before the filing date, whatever the tests before this one did to the clock.
+      await noon(env, 7);
+      await tickAt(env, "2027-01-07");
       await givePaper(env, c.pat.employeeId);
       const ct = await firstEin(env);
       await fileAnswered(env, c.people, { ein, box15: { NY: "blank" } });
+      await env.t.pglite.exec("UPDATE email_outbox SET status = 'sent'");
       await dailyJob(env);
       await dailyJob(env);
       expect(await both(c)).toEqual([
-        [1, 0, true],
+        [2, 1, false],
         [1, 0, true],
       ]);
-      const [, pat] = c.people;
+      const [olga, pat] = c.people;
+      expect(await form(env, myW2(), c.olga.session)).toEqual(
+        packetOf(w2Pages(olga, EIN_A, { NY: null }), true),
+      );
       expect(await form(env, packet(pat.employeeId))).toEqual(
         packetOf(w2Pages(pat, EIN_A, { NY: null }), true),
       );
