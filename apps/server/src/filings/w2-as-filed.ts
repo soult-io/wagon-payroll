@@ -350,7 +350,10 @@ async function openPrint(
   return { input, corrected: print.corrected };
 }
 
-/** The employee's row of `revision`, while the latest revision has the same W-2 for them. */
+/**
+ * The employee's row of `revision`, while every revision with them has the same
+ * W-2 and the latest one has them, with the same name and numbers.
+ */
 async function standingRow(
   db: ReadDb,
   employeeId: number,
@@ -358,11 +361,11 @@ async function standingRow(
   revision: number,
 ): Promise<FiledRow | undefined> {
   const rows = await yearFiledRows(db, null, year);
-  const own = (r: FiledRow) => r.employeeId === employeeId;
-  const printed = rows.find((r) => own(r) && r.revision === revision);
-  const latest = rows.find((r) => own(r) && r.revision === rows[0]?.revision);
-  if (!printed || !latest) return undefined;
-  return sameFiledFigures(printed, latest) && sameIdentity(printed, latest) ? printed : undefined;
+  const own = rows.filter((r) => r.employeeId === employeeId);
+  const printed = own.find((r) => r.revision === revision);
+  const latest = own.find((r) => r.revision === rows[0]?.revision);
+  if (!printed || !latest || !sameIdentity(printed, latest)) return undefined;
+  return own.every((r) => sameFiledFigures(r, printed)) ? printed : undefined;
 }
 
 function sameIdentity(a: FiledRow, b: FiledRow): boolean {

@@ -23,8 +23,6 @@ import {
   identityChangedSince,
 } from "./w2-copy-facts.js";
 import {
-  copyHash,
-  countedRows,
   type EmployerCorrection,
   type FiledYear,
   type FrozenFigures,
@@ -33,14 +31,13 @@ import {
   filedYearOf,
   type FurnishingRow,
   furnishingRowsByEmployee,
-  hashVersionFor,
-  isCorrected,
   isDelivered,
   isInHand,
   isSettled,
   latestRow,
   type OrdinaryCopy,
   ordinaryCopies,
+  packetCorrected,
   withFiledFigures,
 } from "./w2-furnish-core.js";
 import { ownCopiesOf } from "./w2-own-copies.js";
@@ -265,7 +262,5 @@ function isSameReprint(
 ): boolean {
   const held = latestRow(rows.filter(isInHand));
   if (held === null || copy?.print !== "ok" || !copy.isHeld) return false;
-  const hash = copyHash(f.employeeId, ctx.year, f);
-  const corrected = isCorrected(countedRows(rows, f), hash, hashVersionFor(ctx.year));
-  return corrected === held.corrected && !identityChangedSince(ctx, held);
+  return packetCorrected(rows, ctx.year, f) === held.corrected && !identityChangedSince(ctx, held);
 }

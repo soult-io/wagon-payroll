@@ -26,7 +26,6 @@ import { save } from "./pay-304e-harness.js";
 import {
   addRuns,
   amounts,
-  answer,
   AS_FILED,
   dailyRun,
   download,
@@ -363,10 +362,14 @@ describe.each(HOWS)("K. she has the W-2 of revision 1, %s", (how: How) => {
 
   if (how !== HOWS[2]) {
     it.each(AGAIN)(
-      "%s: her download is the copy she has, and nothing is sent",
+      how === "online"
+        ? "%s: her download is the copy she has, and nothing is sent"
+        : "%s: no download, because it never went online (PAY-303), and nothing is sent",
       async (_n, runs) => {
         const p = await has(runs);
-        expect(await look(await download(env, p))).toEqual(packetLook(p));
+        const res = await nothing(env, () => download(env, p));
+        if (how === "online") expect(await look(res)).toEqual(packetLook(p));
+        else expect(res.statusCode).toBe(409);
         await sendsNothing(p, await methodsOf(env, p));
       },
     );
@@ -387,9 +390,8 @@ describe("K. she has a W-2, more cases", () => {
       expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: false });
       const former = (await lists(env)).formerEmployeeAccess;
       expect(former.map((e) => [e.employeeId, e.canMarkPaper])).toEqual([[p.employeeId, possible]]);
-      expect(answer(await download(env, p))).toEqual(
-        possible ? [200, "PDF"] : [409, "w2_not_available"],
-      );
+      // PAY-303: the copy that went online stays hers, whatever her pay is now.
+      expect(await look(await download(env, p))).toEqual(packetLook(p));
       expect(await look(await versionCopyD(env, p))).toEqual(copyDLook(p));
       if (possible) await bothWork(env, p, {});
       else await bothRefuse(env, p);
