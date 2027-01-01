@@ -92,7 +92,8 @@ that shape it can give wrong numbers. Known gaps:
   maintainers' own servers.
 - Dates and times in the web app always show in the Europe/Madrid time zone.
   The server also works out "today" (deadlines, reminders, daily jobs) in
-  Madrid unless you set `APP_TZ` to your own time zone.
+  Madrid unless you set `APP_TZ` to your own time zone. "Today" on the W-2/W-3
+  page follows `APP_TZ` too.
 
 **Out of scope by design:** Wagon Payroll doesn't move money (no direct
 deposit) and doesn't file or pay anything for you. You pay deposits on EFTPS

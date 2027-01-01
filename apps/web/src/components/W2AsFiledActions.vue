@@ -1,40 +1,40 @@
 <script setup lang="ts">
 /**
  * PAY-317: the buttons for a W-2 as it was filed, with the text above them: in
- * the W-2 list, and for an employee without a row in a message at the top.
+ * the W-2 list, and for an employee without a row in a message at the top
+ * (W2TopPerson.vue).
  */
 import { computed } from "vue";
 import Button from "primevue/button";
-import type { AsFiledEntry } from "@payroll/shared";
-import { useDates } from "../composables/useDates";
+import type { AsFiledRequest } from "../composables/useAsFiledW2s";
 import {
   type AsFiledActions,
   asFiledButtonId,
   type AsFiledPlace,
   MARK_GIVEN,
   PRINT_AS_FILED,
-  printedAsFiledText,
-  w2Label,
 } from "../lib/w2-as-filed-rows";
 
-const props = defineProps<{ actions: AsFiledActions; place: AsFiledPlace; year: number }>();
-const emit = defineEmits<{
-  open: [kind: "print" | "given", entry: AsFiledEntry, place: AsFiledPlace];
+const props = defineProps<{
+  actions: AsFiledActions;
+  place: AsFiledPlace;
+  /** The row also has "Mark given on paper" for the W-2 of now. */
+  hasOtherMark?: boolean;
 }>();
-const { date } = useDates();
+const emit = defineEmits<{ open: [request: AsFiledRequest] }>();
 
 const entry = computed(() => props.actions.entry);
 const helpId = computed(() => `w2-as-filed-help-${props.place}-${entry.value.employeeId}`);
 const buttonId = (action: "print" | "given") =>
   asFiledButtonId(action, props.place, entry.value.employeeId);
+const markName = computed(() => {
+  const name = `${MARK_GIVEN}: ${entry.value.legalName}`;
+  return props.hasOtherMark ? `${name}, W-2 printed as filed` : name;
+});
 </script>
 
 <template>
   <div class="as-filed-actions" :class="{ top: place === 'top' }" data-testid="w2-as-filed-actions">
-    <template v-if="place === 'top'">
-      <p><strong>{{ w2Label(entry.legalName, year) }}</strong></p>
-      <p v-if="entry.print">{{ printedAsFiledText(date(entry.print.on)) }}</p>
-    </template>
     <p v-if="actions.refusal">{{ actions.refusal }}</p>
     <p v-if="actions.help" :id="helpId">{{ actions.help }}</p>
     <Button
@@ -47,18 +47,18 @@ const buttonId = (action: "print" | "given") =>
       size="small"
       :outlined="!actions.canMark"
       :text="actions.canMark"
-      @click="emit('open', 'print', entry, place)"
+      @click="emit('open', { kind: 'print', entry, place })"
     />
     <Button
       v-if="actions.canMark"
       :id="buttonId('given')"
       :label="MARK_GIVEN"
-      :aria-label="`${MARK_GIVEN}: ${entry.legalName}`"
+      :aria-label="markName"
       :aria-describedby="actions.canPrint ? undefined : helpId"
       icon="pi pi-check"
       size="small"
       outlined
-      @click="emit('open', 'given', entry, place)"
+      @click="emit('open', { kind: 'given', entry, place })"
     />
   </div>
 </template>

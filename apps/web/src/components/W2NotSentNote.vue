@@ -5,24 +5,27 @@
  * the same as in the email. The rows of these employees link to the heading.
  */
 import Message from "primevue/message";
-import type { AsFiledEntry, W2NotSentNote } from "@payroll/shared";
+import type { W2NotSentNote } from "@payroll/shared";
+import type { AsFiledRequest } from "../composables/useAsFiledW2s";
 import type { W2NotSentRow } from "../lib/api";
-import type { AsFiledActions, AsFiledPlace } from "../lib/w2-as-filed-rows";
+import type { AsFiledActions } from "../lib/w2-as-filed-rows";
 import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
-import W2AsFiledActions from "./W2AsFiledActions.vue";
+import type { OwnCopyAction } from "../lib/w2-own-copy-rows";
+import W2TopPerson from "./W2TopPerson.vue";
 
 const props = defineProps<{
   note: W2NotSentNote<W2NotSentRow>;
   /** PAY-317: the buttons by employee; shown here for those without a row in the list. */
   actions: ReadonlyMap<number, AsFiledActions>;
+  ownCopies: ReadonlyMap<number, OwnCopyAction>;
   year: number;
 }>();
-const emit = defineEmits<{
-  open: [kind: "print" | "given", entry: AsFiledEntry, place: AsFiledPlace];
-}>();
+const emit = defineEmits<{ open: [request: AsFiledRequest] }>();
 
-const withoutRow = (employees: readonly W2NotSentRow[]): AsFiledActions[] =>
-  employees.flatMap((e) => (e.noW2Now ? (props.actions.get(e.employeeId) ?? []) : []));
+const withoutRow = (employees: readonly W2NotSentRow[]): W2NotSentRow[] =>
+  employees.filter(
+    ({ noW2Now, employeeId: id }) => noW2Now && (props.actions.has(id) || props.ownCopies.has(id)),
+  );
 </script>
 
 <template>
@@ -45,14 +48,16 @@ const withoutRow = (employees: readonly W2NotSentRow[]): AsFiledActions[] =>
       <ol v-if="block.steps.length">
         <li v-for="step in block.steps" :key="step">{{ step }}</li>
       </ol>
-      <W2AsFiledActions
+      <W2TopPerson
         v-for="p in withoutRow(block.employees)"
-        :key="p.entry.employeeId"
+        :key="p.employeeId"
         class="person"
-        :actions="p"
-        place="top"
+        :legal-name="p.legalName"
+        :employee-id="p.employeeId"
         :year="year"
-        @open="(...task) => emit('open', ...task)"
+        :actions="actions.get(p.employeeId)"
+        :own="ownCopies.get(p.employeeId)"
+        @open="(request) => emit('open', request)"
       />
     </template>
     <template v-if="note.wrong">

@@ -24,16 +24,26 @@ export const GIVEN_LABEL = "Yes, it's been given";
 export const givenToast = (name: string, year: number): string =>
   `${name}'s ${year} W-2 is marked as given.`;
 
+/** No date, or one after `today`; null: neither. ISO dates. */
+export function missingOrFuture(handedOn: string | undefined, today: string): string | null {
+  if (handedOn === undefined) return "Enter the date you handed it over or mailed it.";
+  return handedOn > today
+    ? "This date is in the future. Enter the day you handed it over or mailed it."
+    : null;
+}
+
+/** No answer came. `look`: where the owner sees whether it was saved. */
+export const unknownResultText = (look: string): string =>
+  `We can't tell whether that was saved. Close this window and ${look} before you try again.`;
+
 /** What is wrong with the date, or null. ISO dates; `earliest`: the day of the print, `longDate` writes it. */
 export function dateError(
   handedOn: string | undefined,
   { today, earliest }: { today: string; earliest: string },
   longDate: (iso: string) => string,
 ): string | null {
-  if (handedOn === undefined) return "Enter the date you handed it over or mailed it.";
-  if (handedOn > today) {
-    return "This date is in the future. Enter the day you handed it over or mailed it.";
-  }
+  const wrong = missingOrFuture(handedOn, today);
+  if (wrong !== null || handedOn === undefined) return wrong;
   return handedOn < earliest
     ? `You printed this W-2 here on ${longDate(earliest)}. Enter that date or a later one.`
     : null;
@@ -75,8 +85,6 @@ export function givenFailure(
   return {
     kind: "final",
     title: null,
-    texts: [
-      `We can't tell whether that was saved. Close this window and ${where} before you try again.`,
-    ],
+    texts: [unknownResultText(where)],
   };
 }

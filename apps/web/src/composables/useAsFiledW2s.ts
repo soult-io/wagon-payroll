@@ -1,7 +1,8 @@
 /**
- * PAY-317: the state behind "Print W-2 as filed" and "Mark given on paper" on
- * the W-2/W-3 page: what each row and message shows, which window is open, and
- * where the focus goes when it closes. Texts: lib/w2-as-filed-rows.ts.
+ * PAY-317: the state behind "Print W-2 as filed", "Mark given on paper" and the
+ * owner's own copies (useOwnCopies.ts) on the W-2/W-3 page: what each row and
+ * message shows, which window is open, and where the focus goes when it closes.
+ * Texts: lib/w2-as-filed-rows.ts.
  */
 
 import {
@@ -11,11 +12,14 @@ import {
   duePhase,
   type GivenAsFiledEntry,
   type GivenDiffersEntry,
+  type OwnCopyEntry,
+  type OwnCopyGivenEntry,
 } from "@payroll/shared";
 import { computed, nextTick, type Ref, ref } from "vue";
 import type { UndeliveredNotice, W2FiguresRow, W2NotSentRow } from "../lib/api";
 import { givenToast } from "../lib/w2-as-filed-given";
 import {
+  type AsFiledAction,
   type AsFiledActions,
   asFiledActions,
   asFiledButtonId,
@@ -29,19 +33,25 @@ import {
   recordChangedText,
 } from "../lib/w2-as-filed-rows";
 import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
+import { OWN_NOT_IN_LIST_ID } from "../lib/w2-own-copy-rows";
+import { ownCopyToast, takenBackToast } from "../lib/w2-own-copy-window";
 import { useDates } from "./useDates";
 import { useNotify } from "./useNotify";
+import { type OwnCopyLists, useOwnCopies } from "./useOwnCopies";
 
-export interface AsFiledTask {
-  kind: "print" | "given";
-  entry: AsFiledEntry;
-  place: AsFiledPlace;
+/** The window a button opens; "own": the owner's own copies, "back": take that record back. */
+export type AsFiledRequest = { place: AsFiledPlace } & (
+  | { kind: "print" | "given"; entry: AsFiledEntry }
+  | { kind: "own"; entry: OwnCopyEntry }
+  | { kind: "back"; entry: OwnCopyGivenEntry }
+);
+export type AsFiledTask = AsFiledRequest & {
   hasRow: boolean;
   /** The note at the top names them. */
   isNamed: boolean;
-}
-/** "reload": the list may be out of date. */
-export type AsFiledOutcome = "cancelled" | "reload" | "given";
+};
+/** "reload": the list may be out of date. "done": recorded, or taken back. */
+export type AsFiledOutcome = "cancelled" | "reload" | "done";
 
 interface PageState {
   filing: Ref<{ year: number; dueDate: string } | null>;
@@ -55,10 +65,14 @@ interface PageState {
   reload: () => Promise<void>;
 }
 
-interface Lists {
-  asFiled?: AsFiledEntry[];
+interface Lists extends OwnCopyLists {
   givenAsFiled?: GivenAsFiledEntry[];
-  givenDiffers?: GivenDiffersEntry[];
+}
+
+/** What a window that is done says. */
+function toastOf({ kind, entry: { legalName: name } }: AsFiledTask, year: number): string {
+  if (kind === "own") return ownCopyToast(name, year);
+  return kind === "back" ? takenBackToast(name) : givenToast(name, year);
 }
 
 /** The first of these elements that is rendered gets the focus. */
@@ -73,6 +87,18 @@ function focusFirst(ids: readonly string[]): void {
 
 /** The same button is in Documents and, on a phone, under the name: the one that was used comes first. */
 const OTHER_PLACE = { documents: "name", name: "documents", top: "top" } as const;
+const PLACES: readonly AsFiledPlace[] = ["documents", "name", "top"];
+
+/** The headings that can take the focus, the best one first. */
+function headingsFor({ kind, hasRow, isNamed }: AsFiledTask, outcome: AsFiledOutcome): string[] {
+  const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
+  if (kind === "back" && outcome === "done") {
+    return [W2_NOT_SENT_ID, NOT_IN_LIST_ID, "w2-employees", "filing-filed"];
+  }
+  if (hasRow) return ["w2-employees", "filing-filed"];
+  const ownCopies = kind === "back" || (kind === "own" && outcome === "done");
+  return [...(ownCopies ? [OWN_NOT_IN_LIST_ID] : []), ...messages, "filing-filed"];
+}
 
 export function useAsFiledW2s(page: PageState) {
   const { companyToday } = useDates();
@@ -132,12 +158,15 @@ export function useAsFiledW2s(page: PageState) {
       ),
   );
 
-  /** In the filing, without a W-2 now, and not named by the note. */
-  const notInList = computed(() =>
-    [...actions.value.values()].filter(
-      ({ entry }) => !rowsById.value.has(entry.employeeId) && !namedIds.value.has(entry.employeeId),
-    ),
-  );
+  const ownCopies = useOwnCopies({
+    lists,
+    due,
+    rows: rowsById,
+    notSent: page.notSent,
+    undelivered: page.undelivered,
+    actions,
+    hasGivenText: (employeeId) => differing.value.some((c) => c.employeeId === employeeId),
+  });
   /** The note's employees, each with what the server says about their print. */
   const notSentEmployees = computed(() => {
     const entries = new Map((lists.value.asFiled ?? []).map((e) => [e.employeeId, e]));
@@ -153,42 +182,48 @@ export function useAsFiledW2s(page: PageState) {
     return new Map(entries.filter(isRecordChanged).map((e) => [e.employeeId, e]));
   });
 
-  function open(kind: AsFiledTask["kind"], entry: AsFiledEntry, place: AsFiledPlace): void {
+  function open(request: AsFiledRequest): void {
     if (task.value !== null) return;
-    const { employeeId } = entry;
+    const { employeeId } = request.entry;
     openedCount += 1;
     task.value = {
-      kind,
-      entry,
-      place,
+      ...request,
       hasRow: rowsById.value.has(employeeId),
       isNamed: namedIds.value.has(employeeId),
     };
+  }
+
+  /** Where the focus goes once the list is there again. */
+  function targetsAfter(closed: AsFiledTask, outcome: AsFiledOutcome): string[] {
+    const { kind, entry, place } = closed;
+    const at = (action: AsFiledAction, places: readonly AsFiledPlace[]) =>
+      places.map((p) => asFiledButtonId(action, p, entry.employeeId));
+    const here = [place, OTHER_PLACE[place]];
+    const headings = headingsFor(closed, outcome);
+    if (outcome === "cancelled") return [...at(kind, here), ...headings];
+    if (kind === "back") return [...at("own", PLACES), ...headings];
+    if (outcome === "done") return headings;
+    return kind === "own"
+      ? [...at("own", here), ...headings]
+      : [...at("given", here), ...at("print", here), ...headings];
   }
 
   async function onClosed(outcome: AsFiledOutcome): Promise<void> {
     const closed = task.value;
     task.value = null;
     if (closed === null) return;
-    const { kind, entry, place, hasRow, isNamed } = closed;
-    const buttons = (action: AsFiledTask["kind"]) =>
-      [place, OTHER_PLACE[place]].map((at) => asFiledButtonId(action, at, entry.employeeId));
-    const messages = isNamed ? [W2_NOT_SENT_ID, NOT_IN_LIST_ID] : [NOT_IN_LIST_ID, W2_NOT_SENT_ID];
-    const headings = [...(hasRow ? ["w2-employees"] : messages), "filing-filed"];
+    const targets = targetsAfter(closed, outcome);
     if (outcome === "cancelled") {
-      focusFirst([...buttons(kind), ...headings]);
+      focusFirst(targets);
       return;
     }
     const openedBefore = openedCount;
-    if (outcome === "given") notify.success(givenToast(entry.legalName, year.value));
+    if (outcome === "done") notify.success(toastOf(closed, year.value));
     await page.reload();
     await nextTick();
     // Another window was opened meanwhile: it has the focus, or gave it back when it closed.
     if (openedCount !== openedBefore) return;
-    focusFirst([
-      ...(outcome === "given" ? [] : [...buttons("given"), ...buttons("print")]),
-      ...headings,
-    ]);
+    focusFirst(targets);
   }
 
   return {
@@ -203,6 +238,7 @@ export function useAsFiledW2s(page: PageState) {
     actions,
     given,
     givenAsFiled,
+    ownCopies,
     /** Whoever has a W-2 while the one here differs, also with a text of their own. */
     differingIds: computed(
       () => new Set((lists.value.givenDiffers ?? []).map((e) => e.employeeId)),
@@ -216,10 +252,15 @@ export function useAsFiledW2s(page: PageState) {
       const entry = recordChanged.value.get(employeeId);
       return entry ? recordChangedText(entry, legalName, year.value) : null;
     },
-    /** Whoever downloaded another W-2 after the filing (isChangedAfterFiling). */
+    /** Whoever got another W-2 after the filing. */
     changedAfterIds: computed(
       () =>
-        new Set((lists.value.asFiled ?? []).filter(isChangedAfterFiling).map((e) => e.employeeId)),
+        new Set(
+          [
+            ...(lists.value.asFiled ?? []).filter(isChangedAfterFiling),
+            ...(lists.value.givenDiffers ?? []).filter((e) => e.changedAfter),
+          ].map((e) => e.employeeId),
+        ),
     ),
     anyDiffering: computed(() => differing.value.some((c) => c.differs)),
     isDiffering: (row: Pick<W2FiguresRow, "employeeId">) =>
@@ -227,7 +268,6 @@ export function useAsFiledW2s(page: PageState) {
     /** The server keeps the ordinary print open, on either channel. */
     isOrdinary: (row: Pick<W2FiguresRow, "employeeId">) =>
       (lists.value.asFiled ?? []).some((e) => e.employeeId === row.employeeId && e.ordinary),
-    notInList,
     notSentEmployees,
     open,
     onClosed,

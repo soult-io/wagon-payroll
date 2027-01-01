@@ -227,12 +227,18 @@ export function myW2NotReadyText(year: number): string {
   return `You can't download your ${year} W-2 here right now. Please ask your employer about it.`;
 }
 
-/** Employee view: what the message says after they agreed to online W-2s. */
+/**
+ * Employee view: what the message says after they agreed to online W-2s.
+ * PAY-317: `paperYears`, their employer recorded a paper W-2, so there is nothing to ask about.
+ */
 export function agreedText(
   w2s: readonly Pick<MyW2Year, "year" | "ready" | "downloadable">[],
   upcomingYear: number | null,
+  paperYears: readonly number[] = [],
 ): { summary: string; detail: string; sticky: boolean } {
-  const notReady = w2s.filter((w2) => !w2.ready).map((w2) => w2.year);
+  const notReady = w2s
+    .filter((w2) => !w2.ready && !paperYears.includes(w2.year))
+    .map((w2) => w2.year);
   const anyDownloadable = w2s.some((w2) => w2.downloadable);
   const [only] = notReady;
   if (only !== undefined) {

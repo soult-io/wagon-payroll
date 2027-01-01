@@ -15,6 +15,7 @@ import {
   fileByText,
   isAsFiledRefusal,
   longIsoDate,
+  MARK_OWN_COPIES,
   stateName,
 } from "@payroll/shared";
 import { useMoney } from "../composables/useMoney";
@@ -30,6 +31,8 @@ export interface PrintContext {
   /** ISO date. */
   dueDate: string;
   phase: DuePhase;
+  /** The owner's own copies can be recorded instead; "corrected": they need the mark. */
+  own?: "plain" | "corrected" | undefined;
 }
 
 export const printTitle = ({ name, year }: PrintContext): string =>
@@ -246,9 +249,21 @@ export const openPrintQuestions = (questions: readonly PrintQuestion[], answers:
 export const cantConfirm = (questions: readonly PrintQuestion[], answers: Answers): boolean =>
   questions.some((q) => answers[q.id] === "no" || answers[q.id] === "unsure");
 
-/** Where to find the W-2 that was filed, and more time while it can be asked for. */
-export function findFiledTexts({ name, dueDate, phase }: PrintContext): string[] {
+/** How to record the owner's own copies. */
+function recordOwnTexts(own: PrintContext["own"]): string[] {
+  if (own === undefined) return [];
   return [
+    ...(own === "corrected"
+      ? ["Write CORRECTED on your own copies before you give or mail them."]
+      : []),
+    `Once you've given or mailed your own copies, close this window and select ${MARK_OWN_COPIES}.`,
+  ];
+}
+
+/** Recording other copies, where to find the W-2 that was filed, and more time while it can be asked for. */
+export function findFiledTexts({ name, dueDate, phase, own }: PrintContext): string[] {
+  return [
+    ...recordOwnTexts(own),
     "Can't find the W-2 you filed? If you made it in W-2 Online on Social Security's website (Business Services Online), look there for the PDF of your report. SSA keeps it only for a limited time. Still nothing? Contact support.",
     ...(phase === "late"
       ? []

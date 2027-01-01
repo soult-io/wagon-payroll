@@ -22,6 +22,9 @@
  * Spec 24 (PAY-116) PR-4: a ready W-2 explains the two-up pages (from
  * W2_TWO_UP_FROM_YEAR) and, when it has more than one form, why (formCount
  * only — never the states).
+ *
+ * PAY-317: a year for which the employer recorded that they gave a paper W-2 of
+ * their own says so, also when there is no W-2 of that year here.
  */
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -37,6 +40,7 @@ import PageHeader from "../../components/PageHeader.vue";
 import EmptyState from "../../components/EmptyState.vue";
 import {
   ApiError,
+  type MyOwnCopy,
   type MyW2Year,
   myW2Api,
   payslipsApi,
@@ -44,6 +48,7 @@ import {
   type W2ConsentStatus,
 } from "../../lib/api";
 import { addressLine, W2_CARD_HEADING, W2_CONSENT_GATE_FROM_TAX_YEAR } from "@payroll/shared";
+import { myW2Rows, paperTexts } from "../../lib/my-w2-paper";
 import { agreedText, myW2NotReadyText } from "../../lib/w2-issues";
 import { disclosureParts, myW2HelpLines } from "../../lib/w2-filing";
 import { useMoney } from "../../composables/useMoney";
@@ -61,6 +66,8 @@ const loading = ref(true);
 const payslips = ref<PayslipSummary[]>([]);
 /** PAY-11: tax years with a W-2 (empty for contractors). */
 const w2Years = ref<MyW2Year[]>([]);
+/** PAY-317: the years for which the employer recorded a paper W-2. */
+const paperW2s = ref<MyOwnCopy[]>([]);
 /** PAY-208 (OD5): the latest paid year whose W-2 is not out yet. */
 const upcomingYear = ref<number | null>(null);
 /** PAY-19: the agreement status (null while unknown / not a W-2 employee). */
@@ -74,7 +81,14 @@ const agreeError = ref<string | null>(null);
 /** S27: the terms stay reachable after agreeing. */
 const showAgreedTerms = ref(false);
 
-const showW2Card = computed(() => w2Years.value.length > 0 || upcomingYear.value !== null);
+/** Every year on the card; `texts`: about a paper W-2, if one is on record. */
+const w2Rows = computed(() =>
+  myW2Rows(w2Years.value, paperW2s.value).map((row) => ({
+    ...row,
+    texts: paperTexts(row, w2Consent.value?.companyName, longDate),
+  })),
+);
+const showW2Card = computed(() => w2Rows.value.length > 0 || upcomingYear.value !== null);
 const company = computed(() => w2Consent.value?.companyName || "Your employer");
 const contactMissing = computed(() => w2Consent.value !== null && !w2Consent.value.contactReady);
 const agreed = computed(() => w2Consent.value?.consented === true);
@@ -130,10 +144,14 @@ watch(selectedYear, (year) => {
   void router.replace({ query });
 });
 
-async function reloadW2(): Promise<void> {
-  const list = await myW2Api.list();
+function applyW2List(list: Awaited<ReturnType<typeof myW2Api.list>>): void {
   w2Years.value = list.w2s;
+  paperW2s.value = list.ownCopyGiven ?? [];
   upcomingYear.value = list.upcomingYear;
+}
+
+async function reloadW2(): Promise<void> {
+  applyW2List(await myW2Api.list());
 }
 
 async function reloadConsent(): Promise<void> {
@@ -157,7 +175,11 @@ async function giveConsent() {
     });
     accessCode.value = "";
     await reloadW2();
-    const { summary, detail, sticky } = agreedText(w2Years.value, upcomingYear.value);
+    const { summary, detail, sticky } = agreedText(
+      w2Years.value,
+      upcomingYear.value,
+      paperW2s.value.map((p) => p.year),
+    );
     if (sticky) notify.stickyInfo(summary, detail);
     else notify.success(summary, detail);
   } catch (err) {
@@ -225,8 +247,7 @@ onMounted(async () => {
   try {
     const [{ payslips: rows }, list] = await Promise.all([payslipsApi.list(), myW2Api.list()]);
     payslips.value = rows;
-    w2Years.value = list.w2s;
-    upcomingYear.value = list.upcomingYear;
+    applyW2List(list);
     if (showW2Card.value) await reloadConsent();
     // A ?year= with no payslips falls back to the newest year with data.
     if (!years.value.includes(selectedYear.value)) {
@@ -293,43 +314,57 @@ onMounted(async () => {
 
       <template v-else-if="w2Consent">
         <!-- One row per year whose W-2 is out (January of the next year). -->
-        <div v-for="w2 in w2Years" :key="w2.year" class="w2-row">
+        <!-- PAY-317: or for which the employer recorded a paper one. -->
+        <div v-for="{ year, w2, texts } in w2Rows" :key="year" class="w2-row">
           <div class="w2-row-text">
             <!-- PAY-206: the current figures replace a copy the employee may hold. -->
-            <strong>{{ w2Label(w2) }}</strong>
-            <span v-if="w2.ready" class="muted small">{{ " · available since " }}{{ date(w2.availableOn) }}</span>
-            <span v-if="w2.corrected && w2.downloadable" class="muted small block">
-              This replaces any earlier {{ w2.year }} W-2 you may have. Use this one for your tax
-              return.
-            </span>
-            <template v-if="w2.downloadable">
-              <span v-for="line in myW2HelpLines(w2)" :key="line" class="muted small block">
-                {{ line }}
+            <strong>{{ w2 ? w2Label(w2) : `${year} W-2` }}</strong>
+            <template v-if="w2">
+              <span v-if="w2.ready && (w2.downloadable || !texts.length)" class="muted small">{{ " · available since " }}{{ date(w2.availableOn) }}</span>
+              <!-- PAY-317: next to a paper W-2 nothing says which one is right. -->
+              <span v-if="w2.corrected && w2.downloadable && !texts.length" class="muted small block">
+                This replaces any earlier {{ year }} W-2 you may have. Use this one for your tax
+                return.
               </span>
-              <!-- S7b: withdrawn, still inside the access window ((j)(3)(v)(C), (j)(6)). -->
-              <span v-if="!agreed && w2Consent.withdrawnAt" class="muted small block">
-                You withdrew your agreement on {{ longDate(w2Consent.withdrawnAt) }}. You can still
-                download this W-2 until {{ longDate(w2.accessThrough) }}.
+              <template v-if="w2.downloadable">
+                <span v-for="line in myW2HelpLines(w2)" :key="line" class="muted small block">
+                  {{ line }}
+                </span>
+                <!-- S7b: withdrawn, still inside the access window ((j)(3)(v)(C), (j)(6)). -->
+                <span v-if="!agreed && w2Consent.withdrawnAt" class="muted small block">
+                  You withdrew your agreement on {{ longDate(w2Consent.withdrawnAt) }}. You can still
+                  download this W-2 until {{ longDate(w2.accessThrough) }}.
+                </span>
+              </template>
+              <!-- S4 (+ S4b): ready, but this W-2 comes on paper. -->
+              <span v-else-if="w2.ready && !texts.length" class="block">
+                {{ company }} will give you this W-2 on paper.
+                <template v-if="showAgreeForm">To get your W-2s online, read the terms below.</template>
               </span>
             </template>
-            <!-- S4 (+ S4b): ready, but this W-2 comes on paper. -->
-            <span v-else-if="w2.ready" class="block">
-              {{ company }} will give you this W-2 on paper.
-              <template v-if="showAgreeForm">To get your W-2s online, read the terms below.</template>
-            </span>
+            <div v-if="texts.length" :id="`w2-paper-${year}`">
+              <p v-for="text in texts" :key="text" class="paper-text">{{ text }}</p>
+            </div>
           </div>
-          <a v-if="w2.downloadable" :href="myW2Api.pdfUrl(w2.year)" target="_blank" rel="noopener">
+          <a
+            v-if="w2?.downloadable"
+            :aria-describedby="texts.length ? `w2-paper-${year}` : undefined"
+            :href="myW2Api.pdfUrl(year)"
+            target="_blank"
+            rel="noopener"
+          >
             <Button
               label="Download PDF"
               :aria-label="`Download ${w2Label(w2)} PDF`"
+              :aria-describedby="texts.length ? `w2-paper-${year}` : undefined"
               icon="pi pi-download"
               size="small"
               text
             />
           </a>
           <!-- PAY-162: not ready (held, or the form is not in the app yet) — no reason given. -->
-          <Message v-else-if="!w2.ready" severity="info" :closable="false" role="status">
-            {{ myW2NotReadyText(w2.year) }}
+          <Message v-else-if="w2 && !w2.ready && !texts.length" severity="info" :closable="false" role="status">
+            {{ myW2NotReadyText(year) }}
           </Message>
         </div>
 
@@ -483,6 +518,10 @@ onMounted(async () => {
 .w2-row-text {
   flex: 1 1 16rem;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.paper-text {
+  margin: 0.25rem 0 0;
 }
 /* PAY-208: the terms are legal text — normal body size, not muted. */
 .w2-terms {

@@ -53,12 +53,13 @@ import FiledEmployerNote from "../../components/FiledEmployerNote.vue";
 import FilingQuestions from "../../components/FilingQuestions.vue";
 import RecomputeW2Warning from "../../components/RecomputeW2Warning.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
-import W2AsFiledGivenDialog from "../../components/W2AsFiledGivenDialog.vue";
-import W2AsFiledPrintDialog from "../../components/W2AsFiledPrintDialog.vue";
 import W2Delivery from "../../components/W2Delivery.vue";
+import W2AsFiledWindows from "../../components/W2AsFiledWindows.vue";
 import W2Documents from "../../components/W2Documents.vue";
 import W2NotInList from "../../components/W2NotInList.vue";
 import W2NotSentNote from "../../components/W2NotSentNote.vue";
+import W2OwnCopiesNotInList from "../../components/W2OwnCopiesNotInList.vue";
+import W2UndeliveredNotices from "../../components/W2UndeliveredNotices.vue";
 import {
   adminFilingsApi,
   ApiError,
@@ -137,12 +138,11 @@ import {
   printWarning,
   W2_NOT_AS_FILED,
 } from "../../lib/w2-not-sent-rows";
+import { differentLead, MAY_NOT_MATCH_TAG, ownCopiesGivenText } from "../../lib/w2-own-copy-rows";
 import {
   changedAfterFilingText,
-  DIFFERENT_LEAD,
   DIFFERENT_TAG,
   DIFFERENT_W2C_TEXT,
-  FORMER_GIVE_FILED,
   formerIntroText,
   givenAsFiledText,
   NEEDS_FILED_TAG,
@@ -452,7 +452,12 @@ const employerFiledNote = computed(() => {
   const { year, filedOn: on } = filing.value ?? {};
   return year !== undefined && on ? employerNoteFor(employerAsFiled.value, year, on) : null;
 });
-const w2EmployerNote = computed(() => employerNote(w2Rows.value, filed.value));
+/** The rows for which the business name and address still have to be checked. */
+const isEmployerInQuestion = (row: W2FiguresRow): boolean =>
+  row.employerNotKnown === true && !ownRecordOf(row);
+const w2EmployerNote = computed(() =>
+  employerNote(w2Rows.value.filter(isEmployerInQuestion), filed.value),
+);
 /** PAY-316: the note under the "Filed" message; null when it names nobody. */
 const notSentNote = computed(() => {
   if (!filing.value || !filed.value || w2NotSent.value.length === 0) return null;
@@ -483,18 +488,49 @@ const asFiled = useAsFiledW2s({
 const {
   task: asFiledTask,
   due: asFiledDue,
-  notInList,
+  ownCopies,
   anyDiffering,
   differingIds,
   changedIds,
   changedAfterIds,
 } = asFiled;
+const { own: ownCopyActions, records: ownRecords, notInList, recordsWithoutRow } = ownCopies;
 /** The page's part of a row, for the W-2 as filed (PAY-317). */
 const actionsOf = (row: W2FiguresRow) => asFiled.actions.value.get(row.employeeId);
 const givenOf = (row: W2FiguresRow) => asFiled.given.value.get(row.employeeId);
-/** When a former employee got the paper copy; the W-2 given as filed counts too, also while the W-2 is on hold. */
+const ownRecordOf = (row: Pick<W2FiguresRow, "employeeId">) => ownRecords.value.get(row.employeeId);
+/** When a former employee got the paper copy; the W-2 given as filed and the owner's own copies count too, also while the W-2 is on hold. */
 const paperHandedOn = (row: FormerEmployeeW2Access): string | null =>
-  row.paperHandedOn ?? asFiled.givenAsFiled.value.get(row.employeeId)?.on ?? null;
+  row.paperHandedOn ??
+  asFiled.givenAsFiled.value.get(row.employeeId)?.on ??
+  ownRecordOf(row)?.entry.on ??
+  null;
+/** In the "Paper copy" cell; null: "Mark handed on paper". */
+function formerPaperTextOf(row: FormerEmployeeW2Access): string | null {
+  const { employeeId, legalName } = row;
+  if (supportIds.value.has(employeeId)) return CONTACT_SUPPORT_TEXT;
+  const changed = asFiled.recordChangedTextOf(row);
+  if (changed !== null) return changed;
+  if (changedAfterIds.value.has(employeeId)) {
+    return changedAfterFilingText(legalName, filing.value?.year ?? 0);
+  }
+  const isClosed =
+    filedTexts.value && (row.canMarkPaper === false || differingIds.value.has(employeeId));
+  return ownCopies.formerText(row, isClosed);
+}
+const undeliveredMessage = computed(() =>
+  undeliveredTexts(w2Undelivered.value, {
+    ...asFiledDue.value,
+    filed: filedTexts.value,
+    differing: differingIds.value,
+    changed: changedIds.value,
+    changedAfter: changedAfterIds.value,
+    recordText: ownCopies.recordUndelivered,
+  }),
+);
+const differentFromFiledLead = computed(() =>
+  differentLead({ differing: anyDiffering.value, own: ownCopies.anyRowMayNotMatch.value }),
+);
 const needsCheck = (row: W2FiguresRow): boolean =>
   needsCheckBeforeGiving(row) || givenOf(row)?.checkFirst === true;
 /** The filed W-2 can't be printed, and neither can the one of now: the row gives the reason. */
@@ -508,7 +544,7 @@ function isRefused(row: W2FiguresRow): boolean {
  * is owed: that one has the filed figures.
  */
 function canPrintNow(row: W2FiguresRow): boolean {
-  if (givenOf(row)) return false;
+  if (givenOf(row) || ownRecordOf(row)) return false;
   if (asFiled.isOrdinary(row)) return true;
   if (row.employerCorrectionBlocked) return false;
   if (row.filedMismatch === "ein_not_recorded") return !isRefused(row);
@@ -519,7 +555,7 @@ function canPrintNow(row: W2FiguresRow): boolean {
 }
 /** The warning above a W-2's buttons, as paragraphs; [] when it has none. */
 function warningOf(row: W2FiguresRow): string[] {
-  if (isNotSent(row) || isForSupport(row) || givenOf(row)) return [];
+  if (isNotSent(row) || isForSupport(row) || givenOf(row) || ownRecordOf(row)) return [];
   if (row.filedMismatch === "ein_not_recorded" && isRefused(row)) return [];
   const actions = actionsOf(row);
   const otherwise = isRefused(row) ? "refused" : "unknown";
@@ -533,6 +569,8 @@ function warningOf(row: W2FiguresRow): string[] {
 const documentsWidth = computed(() =>
   asFiled.actions.value.size > 0 ||
   asFiled.given.value.size > 0 ||
+  ownCopyActions.value.size > 0 ||
+  ownRecords.value.size > 0 ||
   otherRows.value.some((r) => !r.blocked && warningOf(r).length > 0)
     ? "min(24rem, 75vw)"
     : "11rem",
@@ -615,6 +653,8 @@ const NOT_YET_GIVEN = "Not yet given";
  * A backfilled row (furnished before this record existed) is "Not recorded".
  */
 function furnishedText(row: W2FiguresRow): string {
+  const ownRecord = ownRecordOf(row);
+  if (ownRecord) return ownCopiesGivenText(date(ownRecord.entry.on));
   const givenAsFiled = asFiled.givenAsFiled.value.get(row.employeeId);
   if (givenAsFiled) return givenAsFiledText(date(givenAsFiled.on));
   const print = actionsOf(row)?.entry.print;
@@ -630,6 +670,8 @@ function furnishedText(row: W2FiguresRow): string {
 
 /** What is still to do about a W-2, as a tag in Delivery. */
 function todoOf(row: W2FiguresRow): string | null {
+  const ownRecord = ownRecordOf(row);
+  if (ownRecord) return ownRecord.todo;
   if (isNotSent(row)) return NOT_SENT_TAG;
   if (isForSupport(row)) return CHANGED_W2_TAG;
   if (givenOf(row)?.needsFiled) return NEEDS_FILED_TAG;
@@ -659,6 +701,8 @@ function documentsOf(row: W2FiguresRow) {
     warning: warningOf(row),
     actions: actionsOf(row),
     given: givenOf(row),
+    ownCopy: ownCopyActions.value.get(row.employeeId),
+    ownRecord: ownRecordOf(row),
     busy: markPaperBusy.value === row.employeeId,
   };
 }
@@ -1038,6 +1082,11 @@ const fileRefusal = ref<string | null>(null);
 const filedOn = ref<Date | null>(null);
 /** The owner set the date, so it no longer follows the company's day. */
 const filedOnPicked = ref(false);
+/** Only while the calendar is open: a typed date is never dropped, and the server refuses a later one. */
+const filedOnCalendarOpen = ref(false);
+const lastFilingDay = computed(() =>
+  filedOnCalendarOpen.value ? (fromIso(companyToday(timeZone.value)) ?? undefined) : undefined,
+);
 const filingMethod = ref<string>("letterstream");
 const filingReference = ref("");
 /** PAY-24: optional confirmation PDF uploaded alongside the filing record. */
@@ -1329,21 +1378,13 @@ onMounted(async () => {
       :content="filedEin"
       @hidden="onFiledEinHidden"
     />
-    <W2AsFiledPrintDialog
-      v-if="asFiledTask?.kind === 'print'"
-      :key="`print-${asFiledTask.entry.employeeId}`"
-      :entry="asFiledTask.entry"
+    <W2AsFiledWindows
+      v-if="asFiledTask"
+      :key="`${asFiledTask.kind}-${asFiledTask.entry.employeeId}`"
+      :task="asFiledTask"
       :due="asFiledDue"
-      @closed="asFiled.onClosed"
-    />
-    <W2AsFiledGivenDialog
-      v-else-if="asFiledTask?.entry.print"
-      :key="`given-${asFiledTask.entry.employeeId}`"
-      :entry="asFiledTask.entry"
-      :print="asFiledTask.entry.print"
-      :year="asFiledDue.year"
       :time-zone="timeZone"
-      :has-row="asFiledTask.hasRow"
+      :own-copies="ownCopyActions"
       @closed="asFiled.onClosed"
     />
     <Skeleton v-if="loading" height="16rem" />
@@ -1411,6 +1452,7 @@ onMounted(async () => {
         v-if="notSentNote"
         :note="notSentNote"
         :actions="asFiled.actions.value"
+        :own-copies="ownCopyActions"
         :year="filing.year"
         @open="asFiled.open"
       />
@@ -1611,22 +1653,13 @@ onMounted(async () => {
         >
           {{ reconsentBannerText(w2ReconsentNeeded, filing.year, paperPrint) }}
         </Message>
-        <!-- PAY-208 ((j)(5)(ii)): undeliveredNotices — the W-2 email bounced. -->
-        <Message
+        <W2UndeliveredNotices
           v-if="!w2LoadError && w2Undelivered.length > 0"
-          class="dark-text"
-          severity="warn"
-          :closable="false"
-          data-testid="w2-undelivered-notices"
-        >
-          <p
-            v-for="text in undeliveredTexts(w2Undelivered, { ...asFiledDue, filed: filedTexts, differing: differingIds, changed: changedIds })"
-            :key="text"
-            class="undelivered"
-          >
-            {{ text }}
-          </p>
-        </Message>
+          :texts="undeliveredMessage"
+          :people="ownCopies.underUndelivered.value"
+          :year="filing.year"
+          @open="asFiled.open"
+        />
 
         <!-- PAY-217 step (b): former employees who can still get this W-2 online. -->
         <section
@@ -1657,10 +1690,7 @@ onMounted(async () => {
               <div class="former-cell">
                 <span class="muted small block">Paper copy</span>
                 <span v-if="paperHandedOn(row)">Handed {{ longDate(paperHandedOn(row)) }}</span>
-                <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
-                <span v-else-if="changedIds.has(row.employeeId)">{{ asFiled.recordChangedTextOf(row) }}</span>
-                <span v-else-if="changedAfterIds.has(row.employeeId)">{{ changedAfterFilingText(row.legalName, filing.year) }}</span>
-                <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
+                <span v-else-if="formerPaperTextOf(row)">{{ formerPaperTextOf(row) }}</span>
                 <Button
                   v-else
                   label="Mark handed on paper"
@@ -1825,6 +1855,11 @@ onMounted(async () => {
             </ul>
           </template>
 
+          <W2OwnCopiesNotInList
+            v-if="recordsWithoutRow.length"
+            :records="recordsWithoutRow"
+            @open="asFiled.open"
+          />
           <h4 id="w2-employees" tabindex="-1" style="margin: 0">Employee W-2s</h4>
           <Message
             v-if="filedCorrectionOwed"
@@ -1861,9 +1896,9 @@ onMounted(async () => {
           >
             <p class="identity-note">{{ filedCorrectionBlocked }}</p>
           </Message>
-          <!-- PAY-317: once for all rows marked "Different from what you filed". -->
+          <!-- PAY-317: once for all rows with one of the two tags it names. -->
           <Message
-            v-if="anyDiffering"
+            v-if="differentFromFiledLead"
             class="dark-text"
             severity="info"
             :closable="false"
@@ -1871,7 +1906,7 @@ onMounted(async () => {
             aria-live="off"
             data-testid="w2-different-from-filed"
           >
-            <p class="identity-note"><strong>{{ DIFFERENT_LEAD }}</strong> {{ DIFFERENT_W2C_TEXT }}</p>
+            <p class="identity-note"><strong>{{ differentFromFiledLead }}</strong> {{ DIFFERENT_W2C_TEXT }}</p>
           </Message>
           <Message
             v-if="w2EmployerNote"
@@ -1913,6 +1948,7 @@ onMounted(async () => {
                 <div class="under-name">
                   <W2Delivery v-bind="deliveryOf(data)" />
                   <Tag v-if="givenOf(data)?.differs" :value="DIFFERENT_TAG" severity="warn" />
+                  <Tag v-if="ownRecordOf(data)?.differs" :value="MAY_NOT_MATCH_TAG" severity="warn" />
                   <W2Documents
                     v-bind="documentsOf(data)"
                     place="name"
@@ -1926,7 +1962,7 @@ onMounted(async () => {
             <Column header="Checks" style="min-width: 10rem">
               <template #body="{ data }">
                 <div
-                  v-if="data.issues.length || inHeldState(data) || data.employerNotKnown || needsCheck(data) || givenOf(data)?.differs"
+                  v-if="data.issues.length || inHeldState(data) || isEmployerInQuestion(data) || needsCheck(data) || givenOf(data)?.differs || ownRecordOf(data)?.differs"
                   class="row"
                   style="gap: 0.25rem; flex-wrap: wrap"
                 >
@@ -1947,12 +1983,18 @@ onMounted(async () => {
                     severity="warn"
                   />
                   <Tag
+                    v-else-if="ownRecordOf(data)?.differs"
+                    class="not-on-phone"
+                    :value="MAY_NOT_MATCH_TAG"
+                    severity="warn"
+                  />
+                  <Tag
                     v-else-if="needsCheck(data)"
                     :value="CHECK_BEFORE_GIVING_TAG"
                     severity="warn"
                   />
                   <Tag
-                    v-if="data.employerNotKnown"
+                    v-if="isEmployerInQuestion(data)"
                     :id="`w2-employer-${data.employeeId}`"
                     :value="EMPLOYER_CHECK_TAG"
                     severity="secondary"
@@ -2260,7 +2302,7 @@ onMounted(async () => {
           </Message>
           <div class="field">
             <label for="filedOn">Filing date</label>
-            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon @update:model-value="filedOnPicked = true" />
+            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon :max-date="lastFilingDay" @show="filedOnCalendarOpen = true" @hide="filedOnCalendarOpen = false" @update:model-value="filedOnPicked = true" />
             <small class="muted">The day you sent it, even if that was earlier than today.</small>
             <small role="status">{{ dateChanged ? DATE_CHANGED : "" }}</small>
           </div>
@@ -2489,12 +2531,6 @@ onMounted(async () => {
 .identity-note {
   color: var(--p-text-color);
   margin: 0;
-}
-.undelivered {
-  margin: 0;
-}
-.undelivered + .undelivered {
-  margin-top: 0.5rem;
 }
 /* PAY-317: Delivery and Documents; on a wider screen they are columns. */
 .under-name {
