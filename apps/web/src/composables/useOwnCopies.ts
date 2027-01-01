@@ -83,7 +83,10 @@ export function useOwnCopies(page: PageState) {
       new Map(
         (page.lists.value.ownCopyGiven ?? []).map((e) => [
           e.employeeId,
-          ownCopyRecord(e, page.due.value.year),
+          ownCopyRecord(e, {
+            year: page.due.value.year,
+            isToPost: page.rows.value.get(e.employeeId)?.filedCorrection === "to_post",
+          }),
         ]),
       ),
   );

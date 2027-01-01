@@ -247,7 +247,7 @@ export interface OwnCopyRecord {
   todo: string | null;
   /** The W-2 here may be another one. */
   differs: boolean;
-  /** The W-2 here matches a record of the filing that changed, so Checks can't say there is no problem. */
+  /** The W-2 here matches the filing, but a message asks the owner to look, so Checks can't say there is no problem. */
   checkFirst: boolean;
 }
 
@@ -269,16 +269,23 @@ function recordMessages(
   ];
 }
 
-export function ownCopyRecord(entry: OwnCopyGivenEntry, year: number): OwnCopyRecord {
+/** PAY-303: the app posts the corrected W-2 in place of the one that went online. */
+const postedTooText = (name: string): string =>
+  `${name} also got a different W-2 online, so the corrected one has to go online too. We'll post it and email them, usually by the next morning. You don't need to do anything for that.`;
+
+export function ownCopyRecord(
+  entry: OwnCopyGivenEntry,
+  { year, isToPost }: { year: number; isToPost: boolean },
+): OwnCopyRecord {
   const { legalName: name } = entry;
+  const toCheck = recordMessages(entry, year);
   return {
     entry,
     text: `You recorded that you gave ${name} your own copies of the W-2 you filed. We don't have a copy of them, so keep yours. Don't give ${name} another W-2 from this app.`,
-    messages: recordMessages(entry, year),
+    messages: isToPost ? [...toCheck, postedTooText(name)] : toCheck,
     todo: entry.support ? CONTACT_SUPPORT_TEXT : null,
     differs: entry.now === "differs",
-    checkFirst:
-      entry.now === "matches" && entry.recordChanged && entry.support !== "w2_revisions_differ",
+    checkFirst: entry.now === "matches" && toCheck.length > 0,
   };
 }
 

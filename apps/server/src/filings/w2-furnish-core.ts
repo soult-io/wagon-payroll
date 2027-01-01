@@ -263,9 +263,14 @@ export function countedRows<R extends { boxesHash: string }>(
   return notGiven ? rows.filter((r) => !notGiven.includes(r.boxesHash)) : rows;
 }
 
-/** The W-2 of now, also when a given copy stays in force. */
-export function withoutCopy<F extends Pick<CopyFigures, "inForce">>(figures: F): F {
-  return { ...figures, inForce: undefined };
+/** As if the owner's own copies weren't on record: they never stop a W-2 that has to go online (PAY-303). */
+export function withoutOwnCopy<F extends Pick<CopyFigures, "ownCopy">>(figures: F): F {
+  return { ...figures, ownCopy: undefined };
+}
+
+/** The W-2 of now, whatever copy they were given. */
+export function withoutCopy<F extends Pick<CopyFigures, "inForce" | "ownCopy">>(figures: F): F {
+  return { ...withoutOwnCopy(figures), inForce: undefined };
 }
 
 /** The hash of the W-2 the employee should hold: the version in force, else the current figures. */

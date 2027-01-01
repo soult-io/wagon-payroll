@@ -39,9 +39,11 @@ import {
   revisionsDisagree,
   sameButEmployer,
   withoutCopy,
+  withoutOwnCopy,
   yearFiledRows,
 } from "./w2-furnish-core.js";
 import { type PostingNotice, postingNotices } from "./w2-given-view.js";
+import { type OwnCopy, ownCopiesOf } from "./w2-own-copies.js";
 
 type ReadDb = Pick<Db, "select">;
 interface Deps {
@@ -68,7 +70,10 @@ export interface ChannelFacts {
   notice: "pending" | "sent" | "failed" | "suppressed" | null;
   /** The day of their first new sign-in address after that email failed; null: none. */
   newAddressOn: string | null;
-  /** The days after the posting on which they were given the filed W-2 on paper. */
+  /**
+   * The days on which they were given the filed W-2 on paper: after the posting,
+   * or the owner's own copies, whatever their day (PAY-317).
+   */
   paperOn: readonly string[];
 }
 
@@ -130,7 +135,15 @@ interface Candidate {
 
 type NextToFiled = FiledCorrectionFacts["online"];
 
-interface YearFacts {
+/** What decides whether online can reach them. */
+interface ReachFacts {
+  people: ReadonlyMap<number, PersonFacts>;
+  notices: ReadonlyMap<number, PostingNotice>;
+  newAddresses: ReadonlyMap<number, Date>;
+  ownCopies: ReadonlyMap<number, OwnCopy>;
+}
+
+interface YearFacts extends ReachFacts {
   filed: FiledYear;
   filedOn: string;
   /** When the filing was first recorded; null: it has no figures. */
@@ -139,9 +152,6 @@ interface YearFacts {
   compared: ReadonlyMap<number, NextToFiled>;
   mismatches: ReadonlyMap<number, unknown>;
   employerRuleDecides: ReadonlySet<number>;
-  people: ReadonlyMap<number, PersonFacts>;
-  notices: ReadonlyMap<number, PostingNotice>;
-  newAddresses: ReadonlyMap<number, Date>;
 }
 
 interface PersonFacts {
@@ -180,11 +190,11 @@ async function peopleOf(
  */
 async function newAddressesAfter(
   db: ReadDb,
-  candidates: readonly Candidate[],
+  postings: readonly FurnishingRow[],
   notices: ReadonlyMap<number, PostingNotice>,
 ): Promise<Map<number, Date>> {
   const failedAt = new Map<number, Date>();
-  for (const { posted } of candidates) {
+  for (const posted of postings) {
     const notice = notices.get(posted.id);
     if (notice?.status === "failed") failedAt.set(posted.employeeId, notice.triedAt);
   }
@@ -207,6 +217,22 @@ async function newAddressesAfter(
     if (at && failed && at > failed && !out.has(id)) out.set(id, at);
   }
   return out;
+}
+
+/** `postings`: the last one of each of `ids` who has one. */
+async function reachFacts(
+  db: ReadDb,
+  ids: readonly number[],
+  year: number,
+  postings: readonly FurnishingRow[],
+): Promise<ReachFacts> {
+  const notices = await postingNotices(db, postings);
+  return {
+    people: await peopleOf(db, ids, year),
+    notices,
+    newAddresses: await newAddressesAfter(db, postings, notices),
+    ownCopies: await ownCopiesOf(db, ids, year),
+  };
 }
 
 /**
@@ -299,11 +325,9 @@ async function yearFacts(
       compared.set(copy.id, await nextToFiled(deps, filed, ctx, copy, c, row));
     }
   }
-  const notices = await postingNotices(
-    db,
-    candidates.map((c) => c.posted),
-  );
+  const postings = candidates.map((c) => c.posted);
   return {
+    ...(await reachFacts(db, ids, taxYear, postings)),
     filed,
     filedOn: filing.filedOn,
     // Newest revision first, so the last row is of the first one.
@@ -311,34 +335,37 @@ async function yearFacts(
     compared,
     mismatches: await filedMismatches(db, filed, plain),
     employerRuleDecides: await decidedForEmployer(db, taxYear, candidates),
-    people: await peopleOf(db, ids, taxYear),
-    notices,
-    newAddresses: await newAddressesAfter(db, candidates, notices),
   };
 }
 
-function channelOf(y: YearFacts, c: Candidate): ChannelFacts {
-  const { posted } = c;
-  const { employeeId } = posted;
+const dayOf = (at: Date): string => localDate(at, appTz());
+
+/** `posted`: their last posting; null: none. `paperOn`: the paper copies besides the owner's own. */
+function channelOf(
+  y: ReachFacts,
+  employeeId: number,
+  posted: FurnishingRow | null,
+  paperOn: readonly string[],
+): ChannelFacts {
   const person = y.people.get(employeeId);
   const newAddressAt = y.newAddresses.get(employeeId);
-  const dayOf = (at: Date) => localDate(at, appTz());
+  const own = y.ownCopies.get(employeeId);
+  const agreedAt = person?.consentedAt ?? null;
   return {
     consents: person?.consents === true,
-    agreedSince: (person?.consentedAt ?? posted.createdAt) > posted.createdAt,
+    agreedSince: posted !== null && agreedAt !== null && agreedAt > posted.createdAt,
     hasLogin: person?.hasLogin === true,
     hasLeft: person?.hasLeft === true,
-    notice: y.notices.get(posted.id)?.status ?? null,
+    notice: (posted && y.notices.get(posted.id)?.status) ?? null,
     newAddressOn: newAddressAt ? dayOf(newAddressAt) : null,
-    paperOn: c.paper
-      .filter((r) => y.compared.get(r.id) === "same")
-      .map((r) => dayOf(r.furnishedAt)),
+    paperOn: own ? [...paperOn, own.handedOn] : paperOn,
   };
 }
 
 function factsOf(y: YearFacts, c: Candidate): FiledCorrectionFacts {
   const { figures, posted } = c;
   const { employeeId, inForce } = figures;
+  const paper = c.paper.filter((r) => y.compared.get(r.id) === "same");
   return {
     isInForce: inForce?.boxesHash === posted.boxesHash,
     online: y.compared.get(posted.id) ?? "unreadable",
@@ -346,16 +373,22 @@ function factsOf(y: YearFacts, c: Candidate): FiledCorrectionFacts {
     matchesFiling: !y.mismatches.has(employeeId),
     employerRuleDecides: y.employerRuleDecides.has(employeeId),
     postedInTime:
-      localDate(posted.furnishedAt, appTz()) <= y.filedOn &&
+      dayOf(posted.furnishedAt) <= y.filedOn &&
       y.recordedAt !== null &&
       posted.createdAt < y.recordedAt,
-    channel: channelOf(y, c),
+    channel: channelOf(
+      y,
+      employeeId,
+      posted,
+      paper.map((r) => dayOf(r.furnishedAt)),
+    ),
   };
 }
 
 /**
  * Whoever has a W-2 posted online and is in the latest record of the filing. Not
  * who was given the W-2 as it was filed (PAY-317): they have the filed one already.
+ * The owner's own copies don't count here, only as paper (channelOf).
  */
 function candidatesOf(
   { revision }: FiledYear,
@@ -368,7 +401,7 @@ function candidatesOf(
     const isOut = !revision.employeeIds.has(f.employeeId) || f.inForce?.asFiled !== undefined;
     if (posted === null || isOut) return [];
     const paper = own.filter((r) => r.method === "paper_handed" && r.id > posted.id);
-    return [{ figures: f, rows: own, posted, paper }];
+    return [{ figures: withoutOwnCopy(f), rows: own, posted, paper }];
   });
 }
 
@@ -376,7 +409,8 @@ function candidatesOf(
  * filedCorrection of everybody in `figures` who is owed something; empty before
  * 2026 and before the filing. Left out: whoever the records of the filing disagree
  * on. Nothing is posted for them, and the list says it in givenDiffers
- * (recordChanged).
+ * (recordChanged). With the owner's own copies on record only "to_post" is
+ * answered: these copies settle the rest, or ownCopyGiven has the support reason.
  */
 export async function filedCorrectionsOf(
   deps: Deps,
@@ -396,7 +430,24 @@ export async function filedCorrectionsOf(
   for (const c of candidates) {
     const own = factsOf(facts, c);
     const correction = filedCorrection(own);
-    if (correction && !own.recordsDisagree) out.set(c.figures.employeeId, correction);
+    const { employeeId } = c.figures;
+    const isSaid = correction?.state === "support" && facts.ownCopies.has(employeeId);
+    if (correction && !own.recordsDisagree && !isSaid) out.set(employeeId, correction);
   }
   return out;
+}
+
+/**
+ * With the owner's own copies on record, another correction of the W-2 that went
+ * online still goes online: nothing in its channel lets that paper settle it.
+ */
+export async function staysDueOnline(
+  db: ReadDb,
+  year: number,
+  employeeId: number,
+  rows: readonly FurnishingRow[],
+): Promise<boolean> {
+  const posted = latestRow(rows, "portal_notice");
+  const reach = await reachFacts(db, [employeeId], year, posted ? [posted] : []);
+  return byChannel(channelOf(reach, employeeId, posted, []))?.state === "to_post";
 }
