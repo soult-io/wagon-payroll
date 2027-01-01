@@ -104,6 +104,7 @@ import {
   receives,
   rowOf,
 } from "./pay-317-i-harness.js";
+import { T206, T206_FAILED } from "./pay-303-a-copy.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   apart,
@@ -759,10 +760,12 @@ describe("K. the page and the email", () => {
   const OTHER_ADVICE =
     /copies B, C and 2|Compare it with|may be different too|are the ones you filed|didn't arrive|older W-2|don't need to give|paper copy within 30 days/;
   /** `place` says this about her, once, and nothing of the other texts. */
-  function onlySupport(place: El | undefined, name: string): void {
-    expect(times(place, support(name))).toBe(1);
-    expect(seen(place).replace(support(name), "")).not.toMatch(OTHER_ADVICE);
+  function onlySupport(place: El | undefined, name: string, said = support(name)): void {
+    expect(times(place, said)).toBe(1);
+    expect(seen(place).replace(said, "")).not.toMatch(OTHER_ADVICE);
   }
+  /** PAY-303: she has a W-2, and its email failed on the 8th. */
+  const bouncedText = (name: string) => T206_FAILED(name, "January 8, 2027");
   const bouncedNote = (p: Page) => byTestId(p.root, "w2-undelivered-notices");
   const formerItem = (p: Page, name: string): El | undefined => {
     const list = byTestId(p.root, "w2-former-access");
@@ -809,15 +812,15 @@ describe("K. the page and the email", () => {
       if (left) await leaves(env, e);
       const p = await open();
       expect(noteOf(p)).toBeUndefined();
-      onlySupport(docs(p, e.name), e.name);
+      onlySupport(docs(p, e.name), e.name, T206(e.name));
       noButton(p, e.name);
       onlyCheck(p, e.name);
       copiesAgree(p);
 
       expect(bouncedNote(p) !== undefined, "the bounced message").toBe(bounced === true);
-      if (bounced) onlySupport(bouncedNote(p), e.name);
+      if (bounced) onlySupport(bouncedNote(p), e.name, bouncedText(e.name));
       expect(formerItem(p, e.name) !== undefined, "among those who left").toBe(former === true);
-      if (former) onlySupport(formerItem(p, e.name), e.name);
+      if (former) onlySupport(formerItem(p, e.name), e.name, T206(e.name));
       noCopy([bouncedNote(p), formerItem(p, e.name)]);
     },
   );
@@ -838,8 +841,8 @@ describe("K. the page and the email", () => {
       if (runs.length > 0) await setPii(env, e.employeeId, { taxId: UNREADABLE });
       if (left) await leaves(env, e);
       const p = await open();
-      if (bounced) onlySupport(bouncedNote(p), e.name);
-      if (former) onlySupport(formerItem(p, e.name), e.name);
+      if (bounced) onlySupport(bouncedNote(p), e.name, bouncedText(e.name));
+      if (former) onlySupport(formerItem(p, e.name), e.name, T206(e.name));
       noCopy([bouncedNote(p), formerItem(p, e.name)]);
     },
   );
@@ -906,7 +909,7 @@ describe("K. the page and the email", () => {
     await receives(env, e, "on paper");
     await leftOut(e, BOTH, fileEinNotRecorded);
     const p = await open();
-    onlySupport(docs(p, e.name), e.name);
+    onlySupport(docs(p, e.name), e.name, T206(e.name));
     noButton(p, e.name);
   });
 
@@ -937,8 +940,8 @@ describe("K. the page and the email", () => {
     const when = T.WHEN.by(T.DUE);
     const place = bouncedNote(p);
     expect(times(place, T.T115(["Lee Park (email failed January 13, 2027)"], when))).toBe(1);
-    expect(times(place, support(her.legalName))).toBe(1);
-    onlySupport(docs(p, her.legalName), her.legalName);
+    expect(times(place, T206_FAILED(her.legalName, "January 13, 2027"))).toBe(1);
+    onlySupport(docs(p, her.legalName), her.legalName, T206(her.legalName));
     expect(seen(docs(p, lee.legalName))).toContain(T.T112(lee.legalName, when));
     expect(seen(p.root)).not.toContain(support(lee.legalName));
     // The other one alone has the tags, and the message about Form W-2c.

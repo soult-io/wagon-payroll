@@ -29,18 +29,25 @@ const NOTICE: Record<Kind, (year: number) => [string, string]> = {
   corrected: (y) => ["w2_changed", `${IMPORTANT} corrected ${y} W-2 from Example Corp`],
   courtesy: (y) => ["w2_changed", `Example Corp — Your corrected ${y} W-2 will be given to you`],
 };
-/** An email written and last tried on `day`. */
+interface MailOpts {
+  kind?: Kind;
+  year?: number;
+  /** The day it was last tried. */
+  tried?: string;
+}
+/** An email written on `day`, and last tried on that day unless said otherwise. */
 async function mailed(
   p: Person,
   day: string,
   status: string,
-  { kind = "available", year = 2026 }: { kind?: Kind; year?: number } = {},
+  { kind = "available", year = 2026, tried = day }: MailOpts = {},
 ): Promise<void> {
   const at = `${day}T11:00:00Z`;
+  const triedAt = status === "pending" ? null : `${tried}T11:00:00Z`;
   await env.t.pglite.query(
     `INSERT INTO email_outbox (user_id, event_type, subject, body_html, status, created_at, last_attempt_at)
      VALUES ($1, $2, $3, 'synthetic', $4, $5, $6)`,
-    [p.userId, ...NOTICE[kind](year), status, at, status === "pending" ? null : at],
+    [p.userId, ...NOTICE[kind](year), status, at, triedAt],
   );
 }
 /** [name, the day the email failed] of everybody named. */
@@ -114,6 +121,21 @@ describe("PAY-303 A. a W-2 email failed on January 8", () => {
     await failed();
     const bob = await electronic(env, "Bob Matches");
     await mailed(bob, "2027-01-12", "sent");
+    expect(await namedOn()).toEqual(ANN_8);
+  });
+
+  it("the failed one was tried again after the later one was sent: not named", async () => {
+    const p = await electronic(env, "Ann Online");
+    await clearMail(env);
+    await mailed(p, "2027-01-08", "failed", { tried: "2027-01-14" });
+    await goTo(env, 25);
+    expect(await namedOn()).toEqual([["Ann Online", "2027-01-14"]]);
+    await mailed(p, "2027-01-12", "sent", { kind: "corrected" });
+    expect(await namedOn()).toEqual([]);
+  });
+
+  it("guard: an older one was tried again and sent after hers failed: named", async () => {
+    await mailed(await failed(), "2027-01-07", "sent", { tried: "2027-01-10" });
     expect(await namedOn()).toEqual(ANN_8);
   });
 

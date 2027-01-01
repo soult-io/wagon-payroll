@@ -12,13 +12,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { furnishCorrectionIfNeeded } from "../src/filings/w2-furnish.js";
 import { recompute } from "./pay-236-harness.js";
 import { clearMail, notifiedYear } from "./pay-295-harness.js";
+import { givePaper } from "./pay-299-harness.js";
+import { filingId } from "./pay-299b-harness.js";
 import { BOX, save } from "./pay-304e-harness.js";
 import {
   addRuns,
   answer,
   download,
+  dailyRun,
   electronic,
   fileEinNotRecorded,
+  fileIt,
+  type Give,
   give,
   goTo,
   JUNE,
@@ -42,7 +47,9 @@ import {
   nothing,
   offered,
   packetLook,
+  pat,
   refusesBoth,
+  request,
   reset317,
   versionCopyD,
 } from "./pay-317-harness.js";
@@ -58,7 +65,13 @@ import {
   rowOf,
   thenFiled,
 } from "./pay-317-i-harness.js";
+import { docs, seen } from "./pay-317-page-driver.js";
+import { cells, FILING_PAGE, tags } from "./pay-316-pr2-fixtures.js";
+import { openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
+import { T206 } from "./pay-303-a-copy.js";
+import type { FxRun } from "./w2-state-oracle.js";
 import {
+  agrees,
   agreesAgain,
   BOTH,
   givesHerNothing,
@@ -271,6 +284,98 @@ describe.each(HOWS)("PAY-303 A. the business name on her W-2 was called wrong, %
     });
     expect(await look(await versionCopyD(env, p, 2))).toEqual(copyDLook(p, { box: BOX.N }));
   });
+});
+
+describe("PAY-303 A. she is only in the first record, and has its CORRECTED W-2", () => {
+  let pages: Pages;
+  beforeAll(async () => {
+    pages = await openPages();
+  });
+  afterAll(async () => pages.close());
+
+  /** Her pay is voided, revision 2 stored with Bob alone, then she is paid `again`; the 15th. */
+  async function onlyFirst(p: Person, again: readonly FxRun[]): Promise<void> {
+    await electronic(env, "Bob Matches");
+    const id = await fileIt(env);
+    await goTo(env, 14);
+    await voidPay(env, p);
+    await recompute(env as never, id);
+    const box1 = again === BOTH ? 612_347 : 512_347;
+    expect(await onRecord(env, id, p)).toEqual([box1, null]);
+    await addRuns(env, p, again);
+    await goTo(env, 15);
+  }
+  const page = async (): Promise<Page> =>
+    pages.show(FILING_PAGE, {
+      params: { id: String(await filingId(env)) },
+      fetch: async (path, { method, body }) => {
+        const res = await request(env, method as "GET", path, {
+          ...(body === undefined ? {} : { body: JSON.parse(body) }),
+        });
+        return { status: res.statusCode, body: res.json() as unknown };
+      },
+    });
+
+  type Make = typeof ann;
+  const byPost = () => dailyRun(env, 10);
+  const byHand = async (p: Person) => void (await givePaper(env, p.employeeId));
+  /** How she got 5,123.47 on the 8th, and the CORRECTED 6,123.47 on the 10th, both before the filing. */
+  const WAYS: [string, Make, Give, (p: Person) => Promise<unknown>][] = [
+    ["on paper", pat, "paper_handed", byHand],
+    ["online", ann, "portal_notice", byPost],
+    ["online, the corrected one on paper", ann, "portal_notice", byHand],
+  ];
+  it.each(WAYS)(
+    "%s: support, no corrected W-2 in the list or on the page, and her copy can be printed again",
+    async (_n, make, first, second) => {
+      const p = await make(env);
+      await give(env, p, first);
+      await goTo(env, 10);
+      await addRuns(env, p, [JUNE]);
+      await second(p);
+      expect(await methodsOf(env, p)).toHaveLength(2);
+      await onlyFirst(p, BOTH);
+
+      expect(await differing(env, p)).toMatchObject({ recordChanged: true });
+      expect(await rowOf(env, p)).toMatchObject(NOT_OWED);
+      const shown = await page();
+      const { Employee, Checks, Delivery } = cells(shown, p.name);
+      expect(seen(Employee)).toContain(p.name);
+      for (const cell of [Employee, Checks, Delivery])
+        expect(tags(cell).map(([label]) => label)).not.toContain("Corrected");
+      expect(seen(shown.root)).not.toContain("Corrected copy needed");
+      expect(seen(shown.root)).not.toContain("corrected paper W-2");
+      expect(seen(docs(shown, p.name))).toContain(T206(p.name));
+
+      await bothWork(env, p, { runs: BOTH, corrected: true });
+      expect(await rowOf(env, p)).toMatchObject(NOT_OWED);
+      if (make === ann) return sendsNothing(p);
+      // On paper she agrees for the first time.
+      await givesHerNothing(env, p, () => twoRuns(env));
+      await givesHerNothing(env, p, () => agrees(env, p));
+      await givesHerNothing(env, p, () => twoRuns(env));
+    },
+  );
+
+  it.each([
+    ["on paper", "on paper"],
+    ["online", "online"],
+  ] as [string, How][])(
+    "guard: %s, the business name on it was called wrong: blocked, as before",
+    async (_n, how) => {
+      const p = await has(env, how);
+      await goTo(env, 9);
+      await save(env, "N", { name: "wrong" });
+      await onlyFirst(p, [MARCH]);
+      expect(await rowOf(env, p)).toMatchObject({
+        corrected: true,
+        correctionToFurnish: true,
+        employerCorrectionOwed: true,
+        employerCorrectionBlocked: true,
+      });
+      await bothRefuse(env, p, "w2_not_ready");
+    },
+  );
 });
 
 it("PAY-303 A. a colleague who has no W-2 is refused one, next to somebody who keeps hers", async () => {

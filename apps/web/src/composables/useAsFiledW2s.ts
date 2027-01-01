@@ -26,6 +26,7 @@ import {
   isChangedAfterFiling,
   isRecordChanged,
   NOT_IN_LIST_ID,
+  recordChangedText,
 } from "../lib/w2-as-filed-rows";
 import { W2_NOT_SENT_ID } from "../lib/w2-not-sent-rows";
 import { useDates } from "./useDates";
@@ -146,6 +147,12 @@ export function useAsFiledW2s(page: PageState) {
     });
   });
 
+  /** Whoever the page sends to support because the record of the filing changed (isRecordChanged). */
+  const recordChanged = computed(() => {
+    const entries = [...(lists.value.givenDiffers ?? []), ...(lists.value.asFiled ?? [])];
+    return new Map(entries.filter(isRecordChanged).map((e) => [e.employeeId, e]));
+  });
+
   function open(kind: AsFiledTask["kind"], entry: AsFiledEntry, place: AsFiledPlace): void {
     if (task.value !== null) return;
     const { employeeId } = entry;
@@ -200,15 +207,15 @@ export function useAsFiledW2s(page: PageState) {
     differingIds: computed(
       () => new Set((lists.value.givenDiffers ?? []).map((e) => e.employeeId)),
     ),
-    /** Whoever the page sends to support because the record of the filing changed (isRecordChanged). */
-    changedIds: computed(
-      () =>
-        new Set(
-          [...(lists.value.givenDiffers ?? []), ...(lists.value.asFiled ?? [])]
-            .filter(isRecordChanged)
-            .map((e) => e.employeeId),
-        ),
-    ),
+    changedIds: computed(() => new Set(recordChanged.value.keys())),
+    /** Why; null: the record didn't change for them. */
+    recordChangedTextOf: ({
+      employeeId,
+      legalName,
+    }: Pick<W2FiguresRow, "employeeId" | "legalName">): string | null => {
+      const entry = recordChanged.value.get(employeeId);
+      return entry ? recordChangedText(entry, legalName, year.value) : null;
+    },
     /** Whoever downloaded another W-2 after the filing (isChangedAfterFiling). */
     changedAfterIds: computed(
       () =>

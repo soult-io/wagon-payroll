@@ -31,6 +31,7 @@ import {
   type Page,
   type Pages,
 } from "./pay-316-pr2-page.js";
+import { T216, T217 } from "./pay-303-a-copy.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   apart,
@@ -501,7 +502,7 @@ describe("the note", () => {
     );
     expect(steps(note(p))).toEqual([]);
     expect(seen(note(p))).toContain(
-      `that you marked them as given. ${T.refusal("w2_changed_after_filing", ANN)} ${T.refusal("w2_revisions_differ", LEE)} If a name, SSN, EIN`,
+      `${T217(false)} ${T.refusal("w2_changed_after_filing", ANN)} ${T.refusal("w2_revisions_differ", LEE)} ${T216}`,
     );
     expect(seen(note(p))).not.toMatch(/copies \(B, C and 2\)|Find your own cop/);
   });
