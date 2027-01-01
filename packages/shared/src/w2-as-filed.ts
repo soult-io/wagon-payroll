@@ -25,6 +25,15 @@ export type AsFiledRefusal =
   | "w2_not_ready";
 
 /**
+ * Support has to say which W-2 is right: the filing on record has more than one
+ * for the employee, or the app gave them another one after the filing.
+ */
+export type AsFiledSupport = Extract<
+  AsFiledRefusal,
+  "w2_revisions_differ" | "w2_changed_after_filing"
+>;
+
+/**
  * What the owner confirms before a print, by comparing with the W-2 they filed.
  * "same_figures": name, last digits of the SSN and EIN, and boxes 1 to 6.
  */
@@ -39,6 +48,15 @@ export const AS_FILED_QUESTIONS = [
 
 /** What the owner confirms when the copies were handed over or mailed. */
 export const COPIES_AS_FILED = "copies_as_filed";
+
+/** Which wording was shown when the owner recorded copies of their own; stored with the answers. */
+export const W2_OWN_COPY_TEXT_VERSION = 1;
+
+/** The owner's own copies B, C and 2 have the name, SSN, EIN, amounts and state boxes they filed. */
+export const OWN_COPIES_AS_FILED = "own_copies_as_filed";
+
+/** The owner wrote CORRECTED on their own copies: the employee has a different W-2 from before the filing. */
+export const CORRECTED_WRITTEN = "corrected_written";
 
 const BLANK_NUMBER = "blank_number:";
 
@@ -122,6 +140,8 @@ export interface AsFiledEntry {
   /** Only when canPrint is true, like `ask`. */
   corrected?: boolean;
   ask?: string[];
+  /** They have a different W-2 from before the filing, so another copy has to say CORRECTED. */
+  olderCopy?: true;
   /** The latest print: it can be recorded as given. ISO dates. */
   print?: { id: number; on: string; earliest: string; corrected: boolean };
 }
@@ -154,4 +174,36 @@ export interface GivenDiffersEntry {
   canReprint: boolean;
   /** The latest record of the filing no longer has them: support decides, and nothing is printed. */
   recordChanged?: true;
+  /** After the filing they got a W-2 that isn't the filed one: support decides, and nothing is reprinted. */
+  changedAfter?: true;
+}
+
+/** An employee for whom the owner may record that they gave their own copies of the filed W-2. */
+export interface OwnCopyEntry {
+  employeeId: number;
+  legalName: string;
+  /** The codes to confirm, in the order to ask them. */
+  ask: string[];
+  /** ISO date: the first day the copies can have been handed over or mailed. */
+  earliest: string;
+  support?: AsFiledSupport;
+  /** They have a W-2, and whether these copies need CORRECTED depends on what it shows. */
+  markHint?: true;
+}
+
+/** An employee whom the owner gave their own copies of the filed W-2. */
+export interface OwnCopyGivenEntry {
+  id: number;
+  employeeId: number;
+  legalName: string;
+  /** ISO date they were handed over or mailed. */
+  on: string;
+  /** The owner confirmed that CORRECTED is on them. */
+  corrected: boolean;
+  now: AsFiledNow;
+  /** The record of the filing has another W-2 for them than when this was recorded. */
+  recordChanged: boolean;
+  support?: AsFiledSupport;
+  /** Once taken back, own copies can be recorded for them again. */
+  canRecordAgain: boolean;
 }

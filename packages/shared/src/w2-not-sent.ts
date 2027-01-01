@@ -45,7 +45,7 @@ export interface W2NotSentEmployee {
   /** In the filing, but the app has no W-2 for them now. */
   noW2Now: boolean;
   /** PAY-317: whether their W-2 can be printed as it was filed, or why not. */
-  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state">;
+  asFiled?: Pick<AsFiledEntry, "canPrint" | "reason" | "state" | "olderCopy">;
 }
 
 export interface W2NotSent<E extends W2NotSentEmployee = W2NotSentEmployee> {

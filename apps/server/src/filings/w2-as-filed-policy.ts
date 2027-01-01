@@ -6,7 +6,15 @@
  * (https://www.irs.gov/pub/irs-pdf/iw2w3.pdf); 26 CFR 31.6051-1.
  */
 
-import { type AsFiledRefusal, blankNumberQuestion, type HeldW2 } from "@payroll/shared";
+import {
+  type AsFiledNow,
+  type AsFiledRefusal,
+  type AsFiledSupport,
+  blankNumberQuestion,
+  CORRECTED_WRITTEN,
+  type HeldW2,
+  OWN_COPIES_AS_FILED,
+} from "@payroll/shared";
 
 /** A refusal that carries its code (and, for a state number, the state). Fixed message. */
 export class W2AsFiledError extends Error {
@@ -31,6 +39,8 @@ export interface AsFiledFacts {
   inLatestRevision: boolean;
   /** In an earlier revision of the filing and not in the latest one. */
   onlyInEarlierRevision?: boolean;
+  /** An earlier revision has other boxes, state lines or EIN for them than the latest one. */
+  conflicting: boolean;
   delivered: boolean;
   revisionsAgree: boolean;
   /** The W-2 of now can be given and matches the filing: the ordinary print is right. */
@@ -147,4 +157,90 @@ export function heldW2(copies: readonly CopyFacts[]): HeldW2 | null {
     ["unreadable", "different_after"].includes(judgeCopy(c));
   if (copies.some(unclear)) return "unknown";
   return copies.some((c) => judgeCopy(c) === "different_before") ? "different_before" : "filed";
+}
+
+// ---------------------------------------------------------------------------
+// The owner's own copies of the filed W-2
+// ---------------------------------------------------------------------------
+
+/** What decides whether the owner may record that they gave an employee their own copies. */
+export interface OwnCopyFacts {
+  yearFiled: boolean;
+  now: AsFiledNow;
+  delivered: boolean;
+  /** In some revision of the filing, or there is a W-2 of theirs now. */
+  known: boolean;
+  /** An own copy, or a copy printed as filed, is on record as given. */
+  recorded: boolean;
+  /** AsFiledFacts.conflicting. */
+  conflicting: boolean;
+  /** The email about their posted W-2 failed. */
+  noticeFailed: boolean;
+  /** The copies that reached them, next to the filed W-2. */
+  earlier: readonly EarlierCopy[];
+}
+
+/** null: own copies may be recorded. The first rule that matches decides. */
+export function mayRecordOwnCopy(f: OwnCopyFacts): AsFiledRefusal | null {
+  if (!f.yearFiled) return "w2_year_not_filed";
+  if (!f.known) return "w2_not_in_filing";
+  if (f.recorded) return "w2_already_given";
+  if (f.now === "matches") return "w2_matches_filing";
+  const isOpen = f.conflicting || !f.delivered || f.noticeFailed || markFor(f.earlier);
+  return isOpen ? null : "w2_already_given";
+}
+
+/**
+ * What the owner confirms about their own copies, in the order to ask it.
+ * `perRevision`: the employee's copies next to each revision that has them, one
+ * list per revision; only the latest one's unless the revisions conflict. Nobody
+ * can tell which revision SSA has, so CORRECTED is asked when all of them need it.
+ */
+export function ownCopyQuestions(perRevision: readonly (readonly EarlierCopy[])[]): string[] {
+  const isMarked = perRevision.length > 0 && perRevision.every(markFor);
+  return [OWN_COPIES_AS_FILED, ...(isMarked ? [CORRECTED_WRITTEN] : [])];
+}
+
+/**
+ * The revisions conflict and the employee has a W-2, so whether the own copies
+ * need CORRECTED depends on what is on it. Not when one of their W-2s is from after
+ * the filing and differs from any revision: such an error takes a Form W-2c.
+ */
+export function needsMarkHint(perRevision: readonly (readonly EarlierCopy[])[]): boolean {
+  const copies = perRevision.flat();
+  return copies.length > 0 && !copies.includes("different_after") && !perRevision.every(markFor);
+}
+
+/** Why support has to look at it, whatever else keeps the W-2 from being printed; null: it needn't. */
+export function supportReason(f: AsFiledFacts, gotAnotherAfter: boolean): AsFiledSupport | null {
+  if (f.onlyInEarlierRevision || f.conflicting) return "w2_revisions_differ";
+  return gotAnotherAfter ? "w2_changed_after_filing" : null;
+}
+
+/** When somebody's employment ended. ISO dates. */
+export interface EmploymentEnds {
+  isTerminated: boolean;
+  /** null: still employed, or no date is on file. */
+  terminationDate: string | null;
+  /** Every end that was ever recorded, also one before they came back. */
+  recorded: readonly string[];
+}
+
+/**
+ * The first day a W-2 of `taxYear` can have been handed over: December 1 to
+ * somebody who works there, and from the first day their employment ended in the
+ * year to somebody who left in it.
+ */
+export function firstDayOfOwnCopy(taxYear: number, e: EmploymentEnds): string {
+  const { isTerminated, terminationDate } = e;
+  const newYear = `${taxYear}-01-01`;
+  const lastDay = `${taxYear}-12-31`;
+  if (isTerminated && (terminationDate === null || terminationDate < newYear)) return newYear;
+  const leftByYearEnd = isTerminated && terminationDate !== null && terminationDate <= lastDay;
+  const ends = [...e.recorded, ...(terminationDate === null ? [] : [terminationDate])];
+  const days = [
+    ...ends.filter((d) => d >= newYear && d <= lastDay),
+    ...(leftByYearEnd ? [] : [`${taxYear}-12-01`]),
+  ];
+  return days.reduce((a, b) => (b < a ? b : a));
 }

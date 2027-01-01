@@ -12,7 +12,7 @@ import type { Db } from "../db.js";
 import { canBeGiven, type W2Figures } from "./annual.js";
 import { errorClass } from "./shared.js";
 import { type AsFiledLink, linksOf } from "./w2-as-filed-link.js";
-import { type AsFiledFacts, judgeCopy } from "./w2-as-filed-policy.js";
+import { type AsFiledFacts, type EarlierCopy, judgeCopy } from "./w2-as-filed-policy.js";
 import { type CopyContext, copyContext, copyFactsOf } from "./w2-copy-facts.js";
 import { type VerifiedVersion, verifyFrozen } from "./w2-frozen.js";
 import {
@@ -24,8 +24,10 @@ import {
   type FurnishingRow,
   furnishingRowsByEmployee,
   isDelivered,
+  isInHand,
   sameFiledFigures,
 } from "./w2-furnish-core.js";
+import { type OwnCopy, ownCopiesOf } from "./w2-own-copies.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -44,7 +46,12 @@ export interface AsFiledYear {
   employer: YearEmployer;
   people: Map<number, AsFiledPerson>;
   links: ReadonlyMap<number, AsFiledLink>;
+  ownCopies: ReadonlyMap<number, OwnCopy>;
   furnished: ReadonlyMap<number, readonly FurnishingRow[]>;
+  /** Their rows in every revision of the filing. */
+  filedRows: readonly FiledRow[];
+  /** What the copies that are in hand are compared with. */
+  copies: CopyContext;
 }
 
 /** The figures of a row of the filing, checked; null (logged) when they fail. */
@@ -101,10 +108,8 @@ function identityFacts(row: FiledRow | undefined): Pick<AsFiledFacts, "name" | "
 
 interface Loaded extends Omit<AsFiledYear, "people"> {
   answers: OwnerAnswers;
-  filedRows: readonly FiledRow[];
   figures: ReadonlyMap<number, W2Figures>;
   mismatches: ReadonlyMap<number, unknown>;
-  copies: CopyContext;
 }
 
 function nowOf({ figures, mismatches }: Loaded, employeeId: number): AsFiledNow {
@@ -128,7 +133,8 @@ function personOf(l: Loaded, employeeId: number): AsFiledPerson {
     hasFiledRows: filed.revision.employeeIds.size > 0,
     inLatestRevision: row !== undefined,
     onlyInEarlierRevision: filed.revision.onlyEarlier.has(employeeId),
-    delivered: l.links.has(employeeId) || isDelivered(furnished),
+    conflicting: filed.revision.conflicting.has(employeeId),
+    delivered: l.links.has(employeeId) || l.ownCopies.has(employeeId) || isDelivered(furnished),
     revisionsAgree: row !== undefined && own.every((r) => sameFiledFigures(r, row)),
     matchesNow: now === "matches",
     filedReadable: verified !== null,
@@ -159,7 +165,7 @@ export async function asFiledYear(
   const { filing } = employer.history;
   if (filed === null || filing === null) return null;
   const furnished = await furnishingRowsByEmployee(db, employeeIds, year);
-  const downloads = [...furnished.values()].flat().filter(isDownload);
+  const inHand = [...furnished.values()].flat().filter(isInHand);
   const wanted = new Set(employeeIds);
   const ready = figures.filter((f) => wanted.has(f.employeeId)).filter(canBeGiven);
   const links = await linksOf(db, employeeIds, year);
@@ -167,13 +173,46 @@ export async function asFiledYear(
     filed,
     employer,
     links,
+    ownCopies: await ownCopiesOf(db, employeeIds, year),
     furnished,
     answers: await ownerAnswers(db, employer),
     filedRows: await yearFiledRows(db, employeeIds, year),
     figures: new Map(figures.map((f) => [f.employeeId, f])),
     mismatches: await filedMismatches(db, filed, ready),
-    copies: await copyContext(db, year, employer, filing.filedOn, downloads),
+    copies: await copyContext(db, year, employer, filing.filedOn, inHand),
   };
   const people = new Map(employeeIds.map((id) => [id, personOf(loaded, id)]));
-  return { filed, employer, people, links, furnished };
+  return { ...loaded, people };
+}
+
+/** One copy they have or had, next to one revision of the filing. */
+export interface JudgedCopy {
+  copy: FurnishingRow;
+  verdict: EarlierCopy;
+}
+
+/** The verdicts alone, as the rules take them. */
+export const verdictsOf = (perRevision: readonly JudgedCopy[][]): EarlierCopy[][] =>
+  perRevision.map((judged) => judged.map((j) => j.verdict));
+
+/**
+ * `copies` of one employee next to the filed W-2, one list per revision: every
+ * one that has them when the revisions conflict, else the latest one's only.
+ */
+export function judgedByRevision(
+  { people, filedRows, furnished, copies: ctx }: AsFiledYear,
+  employeeId: number,
+  copies: readonly FurnishingRow[],
+): JudgedCopy[][] {
+  const person = people.get(employeeId);
+  const verified = person?.facts.conflicting
+    ? filedRows.filter((r) => r.employeeId === employeeId).map(verifiedRow)
+    : [person?.verified ?? null];
+  const rows = furnished.get(employeeId) ?? [];
+  return verified.map((v) =>
+    copies.map((copy) => ({
+      copy,
+      verdict: judgeCopy(copyFactsOf(ctx, copy, rows, v?.figures ?? null)),
+    })),
+  );
 }
