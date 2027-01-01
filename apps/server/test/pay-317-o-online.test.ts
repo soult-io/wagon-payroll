@@ -1,11 +1,13 @@
 /**
  * PAY-317 M2, tests 2, 3, 6 to 9 and 16 — what an own copy does to everything
- * the app sends, posts, prints and shows: no email and no posting, whatever the
- * W-2 says later; no ordinary print or mark; no first download; and a W-2 that
- * went online stays there as before (26 CFR 31.6051-1(j)(5) and (j)(6)).
- * Independent test author, fail-first; amounts and days in pay-317-harness.ts,
- * helpers in pay-317-o-harness.ts. The implementer may not edit this file.
- * Synthetic data only.
+ * the app sends, posts, prints and shows: no first email and no first posting,
+ * whatever the W-2 says later; no ordinary print or mark; no first download; and
+ * a W-2 that went online stays there as before (26 CFR 31.6051-1(j)(5) and
+ * (j)(6)). A W-2 posted before the filing that differs from the filed one is
+ * corrected online, once (PAY-303; more in pay-303-b-own-copy.test.ts).
+ * Independent test author; amounts and days in pay-317-harness.ts, helpers in
+ * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
+ * only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -93,7 +95,7 @@ const lateIssue = (p: Person) =>
     furnishCorrectionIfNeeded(tx as never, env.t.config, p.employeeId, 2026, DAY),
   );
 
-describe("O. 1. to 3. nothing is sent or posted", () => {
+describe("O. 1. to 3. she was given no W-2 here: nothing is sent or posted", () => {
   it.each(WAYS)("$name: two daily runs", async ({ make }) => {
     const p = await make(env);
     await own(env, p);
@@ -180,7 +182,7 @@ describe("O. 6. the business name or address was called wrong", () => {
     return ["employerCorrectionOwed", "employerCorrectionBlocked"].filter((k) => k in row);
   };
 
-  it("before the filing, after the W-2 was posted: nothing is owed in the row or posted", async () => {
+  it("before the filing, after the W-2 was posted: no flag; posted once her W-2 matches the filing", async () => {
     const p = await has(env, "online");
     await goTo(env, 9);
     await save(env, "N", { name: "wrong" });
@@ -192,11 +194,15 @@ describe("O. 6. the business name or address was called wrong", () => {
     expect(await got(env, p)).toEqual({ mails: [], rows: ["portal_notice"] });
     await voidPay(env, p, JUNE);
     expect(await flags(p)).toEqual([]);
-    await dailyRun(env, 23);
-    expect(await got(env, p)).toEqual({ mails: [], rows: ["portal_notice"] });
+    const once = { mails: ["w2_changed"], rows: ["portal_notice", "portal_notice"] };
+    for (const day of [23, 24]) {
+      await dailyRun(env, day);
+      expect([day, await got(env, p)]).toEqual([day, once]);
+      expect([day, await flags(p)]).toEqual([day, []]);
+    }
   });
 
-  it("after the filing", async () => {
+  it("after the filing, and the notice came back: no flag, and nothing is posted", async () => {
     const p = await bouncedAnn(env);
     await save(env, "N", { name: "wrong" });
     await own(env, p);

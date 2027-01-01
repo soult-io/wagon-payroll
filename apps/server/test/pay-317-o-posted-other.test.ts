@@ -1,12 +1,15 @@
 /**
- * PAY-317 M2, test 37 — she was posted a W-2 that differs from the filing, and
- * was given the owner's copies marked CORRECTED: that settles it, and the app
- * posts and mails nothing afterwards, whatever her W-2 says and whatever runs.
+ * PAY-317 M2, test 37, with PAY-303 — she was posted a W-2 that differs from the
+ * filing, and was given the owner's copies marked CORRECTED. Nothing goes online
+ * while her W-2 here differs from the filing; once it matches, the next daily
+ * run posts it with one notice (26 CFR 31.6051-1(j)(5)(iii)), and no later step
+ * sends anything more.
  *
  * 5,123.47 was posted on the 8th; 6,123.47 since the 10th and filed on the
- * 12th; 8,123.47 from the 14th until August is voided on the 18th. Independent
- * test author, fail-first; helpers in pay-317-o-harness.ts. The implementer may
- * not edit this file. Synthetic data only.
+ * 12th; 8,123.47 from the 14th until August is voided on the 18th. In the case
+ * of the EIN the amounts are 5,123.47, 5,123.47 and 7,123.47. Independent test
+ * author; helpers in pay-317-o-harness.ts. The implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -47,7 +50,7 @@ it.each([
     },
   ],
 ] as [string, (p: Person) => Promise<unknown>][])(
-  "O. 37. %s since the posting: nothing is posted at any step",
+  "O. 37. %s since the posting: posted once her W-2 matches the filing again, and only once",
   async (_n, change) => {
     const p = await has(env, "online");
     await goTo(env, 10);
@@ -57,25 +60,29 @@ it.each([
     await own(env, p, DAY, MARKED);
     await clearMail(env);
 
-    const quiet = async (step: string) => {
-      const { mails, rows } = await got(env, p);
-      expect([step, rows]).toEqual([step, ["portal_notice"]]);
-      expect([step, mails.filter((m) => /^w2_(available|changed)/.test(m))]).toEqual([step, []]);
+    /** Every copy on record, and every email that a W-2 is online. */
+    const sent = async (step: string, rows: string[], mails: string[]) => {
+      const now = await got(env, p);
+      const w2Mails = now.mails.filter((m) => /^w2_(available|changed)/.test(m));
+      expect([step, now.rows, w2Mails]).toEqual([step, rows, mails]);
     };
+    const notYet = (step: string) => sent(step, ["portal_notice"], []);
+    const once = (step: string) => sent(step, ["portal_notice", "portal_notice"], ["w2_changed"]);
     await dailyRun(env, 16);
-    await quiet("it differs");
+    await notYet("it differs");
     await goTo(env, 18);
     await voidPay(env, p, AUGUST);
     expect(await kept(env, p)).toMatchObject({ now: "matches" });
+    await notYet("it matches, before the daily run");
     await dailyRun(env, 19);
-    await quiet("it matches");
+    await once("it matches");
     await notices(env.deps, "2027-01-20");
-    await quiet("the year run");
+    await once("the year run");
     await withdraw(env, p);
     expect((await consentViaApi(env.t, p.session)).statusCode).toBe(200);
-    await quiet("she agreed again");
+    await once("she agreed again");
     await dailyRun(env, 21);
     await dailyRun(env, 22);
-    await quiet("two more runs");
+    await once("two more runs");
   },
 );
