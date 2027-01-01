@@ -40,7 +40,15 @@ import {
   type Person,
   voidPay,
 } from "./pay-316-harness.js";
-import { ann, AUGUST, type Env317, leaves, pastGuard, reset317 } from "./pay-317-harness.js";
+import {
+  ann,
+  AUGUST,
+  copiesOf,
+  type Env317,
+  leaves,
+  pastGuard,
+  reset317,
+} from "./pay-317-harness.js";
 import { rowOf } from "./pay-317-i-harness.js";
 import { kept, may, own, refusesOwn, recordOwn, tookBack } from "./pay-317-o-harness.js";
 
@@ -244,20 +252,43 @@ describe("PAY-303 B. own copies, and only support can correct the W-2 online", (
     await postsNothing(env, p, "support", [15, 16]);
   });
 
+  it("posted after the filing day, and its email failed", async () => {
+    const p = await postedLater(june);
+    await notice(env, p, "failed");
+    await ownCopies(p);
+    const entry = await kept(env, p);
+    expect(entry).toMatchObject({ now: "matches" });
+    expect(entry).not.toHaveProperty("support");
+    expect(await flags(p)).toEqual(support);
+    await postsNothing(env, p, "support", [15, 16]);
+  });
+
+  /** The W-2 online is the filed one: the same figures, state lines and EIN. */
+  async function isOnlineAsFiled(p: Person): Promise<boolean> {
+    const filed = (await filedRows(env as never)).find((r) => r.employee_id === p.employeeId);
+    const online = (await copiesOf(env, p)).at(-1);
+    expect(online?.method).toBe("portal_notice");
+    expect(online?.hash_version).toBe(filed?.hash_version);
+    return online?.boxes_hash === filed?.boxes_hash;
+  }
   it.each([
-    ["an amount differs", june],
-    ["only the EIN differs", () => typo(env, EIN_B)],
-  ] as [string, Change][])(
-    "posted after the filing day, and its email failed; %s",
-    async (_n, change) => {
-      const p = await postedLater(change);
+    ["before the posting: the W-2 online stands, with the new EIN", 11, false],
+    ["after the posting: the W-2 online is the filed one", 10, true],
+  ] as const)(
+    "guard: the EIN alone, corrected after the filing day and %s: nothing",
+    async (_n, postedOn, isSame) => {
+      const p = await ann(env, [SMALL]);
+      if (isSame) await give(env, p, "portal_notice", postedOn);
+      await goTo(env, 10);
+      await typo(env, EIN_B);
+      if (!isSame) await give(env, p, "portal_notice", postedOn);
+      await at(env, "2027-01-12T15:00:00Z");
+      await file(env, "2027-01-09");
       await notice(env, p, "failed");
+      expect(await isOnlineAsFiled(p)).toBe(isSame);
       await ownCopies(p);
-      const entry = await kept(env, p);
-      expect(entry).toMatchObject({ now: "matches" });
-      expect(entry).not.toHaveProperty("support");
-      expect(await flags(p)).toEqual(support);
-      await postsNothing(env, p, "support", [15, 16]);
+      expect(await kept(env, p)).not.toHaveProperty("support");
+      await agree(p, SILENT);
     },
   );
 });
