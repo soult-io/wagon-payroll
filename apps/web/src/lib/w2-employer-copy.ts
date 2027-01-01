@@ -1,6 +1,7 @@
 /**
  * PAY-304: what the pages say when nobody can tell which business name and
- * address a W-2 or W-3 shows (`employerNotKnown`). Pure.
+ * address a W-2 or W-3 shows (`employerNotKnown`), and about the corrected W-2s of
+ * a filed year. Pure.
  */
 
 import type { W2FiguresRow } from "./api";
@@ -82,6 +83,27 @@ export const FILED_CORRECTION_ONLINE_TEXT = [
   "Some employees will get a corrected W-2 online with the right business name or address. We usually post it by the next morning and email them.",
   "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
 ];
+
+/** PAY-303: above the list, for the rows whose W-2 online is corrected by a posting ("to_post"). */
+export const filedW2OnlineTexts = (year: number): string[] => [
+  `Some employees got a ${year} W-2 online that's different from the one you filed. We'll post a corrected one that matches what you filed, and email them. We usually do that by the next morning. Their rows below say that we'll post it.`,
+  "If the W-2s you filed with Social Security (SSA) were wrong, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
+  "If W-2s or tax returns you sent to a state show the old details, ask that state how to correct them.",
+];
+/** In Delivery of such a row, unless paper is still owed too. */
+export const WILL_BE_POSTED_TAG = "Corrected W-2 will be posted";
+/** Above the buttons of such a row, while paper is owed too. */
+export const paperTooText = (name: string): string =>
+  `${name} no longer works here, so they need the corrected W-2 on paper too. Select Print corrected W-2, give or mail it, then select Mark given on paper. We'll also post it online and email them.`;
+/** After the banner that counts the corrected paper W-2s. */
+export const ELECTRONIC_ON_PAPER_TEXT =
+  'Anyone counted here who is marked "electronic" needs it on paper because our email about their W-2 failed.';
+/** Only support can correct their W-2 online; the next sentence sends the owner there. */
+export const onlineForSupportReason = (name: string): string =>
+  `The W-2 ${name} got online may be different from the one you filed, and we can't correct it from here. Don't print a new copy.`;
+/** On the row. */
+export const onlineForSupportText = (name: string): string =>
+  `${onlineForSupportReason(name)} Contact support.`;
 
 /** The same for the rows with `employerCorrectionBlocked`; null when there is none. */
 export function blockedCorrectionText(count: number, year: number): string | null {

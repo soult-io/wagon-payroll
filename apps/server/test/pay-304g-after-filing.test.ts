@@ -302,9 +302,10 @@ describe("after the filing date a new name, not a mistake, then an amount change
 });
 
 describe("ruling 82: the W-2 they hold has an older amount, and its name is called wrong too late", () => {
-  it("guard: the current figures are the ones as filed: the amount keeps its rule; listed without a flag, and the CORRECTED copy is as filed", async () => {
+  it("the current figures are the ones as filed: online one corrected W-2 as filed (PAY-303); on paper owed until it is given, without a flag", async () => {
     const people = await haveA();
-    const pia = people[1];
+    const [olga, pia] = people;
+    await env.t.pglite.exec("UPDATE email_outbox SET status = 'sent'");
     await goTo(env, day(8));
     for (const p of people) await moreWages(env, p);
     await newBaseline(env);
@@ -313,11 +314,18 @@ describe("ruling 82: the W-2 they hold has an older amount, and its name is call
     await goTo(env, day(12));
     await file(9);
     expect(await w3Prints(env)).toBe("A");
-    const before = [await record(people[0]), await record(pia)];
+    const before = await record(pia);
+    const mailed = await mailsTo(olga);
     await daily(env);
     await daily(env);
-    expect([await record(people[0]), await record(pia)]).toEqual(before);
-    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, AMOUNT]);
+    expect(await record(olga)).toEqual([
+      ["portal_notice", "portal_notice"],
+      [...mailed, "w2_changed"],
+    ]);
+    expect(await prints(env, "download", olga)).toBe("A CORRECTED");
+    expect(await row(olga)).toEqual({ ...AMOUNT, owed: false });
+    expect(await record(pia)).toEqual(before);
+    expect(await row(pia)).toEqual(AMOUNT);
     expect(await prints(env, "version 1", pia)).toBe("old A");
     expect(await hand(env, pia)).toBe("A CORRECTED");
     expect(await row(pia)).toEqual({ ...AMOUNT, owed: false });

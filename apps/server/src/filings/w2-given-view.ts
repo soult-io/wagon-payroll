@@ -151,12 +151,27 @@ async function whoDiffers(
     .filter((id) => mismatches.get(id) === "differs" && !asFiled.has(id));
 }
 
-/** The postings among `rows` whose email failed. Mail and row are written in one transaction, so at one time. */
-async function failedNotices(db: ReadDb, rows: readonly FurnishingRow[]): Promise<Set<number>> {
+/** The email about a posting. */
+export interface PostingNotice {
+  status: "pending" | "sent" | "failed" | "suppressed";
+  /** The last attempt to send it; before one, when it was written. */
+  triedAt: Date;
+}
+
+/** By furnishing id, the email of each posting among `rows`. Mail and row are written in one transaction, so at one time. */
+export async function postingNotices(
+  db: ReadDb,
+  rows: readonly FurnishingRow[],
+): Promise<Map<number, PostingNotice>> {
   const posted = rows.filter((r) => r.method === "portal_notice").map((r) => r.id);
-  if (posted.length === 0) return new Set();
-  const failed = await db
-    .select({ id: w2Furnishings.id })
+  if (posted.length === 0) return new Map();
+  const notices = await db
+    .select({
+      id: w2Furnishings.id,
+      createdAt: w2Furnishings.createdAt,
+      status: emailOutbox.status,
+      lastAttemptAt: emailOutbox.lastAttemptAt,
+    })
     .from(w2Furnishings)
     .innerJoin(employees, eq(employees.id, w2Furnishings.employeeId))
     .innerJoin(
@@ -169,11 +184,21 @@ async function failedNotices(db: ReadDb, rows: readonly FurnishingRow[]): Promis
     .where(
       and(
         inArray(w2Furnishings.id, posted),
-        eq(emailOutbox.status, "failed"),
         inArray(emailOutbox.eventType, [EVENT_TYPE.w2Available, EVENT_TYPE.w2Changed]),
       ),
     );
-  return new Set(failed.map((r) => r.id));
+  return new Map(
+    notices.map(({ id, createdAt, status, lastAttemptAt }) => [
+      id,
+      { status: status as PostingNotice["status"], triedAt: lastAttemptAt ?? createdAt },
+    ]),
+  );
+}
+
+/** The postings among `rows` whose email failed. */
+async function failedNotices(db: ReadDb, rows: readonly FurnishingRow[]): Promise<Set<number>> {
+  const notices = await postingNotices(db, rows);
+  return new Set([...notices].filter(([, n]) => n.status === "failed").map(([id]) => id));
 }
 
 /** The last posting didn't arrive, and no paper copy was recorded after it. */
