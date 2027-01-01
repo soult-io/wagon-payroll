@@ -17,7 +17,6 @@ import { filingId } from "./pay-299b-harness.js";
 import { BOX, save } from "./pay-304e-harness.js";
 import {
   addRuns,
-  answer,
   download,
   dailyRun,
   electronic,
@@ -153,7 +152,22 @@ describe.each(HOWS)("PAY-303 A. she has the W-2 of the first record, %s", (how) 
     await sendsNothing(p, how);
   });
 
-  if (how !== BOUNCED) {
+  if (how === "on paper") {
+    it("her W-2 never went online, so no download at any step", async () => {
+      const p = await has(env, how);
+      const id = await storedWithJune(env, p);
+      const none = async () =>
+        expect((await nothing(env, () => download(env, p))).statusCode).toBe(409);
+      await none();
+      await voidPay(env, p, JUNE);
+      await none();
+      await recompute(env as never, id);
+      expect(await onRecord(env, id, p)).toEqual([512_347, 612_347, 512_347]);
+      await none();
+    });
+  }
+
+  if (how === "online") {
     it("her download is the copy she has at every step", async () => {
       const p = await has(env, how);
       const id = await storedWithJune(env, p);
@@ -180,14 +194,14 @@ describe.each(HOWS)("PAY-303 A. she has the W-2 of the first record, %s", (how) 
 });
 
 describe("PAY-303 A. more about a W-2 she has", () => {
-  it("online, and she left: not offered to print, mark or download; the version stays", async () => {
+  it("online, and she left: not printed or marked; the download and the version are the copy she has", async () => {
     const p = await has(env, "online");
     await storedWithJune(env, p);
     await leaves(env, p);
     const former = (await lists(env)).formerEmployeeAccess;
     expect(former.map((e) => [e.employeeId, e.canMarkPaper])).toEqual([[p.employeeId, false]]);
     await bothRefuse(env, p);
-    expect(answer(await nothing(env, () => download(env, p)))).toEqual([409, "w2_not_available"]);
+    expect(await look(await nothing(env, () => download(env, p)))).toEqual(packetLook(p));
     expect(await look(await versionCopyD(env, p))).toEqual(copyDLook(p));
   });
 
