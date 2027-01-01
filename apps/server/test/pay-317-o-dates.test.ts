@@ -3,8 +3,8 @@
  * never in the future, for somebody who works there from December 1 of the tax
  * year, for somebody who left from the first day their employment ended, and
  * not before an older W-2 that the copy corrects. Every day is the company's.
- * Independent test author, fail-first; helpers in pay-317-o-harness.ts. The
- * implementer may not edit this file. Synthetic data only.
+ * Independent test author; helpers in pay-317-o-harness.ts. The implementer may
+ * not edit this file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

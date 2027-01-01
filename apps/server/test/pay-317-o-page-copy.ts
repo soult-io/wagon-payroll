@@ -1,8 +1,8 @@
 /**
  * PAY-317 M2, page and email — the strings as approved, typed out and never
  * imported from the app: the owner records their own copies of the W-2 they
- * filed, takes that back, and the employee's page says so (T121 to T186, T212 to
- * T214, T218, T220 and O1 to O5). The changed strings of M1 are in
+ * filed, takes that back, and the employee's page says so (T121 to T186, T212
+ * to T214, T218, T220 and O1 to O5). The strings of M1 are in
  * pay-317-page-copy.ts. Independent test author; the implementer may not edit
  * this file. Synthetic names only.
  *

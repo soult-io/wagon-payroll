@@ -1,10 +1,10 @@
 /**
  * PAY-303, part B, and paper: "Mark given on paper" records the corrected W-2
- * that was handed over, also when an older paper copy showed the same; and where
- * only support can correct the W-2 online, a later paper copy doesn't make the
- * daily run post one. Independent test author; rule, amounts and days in
- * pay-303-b-harness.ts. The implementer may not edit this file. Synthetic data
- * only. "guard:" = holds without the change too.
+ * that was handed over, also when an older paper copy showed the same; and
+ * where only support can correct the W-2 online, a later paper copy doesn't
+ * make the daily run post one. Independent test author; rule, amounts and days
+ * in pay-303-b-harness.ts. The implementer may not edit this file. Synthetic
+ * data only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

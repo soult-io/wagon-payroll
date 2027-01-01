@@ -2,8 +2,8 @@
  * PAY-317 M2, tests 15 to 17 — recording the owner's own copies and taking that
  * back: the row, the event and the answer; again, at the same time and in the
  * other order; who may call the two routes, and with what. Independent test
- * author, fail-first; helpers in pay-317-o-harness.ts. The implementer may not
- * edit this file. Synthetic data only.
+ * author; helpers in pay-317-o-harness.ts. The implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

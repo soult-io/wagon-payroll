@@ -1,9 +1,9 @@
 /**
  * PAY-317 M2, tests 12 and 13 — for whom the owner can record their own copies,
  * and what they confirm: the list and the route give the same answer.
- * Independent test author, fail-first; amounts and days in pay-317-harness.ts,
- * helpers in pay-317-o-harness.ts. The implementer may not edit this file.
- * Synthetic data only.
+ * Independent test author; amounts and days in pay-317-harness.ts, helpers in
+ * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
+ * only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

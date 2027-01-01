@@ -1,8 +1,8 @@
 /**
  * PAY-317 M2, tests 23, 35 and 45 — the window in which the owner records their
- * own copies: what it says and asks, the dates it takes, every refusal, and what
- * the print window says about own copies. Independent test author, fail-first;
- * strings in pay-317-o-page-copy.ts, the page in pay-317-page-driver.ts. The
+ * own copies: what it says and asks, the dates it takes, every refusal, and
+ * what the print window says about own copies. Independent test author; strings
+ * in pay-317-o-page-copy.ts, the page in pay-317-page-driver.ts. The
  * implementer may not edit this file. Synthetic data only.
  */
 

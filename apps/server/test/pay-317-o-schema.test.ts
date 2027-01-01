@@ -2,8 +2,8 @@
  * PAY-317 M2, tests 18 to 22 — migration 0037: the table of the owner's own
  * copies, its rules and its trigger; the audit events that say what was printed
  * or given become append-only; every row of a database of the release before is
- * kept as it is. Independent test author, fail-first; the implementer may not
- * edit this file. Synthetic data only.
+ * kept as it is. Independent test author; the implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -33,7 +33,7 @@ const tags = (): string[] =>
       entries: { tag: string }[];
     }
   ).entries.map((e) => e.tag);
-/** Fails the test, not the collection, while it does not exist. */
+/** Read in each test, so a missing entry fails the test and not the file. */
 function tag0037(): string {
   const tag = tags().find((t) => t.startsWith("0037"));
   if (tag === undefined) throw new Error("migration 0037 is not in the journal");

@@ -1,11 +1,11 @@
 /**
  * PAY-317 M2, tests 2, 3, 6 to 9 and 16 — what an own copy does to everything
  * the app sends, posts, prints and shows: no first email and no first posting,
- * whatever the W-2 says later; no ordinary print or mark; no first download; and
- * a W-2 that went online stays there as before (26 CFR 31.6051-1(j)(5) and
- * (j)(6)). A W-2 posted before the filing that differs from the filed one is
- * corrected online, once (PAY-303; more in pay-303-b-own-copy.test.ts).
- * Independent test author; amounts and days in pay-317-harness.ts, helpers in
+ * whatever the W-2 says later; no ordinary print or mark; no first download;
+ * and a W-2 that went online stays there (26 CFR 31.6051-1(j)(5) and (j)(6)). A
+ * W-2 posted before the filing that differs from the filed one is corrected
+ * online, once (PAY-303; more in pay-303-b-own-copy.test.ts). Independent test
+ * author; amounts and days in pay-317-harness.ts, helpers in
  * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
  * only.
  */

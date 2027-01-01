@@ -2,7 +2,7 @@
  * PAY-317 M2, tests 31, 32, 34, 38, 39 and 44 — what the owner's list says
  * about own copies: who may be recorded and who was, whether support has to
  * look at it, whether the record of the filing changed since, and whether they
- * could be recorded again. Independent test author, fail-first; helpers in
+ * could be recorded again. Independent test author; helpers in
  * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
  * only.
  */

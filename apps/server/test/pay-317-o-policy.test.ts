@@ -1,8 +1,8 @@
 /**
  * PAY-317 M2, tests 12 and 13 — who may be recorded as given their own copies,
  * and what the owner is asked, as rules without a database. Independent test
- * author, fail-first; helpers in pay-317-o-harness.ts. The implementer may not
- * edit this file. Synthetic data only.
+ * author; helpers in pay-317-o-harness.ts. The implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { describe, expect, it } from "vitest";

@@ -3,7 +3,7 @@
  * the owner: the note's list, the email about W-2s that weren't sent, the email
  * about W-2s on hold and the list of notices that came back; after it is taken
  * back they go on, each stage once. The days of the stages are in
- * pay-316-pr2-harness.ts. Independent test author, fail-first; helpers in
+ * pay-316-pr2-harness.ts. Independent test author; helpers in
  * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
  * only.
  */

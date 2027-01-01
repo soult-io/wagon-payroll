@@ -1,10 +1,10 @@
 /**
- * PAY-317 M2, tests 23, 35 and 41 — the page with the real server behind it: own
- * copies are recorded, shown to the owner and to the employee, and taken back;
- * and every "today" is the company's day, whatever the browser's time zone is or
- * knows. Independent test author, fail-first; strings in
- * pay-317-o-page-copy.ts, the page in pay-317-page-driver.ts. The implementer
- * may not edit this file. Synthetic data only.
+ * PAY-317 M2, tests 23, 35 and 41 — the page with the real server behind it:
+ * own copies are recorded, shown to the owner and to the employee, and taken
+ * back; and every "today" is the company's day, whatever the browser's time
+ * zone is or knows. Independent test author; strings in pay-317-o-page-copy.ts,
+ * the page in pay-317-page-driver.ts. The implementer may not edit this file.
+ * Synthetic data only.
  *
  * The page runs in this process, so the browser's time zone is process.env.TZ.
  */

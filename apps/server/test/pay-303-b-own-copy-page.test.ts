@@ -1,11 +1,11 @@
 /**
- * PAY-303, part B, next to the owner's own copies (PAY-317), page — what the row
- * says while the app still posts a corrected W-2 for the business name or address,
- * and while only support can correct the W-2 online. The page is really rendered
- * (pay-316-pr2-page.ts), its columns and what a phone shows under each name; the
- * strings are typed out in pay-303-b-copy.ts and pay-317-o-page-copy.ts.
- * Independent test author. The implementer may not edit this file. Synthetic data
- * only. "guard:" = holds without the change too.
+ * PAY-303, part B, next to the owner's own copies (PAY-317), page — what the
+ * row says while the app still posts a corrected W-2 for the business name or
+ * address, and while only support can correct the W-2 online. The page is
+ * really rendered (pay-316-pr2-page.ts), its columns and what a phone shows
+ * under each name; the strings are typed out in pay-303-b-copy.ts and
+ * pay-317-o-page-copy.ts. Independent test author. The implementer may not edit
+ * this file. Synthetic data only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

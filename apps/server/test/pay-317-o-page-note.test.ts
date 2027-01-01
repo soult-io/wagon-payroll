@@ -2,10 +2,10 @@
  * PAY-317 M2, tests 1, 23 and 34 — the note and the email to the owner: how to
  * record their own copies, and what they say about an employee with an older
  * W-2 that differed: never that they have none. The texts for everybody else,
- * word for word, are in pay-316-pr2-note-web.test.ts, pay-317-page-email.test.ts
- * and pay-303-a-texts.test.ts. Independent test author, fail-first; strings in
- * pay-317-o-page-copy.ts. The implementer may not edit this file. Synthetic data
- * only.
+ * word for word, are in pay-316-pr2-note-web.test.ts,
+ * pay-317-page-email.test.ts and pay-303-a-texts.test.ts. Independent test
+ * author; strings in pay-317-o-page-copy.ts. The implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";

@@ -2,9 +2,9 @@
  * PAY-317 M2, tests 23, 31, 40 and 44 — after the owner recorded their own
  * copies: the row, the section for those without a row, the messages that stay,
  * taking the record back, and the cell of a former employee. Independent test
- * author, fail-first; strings in pay-317-o-page-copy.ts, the page in
- * pay-317-page-driver.ts. The implementer may not edit this file. Synthetic data
- * only.
+ * author; strings in pay-317-o-page-copy.ts, the page in
+ * pay-317-page-driver.ts. The implementer may not edit this file. Synthetic
+ * data only.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

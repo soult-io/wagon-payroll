@@ -3,11 +3,11 @@
  * online differs from the filed one, and the owner recorded that they gave the
  * employee their own copies: that is the paper, so the corrected W-2 still goes
  * online, once, and its email promises no other paper copy. Where online can't
- * reach them (consent withdrawn, the email failed), the own copy settles it, and
- * also where the W-2 from before the filing was downloaded and never posted.
- * Independent test author; helpers in pay-303-b-harness.ts and
+ * reach them (consent withdrawn, the email failed), the own copy settles it,
+ * and also where the W-2 from before the filing was downloaded and never
+ * posted. Independent test author; helpers in pay-303-b-harness.ts and
  * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
- * only. "guard:" = holds without the posting too.
+ * only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

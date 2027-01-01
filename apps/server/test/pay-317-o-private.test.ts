@@ -3,8 +3,8 @@
  * yes-or-no answers: no amount, name, SSN, EIN, state number, address or hash
  * is in its row, events, answers, log lines, emails or errors; a failed write
  * leaves nothing behind; and the filing and the copies on record keep every
- * byte. Independent test author, fail-first; helpers in pay-317-o-harness.ts.
- * The implementer may not edit this file. Synthetic data only.
+ * byte. Independent test author; helpers in pay-317-o-harness.ts. The
+ * implementer may not edit this file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

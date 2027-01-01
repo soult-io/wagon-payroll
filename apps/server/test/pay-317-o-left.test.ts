@@ -7,8 +7,8 @@
  * p. 28, https://www.irs.gov/pub/irs-pdf/iw2w3.pdf), and what went online stays
  * there (26 CFR 31.6051-1(j)(6)). Her list says the same as the download.
  * Independent test author; amounts and days in pay-317-harness.ts. The
- * implementer may not edit this file. Synthetic data only. "guard:" = holds
- * without the rule too.
+ * implementer may not edit this file. Synthetic data only. "guard:" = what must
+ * stay as it is.
  *
  * By hand, box 1: MARCH 5,123.47, MARCH + JUNE 6,123.47, MARCH + AUGUST
  * 7,123.47, all three 8,123.47. Every filing here has one record.

@@ -6,8 +6,8 @@
  *
  * Revision 1, January 12, 2027: 5,123.47. June is added on the 14th and
  * revision 2 stores 6,123.47, which is also the W-2 of now. Independent test
- * author, fail-first; helpers in pay-317-o-harness.ts. The implementer may not
- * edit this file. Synthetic data only.
+ * author; helpers in pay-317-o-harness.ts. The implementer may not edit this
+ * file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

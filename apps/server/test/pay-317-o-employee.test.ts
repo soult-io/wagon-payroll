@@ -1,8 +1,8 @@
 /**
  * PAY-317 M2, test 33 — the employee sees that a paper W-2 was recorded as
  * given to them, with the year and the day and nothing else, and only their
- * own. Independent test author, fail-first; helpers in pay-317-o-harness.ts.
- * The implementer may not edit this file. Synthetic data only.
+ * own. Independent test author; helpers in pay-317-o-harness.ts. The
+ * implementer may not edit this file. Synthetic data only.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

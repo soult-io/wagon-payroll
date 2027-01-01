@@ -1,8 +1,8 @@
 /**
  * PAY-317 M2 (the owner records that they gave an employee their own copies of
  * the filed W-2, and can take that back) — helpers of the independent test
- * author. Fail-first: written against ba752e56, before the change. Test-only;
- * the implementer may not edit this file. Synthetic data only.
+ * author. Test-only; the implementer may not edit this file. Synthetic data
+ * only.
  *
  * Amounts, days and sources: pay-317-harness.ts. F = 5,123.47 as filed on
  * January 12, 2027, T = 6,123.47 since the 14th; copies are recorded on the
@@ -13,7 +13,7 @@
  * the day of mailing; p. 28: a copy that corrects one given before the filing
  * says CORRECTED), and 26 CFR 31.6051-1.
  *
- * "guard:" in a title = also true before the change.
+ * "guard:" in a title = what must stay as it is.
  */
 
 import { expect } from "vitest";

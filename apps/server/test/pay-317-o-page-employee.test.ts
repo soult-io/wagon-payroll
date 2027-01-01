@@ -1,9 +1,8 @@
 /**
  * PAY-317 M2, test 36 — the employee's own page: that the employer recorded
  * giving them a paper W-2, and when; on the Payslips page and on the page of a
- * former employee. Independent test author, fail-first; strings in
- * pay-317-o-page-copy.ts. The implementer may not edit this file. Synthetic data
- * only.
+ * former employee. Independent test author; strings in pay-317-o-page-copy.ts.
+ * The implementer may not edit this file. Synthetic data only.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

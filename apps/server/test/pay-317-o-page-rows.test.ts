@@ -1,13 +1,13 @@
 /**
- * PAY-317 M2, tests 23, 34 and 39 — where "Mark own copies as given" is, and what
- * stands above it: in the row, in the note, under the message about an email
- * that failed, and among those who aren't in the W-2 list; one place for each
- * employee. Also what the page says about somebody who got another W-2 after the
- * filing. Independent test author, fail-first; strings in
- * pay-317-o-page-copy.ts, the page in pay-317-page-driver.ts. The implementer
- * may not edit this file. Synthetic data only.
+ * PAY-317 M2, tests 23, 34 and 39 — where "Mark own copies as given" is, and
+ * what stands above it: in the row, in the note, under the message about an
+ * email that failed, and among those who aren't in the W-2 list; one place for
+ * each employee. Also what the page says about somebody who got another W-2
+ * after the filing. Independent test author; strings in pay-317-o-page-copy.ts,
+ * the page in pay-317-page-driver.ts. The implementer may not edit this file.
+ * Synthetic data only.
  *
- * "guard:" in a title = also true before the change.
+ * "guard:" in a title = what must stay as it is.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

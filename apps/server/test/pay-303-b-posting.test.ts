@@ -1,10 +1,10 @@
 /**
  * PAY-303, part B — what differs between the W-2 posted online and the filed
  * one, and what the daily step then does: one corrected W-2 with one notice, or
- * nothing. Never after a recompute that stored other details, and never a second
- * one. Independent test author; rule, amounts and days in pay-303-b-harness.ts.
- * The implementer may not edit this file. Synthetic data only. "guard:" = holds
- * without the posting too.
+ * nothing. Never after a recompute that stored other details, and never a
+ * second one. Independent test author; rule, amounts and days in
+ * pay-303-b-harness.ts. The implementer may not edit this file. Synthetic data
+ * only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
