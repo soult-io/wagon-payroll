@@ -3,7 +3,8 @@
  * online differs from the filed one, and the owner recorded that they gave the
  * employee their own copies: that is the paper, so the corrected W-2 still goes
  * online, once, and its email promises no other paper copy. Where online can't
- * reach them (consent withdrawn, the email failed), the own copy settles it.
+ * reach them (consent withdrawn, the email failed), the own copy settles it, and
+ * also where the W-2 from before the filing was downloaded and never posted.
  * Independent test author; helpers in pay-303-b-harness.ts and
  * pay-317-o-harness.ts. The implementer may not edit this file. Synthetic data
  * only. "guard:" = holds without the posting too.
@@ -31,10 +32,21 @@ import {
   withdraw,
 } from "./pay-303-b-harness.js";
 import { BOX, hashWith, save } from "./pay-304e-harness.js";
-import { addRuns, dailyRun, goTo, JUNE, type Person, voidPay } from "./pay-316-harness.js";
+import {
+  addRuns,
+  dailyRun,
+  download,
+  fileIt,
+  give,
+  goTo,
+  JUNE,
+  type Person,
+  voidPay,
+} from "./pay-316-harness.js";
 import { cells, row, tags, today } from "./pay-316-pr2-fixtures.js";
 import { all, byTag, openPages, type Pages } from "./pay-316-pr2-page.js";
 import {
+  ann,
   AUGUST,
   copyDLook,
   type Env317,
@@ -45,7 +57,7 @@ import {
   versionCopyD,
 } from "./pay-317-harness.js";
 import { rowOf } from "./pay-317-i-harness.js";
-import { MARKED, own, PLAIN, tookBack } from "./pay-317-o-harness.js";
+import { kept, MARKED, own, PLAIN, tookBack } from "./pay-317-o-harness.js";
 import { buttons, docs, listWith, seen, show, times, world } from "./pay-317-page-driver.js";
 
 let env: Env317;
@@ -224,6 +236,37 @@ describe("PAY-303 B. the business name was called wrong, with an own copy", () =
         WHERE filing_id = ${id} AND employee_id = ${p.employeeId}`,
     );
     await ownOn(p, 14);
+    await postsNothing(env, p, null, [15, 16]);
+  });
+});
+
+describe("PAY-303 B. the W-2 from before the filing was only downloaded: the own copy settles it", () => {
+  const amount = (p: Person) => addRuns(env, p, [JUNE]);
+  const name = () => save(env, "N", { name: "wrong" });
+  it.each([
+    ["another amount", amount],
+    ["the business name alone called wrong", name],
+    [
+      "another amount, and the business name called wrong",
+      async (p) => {
+        await amount(p);
+        await name();
+      },
+    ],
+  ] as [string, (p: Person) => Promise<unknown>][])("%s: nothing", async (_n, change) => {
+    const p = await ann(env, [SMALL]);
+    await give(env, p, "employee_download", 8);
+    await goTo(env, 10);
+    await change(p);
+    await fileIt(env);
+    // The filed W-2 is another one than hers.
+    expect(await rowOf(env, p)).toMatchObject({ corrected: true });
+    await ownOn(p, 14);
+    // Her consent is in force, she can sign in, and her W-2 here is the filed one.
+    expect(await rowOf(env, p)).toMatchObject({ consented: true });
+    expect((await download(env, p)).statusCode).toBe(200);
+    expect(await kept(env, p)).toMatchObject({ now: "matches" });
+    expect(await record(env, p)).toMatchObject({ copies: ["employee_download"], mails: [] });
     await postsNothing(env, p, null, [15, 16]);
   });
 });
