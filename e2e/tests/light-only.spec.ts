@@ -154,7 +154,7 @@ test("Mark as filed and its calendar look the same in a light and a dark system"
     await expect(dialog).toBeVisible();
     await expect(dialog).not.toHaveClass(/p-dialog-enter-active/);
     const input = dialog.locator("#filedOn input");
-    await input.click();
+    await dialog.getByRole("button", { name: /choose date/i }).click();
     return {
       body: page.locator("body"),
       row: page.locator(".w2-table .p-datatable-tbody > tr").first(),
