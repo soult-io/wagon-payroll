@@ -117,9 +117,4 @@ const describedBy = computed(() => {
   color: var(--p-red-700);
   font-weight: 600;
 }
-@media (prefers-color-scheme: dark) {
-  .missed {
-    color: var(--p-red-300);
-  }
-}
 </style>
