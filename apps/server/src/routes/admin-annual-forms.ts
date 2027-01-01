@@ -74,6 +74,7 @@ import { asFiledView } from "../filings/w2-as-filed-list.js";
 import { givenW2View } from "../filings/w2-given-view.js";
 import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
+import { ownCopyView } from "../filings/w2-own-copy-given.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
 import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
@@ -251,91 +252,99 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
   const admin = guards.requireRole("admin");
 
   /** Per-employee W-2 figures for the year (review list — figures, no PII). */
-  app.get("/api/admin/annual-forms/w2", { preHandler: admin }, async (req, reply) => {
-    const q = yearQuery.safeParse(req.query);
-    if (!q.success) return reply.code(400).send({ error: "invalid_year", details: q.error.issues });
-    let figures: W2Figures[];
-    let yearIssues: W2Issue[];
-    let stateChecks: W2StateCheck[];
-    try {
-      const out = await w2FiguresWithYearIssues(db, q.data.year);
-      ({ figures, yearIssues } = out);
-      stateChecks = await w2StateChecks(db, q.data.year, out.stateSection);
-    } catch (err) {
-      return serviceError(err, reply);
-    }
-    const ids = figures.map((f) => f.employeeId);
-    // PAY-208: `consented` = the electronic channel of THIS year.
-    const electronic = await electronicW2Channel(db, ids, q.data.year);
-    const outdated = await reconsentNeededFor(db, ids, q.data.year);
-    const furnishing = await furnishingViews({ db, config }, q.data.year, figures);
-    const employer = await employerOnW2s(db, q.data.year);
-    const versions = await adminW2Versions({ db, config }, q.data.year, figures, employer);
-    const flags = await employerFlags(db, ids, q.data.year, employer);
-    // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
-    const compared = { figures, yearIssues };
-    const filedView = await filedYearView({ db, config }, q.data.year, compared);
-    // PAY-317: who may need the W-2 as it was filed, and who was given it.
-    const { asFiled, givenAsFiled } = await asFiledView({ db, config }, q.data.year, figures);
-    const linked = new Set(givenAsFiled.map((g) => g.employeeId));
-    // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
-    const given = await givenW2View(db, q.data.year, figures);
-    const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
-    // PAY-217 step (b): former employees who can still get this W-2 online.
-    const former = await formerEmployeeW2Access(
-      { db, config },
-      q.data.year,
-      figures,
-      localDate((deps.clock ?? (() => new Date()))(), config.appTz),
-    );
-    return {
-      year: q.data.year,
-      available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
-      availableOn: w2AvailableOn(q.data.year),
-      // PAY-162 (D3): the official W-2/W-3 form is bundled for the year.
-      formAvailable: hasTemplate(q.data.year, "fw2") && hasTemplate(q.data.year, "fw3"),
-      w2s: withCopyHolds(q.data.year, figures).map((f) =>
-        listRow(
-          f,
-          electronic.has(f.employeeId),
-          outdated.has(f.employeeId),
-          furnishing.get(f.employeeId),
-          versions.get(f.employeeId),
-          flags.get(f.employeeId),
-          linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
-        ),
-      ),
-      notSent: filedView.notSent,
-      recomputeSafe: filedView.recomputeSafe,
-      yearIssues,
-      notified: (await notifiedYears(db)).includes(q.data.year),
-      stateChecks,
-      stateNumberGiven: stateNumbersGiven(
+  app.get(
+    "/api/admin/annual-forms/w2",
+    { preHandler: admin, onSend: noStore },
+    async (req, reply) => {
+      const q = yearQuery.safeParse(req.query);
+      if (!q.success)
+        return reply.code(400).send({ error: "invalid_year", details: q.error.issues });
+      let figures: W2Figures[];
+      let yearIssues: W2Issue[];
+      let stateChecks: W2StateCheck[];
+      try {
+        const out = await w2FiguresWithYearIssues(db, q.data.year);
+        ({ figures, yearIssues } = out);
+        stateChecks = await w2StateChecks(db, q.data.year, out.stateSection);
+      } catch (err) {
+        return serviceError(err, reply);
+      }
+      const ids = figures.map((f) => f.employeeId);
+      // PAY-208: `consented` = the electronic channel of THIS year.
+      const electronic = await electronicW2Channel(db, ids, q.data.year);
+      const outdated = await reconsentNeededFor(db, ids, q.data.year);
+      const furnishing = await furnishingViews({ db, config }, q.data.year, figures);
+      const employer = await employerOnW2s(db, q.data.year);
+      const versions = await adminW2Versions({ db, config }, q.data.year, figures, employer);
+      const flags = await employerFlags(db, ids, q.data.year, employer);
+      // PAY-316: which W-2s don't match the filing, and who is not sent theirs for it.
+      const compared = { figures, yearIssues };
+      const filedView = await filedYearView({ db, config }, q.data.year, compared);
+      // PAY-317: who may need the W-2 as it was filed, and who was given it.
+      const { asFiled, givenAsFiled } = await asFiledView({ db, config }, q.data.year, figures);
+      // PAY-317: who may be, and who was, given the owner's own copies.
+      const own = await ownCopyView({ db, config }, q.data.year, figures);
+      const settled = new Set([...givenAsFiled, ...own.ownCopyGiven].map((g) => g.employeeId));
+      // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
+      const given = await givenW2View(db, q.data.year, figures);
+      const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
+      // PAY-217 step (b): former employees who can still get this W-2 online.
+      const former = await formerEmployeeW2Access(
+        { db, config },
         q.data.year,
         figures,
-        await givenCopiesOf(db, q.data.year, figures),
-      ),
-      einNotRecorded: await einNotRecorded(db, q.data.year),
-      // PAY-208 (2.2d): employees who must agree to the current terms to
-      // get this year's W-2 online; the W-2 contact (A6) is on file.
-      reconsentNeeded: outdated.size,
-      contactReady: (await readW2Contact(db)).ready,
-      // PAY-208 ((j)(5)(ii)): consented notices of the year that bounced.
-      undeliveredNotices: undelivered.map((u) => ({
-        ...u,
-        canPrint: given.canPrint(u.employeeId),
-      })),
-      formerEmployeeAccess: former.map((f) => ({
-        ...f,
-        canMarkPaper: given.canMarkPaper(f.employeeId),
-      })),
-      givenDiffers: given.givenDiffers,
-      asFiled: asFiled.map((e) =>
-        !e.canPrint && given.canPrint(e.employeeId) ? { ...e, ordinary: true } : e,
-      ),
-      givenAsFiled,
-    };
-  });
+        localDate((deps.clock ?? (() => new Date()))(), config.appTz),
+      );
+      return {
+        year: q.data.year,
+        available: isW2Available(q.data.year, localDate(new Date(), config.appTz)),
+        availableOn: w2AvailableOn(q.data.year),
+        // PAY-162 (D3): the official W-2/W-3 form is bundled for the year.
+        formAvailable: hasTemplate(q.data.year, "fw2") && hasTemplate(q.data.year, "fw3"),
+        w2s: withCopyHolds(q.data.year, figures).map((f) =>
+          listRow(
+            f,
+            electronic.has(f.employeeId),
+            outdated.has(f.employeeId),
+            furnishing.get(f.employeeId),
+            versions.get(f.employeeId),
+            flags.get(f.employeeId),
+            settled.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
+          ),
+        ),
+        notSent: filedView.notSent,
+        recomputeSafe: filedView.recomputeSafe,
+        yearIssues,
+        notified: (await notifiedYears(db)).includes(q.data.year),
+        stateChecks,
+        stateNumberGiven: stateNumbersGiven(
+          q.data.year,
+          figures,
+          await givenCopiesOf(db, q.data.year, figures),
+        ),
+        einNotRecorded: await einNotRecorded(db, q.data.year),
+        // PAY-208 (2.2d): employees who must agree to the current terms to
+        // get this year's W-2 online; the W-2 contact (A6) is on file.
+        reconsentNeeded: outdated.size,
+        contactReady: (await readW2Contact(db)).ready,
+        // PAY-208 ((j)(5)(ii)): consented notices of the year that bounced.
+        undeliveredNotices: undelivered.map((u) => ({
+          ...u,
+          canPrint: given.canPrint(u.employeeId),
+        })),
+        formerEmployeeAccess: former.map((f) => ({
+          ...f,
+          canMarkPaper: given.canMarkPaper(f.employeeId),
+        })),
+        givenDiffers: given.givenDiffers,
+        asFiled: asFiled.map((e) =>
+          !e.canPrint && given.canPrint(e.employeeId) ? { ...e, ordinary: true } : e,
+        ),
+        givenAsFiled,
+        ...own,
+      };
+    },
+  );
 
   /**
    * Copy D for one employee (employer records; PII at render time only).

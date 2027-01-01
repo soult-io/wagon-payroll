@@ -33,6 +33,9 @@ type ReadDb = Pick<Db, "select">;
 export const PRINTED_AS_FILED = "w2_furnishing.printed_as_filed";
 export const GIVEN_AS_FILED = "w2_furnishing.given_as_filed";
 export const REPRINTED_AS_FILED = "w2_furnishing.reprinted_as_filed";
+/** The owner's own copies (w2-own-copy-given.ts). */
+export const OWN_COPY_GIVEN = "w2_furnishing.own_copy_given";
+export const OWN_COPY_TAKEN_BACK = "w2_furnishing.own_copy_taken_back";
 
 export interface AsFiledLink {
   employeeId: number;
@@ -82,9 +85,14 @@ export class AsFiledWriteError extends Error {
   }
 }
 
-type AsFiledAction = typeof PRINTED_AS_FILED | typeof GIVEN_AS_FILED | typeof REPRINTED_AS_FILED;
+type AsFiledAction =
+  | typeof PRINTED_AS_FILED
+  | typeof GIVEN_AS_FILED
+  | typeof REPRINTED_AS_FILED
+  | typeof OWN_COPY_GIVEN
+  | typeof OWN_COPY_TAKEN_BACK;
 
-/** Writes one of the three events; returns its id. Never an SSN, EIN, number, amount or hash. */
+/** Writes one of these events; returns its id. Never an SSN, EIN, number, amount or hash. */
 export async function writeAsFiledEvent(
   tx: Pick<Db, "insert">,
   e: { action: AsFiledAction; employeeId: number; actorId: string; after: object },
@@ -206,7 +214,8 @@ export function earliestDay(
   return alike.map((p) => localDate(p.at, timeZone)).reduce((a, b) => (b < a ? b : a));
 }
 
-async function eventsOf(db: ReadDb, action: string, employeeIds: readonly number[]) {
+/** The audit events of one action about these employees, oldest first. */
+export async function eventsOf(db: ReadDb, action: string, employeeIds: readonly number[]) {
   if (employeeIds.length === 0) return [];
   return db
     .select({
