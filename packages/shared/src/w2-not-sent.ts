@@ -333,6 +333,7 @@ export function isAllForSupport(employees: readonly W2NotSentEmployee[]): boolea
 function recordText(employees: readonly W2NotSentEmployee[]): string {
   const one = employees.length === 1;
   const gotAnother = employees.some((e) => e.asFiled?.reason === "w2_changed_after_filing");
+  // The reason says "got a different W-2", and "it" would read as that one.
   if (isAllForSupport(employees) && gotAnother) {
     return one
       ? "We have no record that we sent the W-2 you filed, or that you marked it as given."

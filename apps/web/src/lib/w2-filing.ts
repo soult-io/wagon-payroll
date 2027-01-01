@@ -351,7 +351,7 @@ export function contactMissingText(print: PaperPrint): string {
   return `Online W-2s are off until you add a W-2 contact.${paper} Add it under Config → Company → W-2 contact.`;
 }
 
-/** The window "Recompute worksheet" of a filed W-2/W-3 from 2026: the first paragraph is its heading. */
+/** The window "Recompute worksheet" of a filed W-2/W-3 from 2026. */
 export function recomputeW2Warning(year: number): { heading: string; texts: string[] } {
   return {
     heading: "Only save this if every W-2 here is the same as the one you filed.",

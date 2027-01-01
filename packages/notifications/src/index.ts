@@ -1478,7 +1478,7 @@ function notSentBlockText({ heading, why, steps }: W2NotSentBlock): string {
 }
 
 /** The subject up to the due date. */
-function notSentTask({
+function notSentSubject({
   employees,
   year,
   reminder,
@@ -1522,7 +1522,7 @@ export function w2NotSent(
     ...after,
     `Open Tax filings ${open} ${url}`,
   ].join("\n\n");
-  return email(ctx, `${notSentTask(data)}, ${dueIn(daysLeft)}`, html, text);
+  return email(ctx, `${notSentSubject(data)}, ${dueIn(daysLeft)}`, html, text);
 }
 
 // ---------------------------------------------------------------------------
