@@ -9,6 +9,7 @@ import {
   asFiledRefusalText,
   CORRECTED_WRITTEN,
   type DuePhase,
+  type FiledCorrectionState,
   type GivenDiffersEntry,
   joinLabels,
   MARK_OWN_COPIES,
@@ -27,6 +28,7 @@ import {
   doThis,
   givenRecordChangedText,
 } from "./w2-as-filed-rows";
+import { onlineForSupportText } from "./w2-employer-copy";
 
 interface Person {
   employeeId: number;
@@ -254,6 +256,7 @@ export interface OwnCopyRecord {
 function recordMessages(
   { legalName: name, support, recordChanged }: OwnCopyGivenEntry,
   year: number,
+  isOnlineForSupport: boolean,
 ): string[] {
   if (support === "w2_revisions_differ") {
     const { reason } = asFiledRefusalText(support, { name, year });
@@ -265,6 +268,7 @@ function recordMessages(
   const changed = `Our record of the filing changed for ${name} after you recorded your own copies. Compare the copies you gave them with the W-2 you filed. If they're the same, and the W-2 you filed was right, you don't need to do anything about this message. If they aren't, if it was wrong, or if you're not sure, contact support.`;
   return [
     ...(support === "w2_changed_after_filing" ? [gotAnother] : []),
+    ...(isOnlineForSupport ? [onlineForSupportText(name)] : []),
     ...(recordChanged ? [changed] : []),
   ];
 }
@@ -273,17 +277,20 @@ function recordMessages(
 const postedTooText = (name: string): string =>
   `${name} also got a different W-2 online, so the corrected one has to go online too. We'll post it and email them, usually by the next morning. You don't need to do anything for that.`;
 
+/** `online`: what corrects the W-2 that went online. */
 export function ownCopyRecord(
   entry: OwnCopyGivenEntry,
-  { year, isToPost }: { year: number; isToPost: boolean },
+  { year, online }: { year: number; online: FiledCorrectionState | undefined },
 ): OwnCopyRecord {
   const { legalName: name } = entry;
-  const toCheck = recordMessages(entry, year);
+  // The entry's own reason says more.
+  const isOnlineForSupport = online === "support" && !entry.support;
+  const toCheck = recordMessages(entry, year, isOnlineForSupport);
   return {
     entry,
     text: `You recorded that you gave ${name} your own copies of the W-2 you filed. We don't have a copy of them, so keep yours. Don't give ${name} another W-2 from this app.`,
-    messages: isToPost ? [...toCheck, postedTooText(name)] : toCheck,
-    todo: entry.support ? CONTACT_SUPPORT_TEXT : null,
+    messages: online === "to_post" ? [...toCheck, postedTooText(name)] : toCheck,
+    todo: entry.support || isOnlineForSupport ? CONTACT_SUPPORT_TEXT : null,
     differs: entry.now === "differs",
     checkFirst: entry.now === "matches" && toCheck.length > 0,
   };

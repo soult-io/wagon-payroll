@@ -1457,6 +1457,16 @@ function asPosted(
   return posted === copyHash(employeeId, taxYear, figures) ? figures : withoutCopy(figures);
 }
 
+/** The W-2 online is already the one that a correction for box c would post. */
+export function isPostedForEmployer(
+  row: { employeeId: number; taxYear: number; figures: CopyFigures },
+  rows: readonly FurnishingRow[],
+): boolean {
+  const { employeeId, taxYear } = row;
+  const hash = copyHash(employeeId, taxYear, asPosted(row, rows));
+  return latestRow(rows, "portal_notice")?.boxesHash === hash;
+}
+
 /** `current` with box c as on the given copy when that stands, so the two compare without it. */
 export function withGivenEmployer<F extends W2HashFigures>(given: GivenW2, current: F): F {
   if (given.figures === null || !given.employer?.stands) return current;
@@ -1660,7 +1670,9 @@ export function givenCopyCheck(
  * when the furnishing row is then deduped — that heals a row written
  * without a freeze. Review round D2: the furnishing row is skipped only
  * when the LATEST row (highest id) of the same method already carries this
- * hash — figures that come back to an earlier hash are furnished again.
+ * hash — figures that come back to an earlier hash are furnished again. A paper
+ * copy is also recorded again when a copy of another method with other figures
+ * came after it.
  * Returns true when a furnishing row was written. The caller holds the
  * employee lock and read the figures in the same transaction (R10), so the
  * read-then-insert cannot race. FrozenFiguresRaceError when an entered
@@ -1701,19 +1713,11 @@ export async function recordFurnishing(
       source: "furnishing",
     });
   }
-  const last = await tx
-    .select({ boxesHash: w2Furnishings.boxesHash })
-    .from(w2Furnishings)
-    .where(
-      and(
-        eq(w2Furnishings.employeeId, row.employeeId),
-        eq(w2Furnishings.taxYear, row.taxYear),
-        eq(w2Furnishings.method, row.method),
-      ),
-    )
-    .orderBy(desc(w2Furnishings.id))
-    .limit(1);
-  if (last[0]?.boxesHash === boxesHash) return false;
+  const last = latestRow(rows, row.method);
+  const isReplaced =
+    row.method === "paper_handed" &&
+    rows.some((r) => last !== null && r.id > last.id && r.boxesHash !== boxesHash);
+  if (last?.boxesHash === boxesHash && !isReplaced) return false;
   await tx.insert(w2Furnishings).values({
     employeeId: row.employeeId,
     taxYear: row.taxYear,

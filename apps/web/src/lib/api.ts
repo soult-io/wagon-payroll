@@ -1635,6 +1635,8 @@ export interface W2FiguresRow {
   filedMismatch?: FiledMismatch;
   /** PAY-303 — the W-2 online differs from the filed one, and what corrects it (2026+). */
   filedCorrection?: FiledCorrectionState;
+  /** PAY-317 — own copies on record, and the app still posts the corrected business name or address. */
+  employerCorrectionToPost?: true;
 }
 
 /** PAY-317 — what the owner confirmed about the W-2 before a print. */

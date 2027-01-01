@@ -81,13 +81,11 @@ export function useOwnCopies(page: PageState) {
   const records = computed(
     () =>
       new Map(
-        (page.lists.value.ownCopyGiven ?? []).map((e) => [
-          e.employeeId,
-          ownCopyRecord(e, {
-            year: page.due.value.year,
-            isToPost: page.rows.value.get(e.employeeId)?.filedCorrection === "to_post",
-          }),
-        ]),
+        (page.lists.value.ownCopyGiven ?? []).map((e) => {
+          const row = page.rows.value.get(e.employeeId);
+          const online = row?.employerCorrectionToPost ? "to_post" : row?.filedCorrection;
+          return [e.employeeId, ownCopyRecord(e, { year: page.due.value.year, online })];
+        }),
       ),
   );
 

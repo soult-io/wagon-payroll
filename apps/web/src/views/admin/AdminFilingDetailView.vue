@@ -604,6 +604,8 @@ function isForSupport(
     | "filedCorrection"
   >,
 ): boolean {
+  // Their own text says it.
+  if (ownRecordOf(row)) return false;
   // The W-2 as filed is no new copy of the W-2 here, so none of this is about it.
   if (asFiled.actions.value.get(row.employeeId)?.canPrint) return false;
   return (
@@ -630,11 +632,12 @@ const filedCorrectionOwed = computed(() =>
 const filedCorrectionOnline = computed(() =>
   otherRows.value.some(
     (r) =>
-      r.employerCorrectionOwed &&
-      r.correctionToFurnish &&
-      r.consented &&
-      !r.employerCorrectionBlocked &&
-      !isForSupport(r),
+      r.employerCorrectionToPost ||
+      (r.employerCorrectionOwed &&
+        r.correctionToFurnish &&
+        r.consented &&
+        !r.employerCorrectionBlocked &&
+        !isForSupport(r)),
   ),
 );
 /** PAY-303: the app posts the W-2 as filed for them. */

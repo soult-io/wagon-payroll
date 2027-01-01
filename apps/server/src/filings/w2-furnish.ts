@@ -84,6 +84,7 @@ import {
   showsStateNumber,
   withoutCopy,
   withoutOwnCopy,
+  isPostedForEmployer,
   w2FiguresHash,
   isDelivered,
 } from "./w2-furnish-core.js";
@@ -1154,7 +1155,7 @@ async function postCorrectionOnline(
  * before (filedCorrection).
  */
 async function nothingOwed(
-  tx: Tx,
+  tx: Pick<Db, "select">,
   taxYear: number,
   figures: ReadableW2Figures,
   rows: readonly FurnishingRow[],
@@ -1201,6 +1202,46 @@ async function postFiledW2(
     today,
   });
   return posted ? "w2_changed_notice_sent" : null;
+}
+
+type Employee = typeof employees.$inferSelect;
+
+/** A correction that is due, and how it reaches the employee. `consented`: to W-2s online, for the year. */
+type DueCorrection =
+  | { via: "online"; employee: Employee; userId: string; consented: boolean }
+  | { via: "paper"; employee: Employee };
+
+/**
+ * The correction that is due besides filedCorrection, for the daily step and for
+ * the owner's list; null: none. `figures`: with the owner's own copies, if any.
+ */
+async function ordinaryCorrection(
+  db: Pick<Db, "select">,
+  config: AppConfig,
+  taxYear: number,
+  figures: ReadableW2Figures,
+  rows: readonly FurnishingRow[],
+): Promise<DueCorrection | null> {
+  const { employeeId } = figures;
+  if (rows.length === 0 || (await nothingOwed(db, taxYear, figures, rows))) return null;
+  const current = withoutOwnCopy(figures);
+  const [employee] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+  if (employee?.employmentType !== "w2") return null;
+  const consented = (await electronicW2Channel(db, [employeeId], taxYear)).has(employeeId);
+  const consent = await consentRowOf(db, employeeId);
+  const electronicUntil = consented
+    ? null
+    : offChannelCutoff(employee, consent?.withdrawnAt ?? null, config.appTz);
+  const version = hashVersionFor(taxYear);
+  const hash = copyHash(employeeId, taxYear, current);
+  const counted = countedRows(rows, current);
+  const state = furnishingState(counted, hash, { consented, version, electronicUntil });
+  if (!state.correctionToFurnish) return null;
+  const { userId } = employee;
+  const goesOnline = consented || yearWentOnline(rows, consent, taxYear);
+  return goesOnline && userId
+    ? { via: "online", employee, userId, consented }
+    : { via: "paper", employee };
 }
 
 /** The correction is due on paper, with a courtesy mail when there is a login; null: the owner's own copies were it. */
@@ -1256,36 +1297,57 @@ export async function furnishCorrectionIfNeeded(
   if (correction?.state === "to_post") {
     return postFiledW2(tx, config, { figures, taxYear, today, ...correction });
   }
-  if (await nothingOwed(tx, taxYear, asRecorded, rows)) return null;
-  const hash = copyHash(employeeId, taxYear, figures);
-  const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
-  const employee = found[0];
-  if (employee?.employmentType !== "w2") return null;
-  const consented = (await electronicW2Channel(tx, [employeeId], taxYear)).has(employeeId);
-  const consent = await consentRowOf(tx, employeeId);
-  const electronicUntil = consented
-    ? null
-    : offChannelCutoff(employee, consent?.withdrawnAt ?? null, config.appTz);
-  const version = hashVersionFor(taxYear);
-  const counted = countedRows(rows, figures);
-  const state = furnishingState(counted, hash, { consented, version, electronicUntil });
-  if (!state.correctionToFurnish) return null;
-  const postOnline = consented || yearWentOnline(rows, consent, taxYear);
-  if (postOnline && employee.userId) {
-    const posted = await postCorrectionOnline(tx, config, {
-      employeeId,
-      userId: employee.userId,
-      former: employee.status === "terminated",
-      // Round 2 N3: off the channel (withdrawn or terminated) → paper too.
-      paperToo: !consented && !asRecorded.ownCopy,
-      taxYear,
-      figures,
-      today,
-    });
-    // The latest notice already carries these figures (D2): never mail twice.
-    return posted ? "w2_changed_notice_sent" : null;
+  // Only support can correct the W-2 online, and the owner's list says so.
+  if (correction) return null;
+  const due = await ordinaryCorrection(tx, config, taxYear, asRecorded, rows);
+  if (due === null) return null;
+  if (due.via === "paper") {
+    return oweOnPaper(tx, config, due.employee, taxYear, rows, asRecorded);
   }
-  return oweOnPaper(tx, config, employee, taxYear, rows, asRecorded);
+  const posted = await postCorrectionOnline(tx, config, {
+    employeeId,
+    userId: due.userId,
+    former: due.employee.status === "terminated",
+    // Round 2 N3: off the channel (withdrawn or terminated) → paper too.
+    paperToo: !due.consented && !asRecorded.ownCopy,
+    taxYear,
+    figures,
+    today,
+  });
+  // The latest notice already carries these figures (D2): never mail twice.
+  return posted ? "w2_changed_notice_sent" : null;
+}
+
+/**
+ * PAY-317: who has the owner's own copies on record and still gets a corrected
+ * W-2 online for the employer's name or address: the next daily step posts it.
+ * `corrections` (filedCorrectionsOf) comes first, as there.
+ */
+export async function employerCorrectionsToPost(
+  deps: Deps,
+  taxYear: number,
+  figures: readonly W2Figures[],
+  corrections: ReadonlyMap<number, unknown>,
+): Promise<Set<number>> {
+  const { db, config } = deps;
+  const out = new Set<number>();
+  const today = localDate(new Date(), config.appTz);
+  const withOwnCopy = figures.filter(
+    (f): f is ReadableW2Figures =>
+      f.ownCopy !== undefined && !isOnHold(f) && !corrections.has(f.employeeId),
+  );
+  if (withOwnCopy.length === 0 || !isW2Available(taxYear, today)) return out;
+  if (!(await w2w3Filed(db, taxYear))) return out;
+  const ids = withOwnCopy.map((f) => f.employeeId);
+  const given = await furnishingRowsByEmployee(db, ids, taxYear);
+  for (const f of withOwnCopy) {
+    const { employeeId } = f;
+    const rows = given.get(employeeId) ?? [];
+    const due = await ordinaryCorrection(db, config, taxYear, f, rows);
+    const copy = { employeeId, taxYear, figures: withoutOwnCopy(f) };
+    if (due?.via === "online" && !isPostedForEmployer(copy, rows)) out.add(employeeId);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -340,11 +340,11 @@ async function yearFacts(
 
 const dayOf = (at: Date): string => localDate(at, appTz());
 
-/** `posted`: their last posting; null: none. `paperOn`: the paper copies besides the owner's own. */
+/** `posted`: their last posting. `paperOn`: the paper copies besides the owner's own. */
 function channelOf(
   y: ReachFacts,
   employeeId: number,
-  posted: FurnishingRow | null,
+  posted: FurnishingRow,
   paperOn: readonly string[],
 ): ChannelFacts {
   const person = y.people.get(employeeId);
@@ -353,10 +353,10 @@ function channelOf(
   const agreedAt = person?.consentedAt ?? null;
   return {
     consents: person?.consents === true,
-    agreedSince: posted !== null && agreedAt !== null && agreedAt > posted.createdAt,
+    agreedSince: agreedAt !== null && agreedAt > posted.createdAt,
     hasLogin: person?.hasLogin === true,
     hasLeft: person?.hasLeft === true,
-    notice: (posted && y.notices.get(posted.id)?.status) ?? null,
+    notice: y.notices.get(posted.id)?.status ?? null,
     newAddressOn: newAddressAt ? dayOf(newAddressAt) : null,
     paperOn: own ? [...paperOn, own.handedOn] : paperOn,
   };
@@ -409,8 +409,7 @@ function candidatesOf(
  * filedCorrection of everybody in `figures` who is owed something; empty before
  * 2026 and before the filing. Left out: whoever the records of the filing disagree
  * on. Nothing is posted for them, and the list says it in givenDiffers
- * (recordChanged). With the owner's own copies on record only "to_post" is
- * answered: these copies settle the rest, or ownCopyGiven has the support reason.
+ * (recordChanged).
  */
 export async function filedCorrectionsOf(
   deps: Deps,
@@ -431,15 +430,15 @@ export async function filedCorrectionsOf(
     const own = factsOf(facts, c);
     const correction = filedCorrection(own);
     const { employeeId } = c.figures;
-    const isSaid = correction?.state === "support" && facts.ownCopies.has(employeeId);
-    if (correction && !own.recordsDisagree && !isSaid) out.set(employeeId, correction);
+    if (correction && !own.recordsDisagree) out.set(employeeId, correction);
   }
   return out;
 }
 
 /**
  * With the owner's own copies on record, another correction of the W-2 that went
- * online still goes online: nothing in its channel lets that paper settle it.
+ * online still goes online: nothing in its channel lets that paper settle it. A W-2
+ * that was only downloaded is settled by them.
  */
 export async function staysDueOnline(
   db: ReadDb,
@@ -448,6 +447,7 @@ export async function staysDueOnline(
   rows: readonly FurnishingRow[],
 ): Promise<boolean> {
   const posted = latestRow(rows, "portal_notice");
-  const reach = await reachFacts(db, [employeeId], year, posted ? [posted] : []);
+  if (posted === null) return false;
+  const reach = await reachFacts(db, [employeeId], year, [posted]);
   return byChannel(channelOf(reach, employeeId, posted, []))?.state === "to_post";
 }

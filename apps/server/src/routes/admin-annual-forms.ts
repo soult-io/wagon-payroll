@@ -75,7 +75,11 @@ import {
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { filedCorrectionsOf } from "../filings/w2-filed-correction.js";
-import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import {
+  employerCorrectionsToPost,
+  formerEmployeeW2Access,
+  undeliveredW2Notices,
+} from "../filings/w2-furnish.js";
 import { asFiledView } from "../filings/w2-as-filed-list.js";
 import { givenW2View } from "../filings/w2-given-view.js";
 import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
@@ -152,6 +156,7 @@ function listRow(
   filed: {
     mismatch: FiledMismatch | undefined;
     correction: FiledCorrectionState | undefined;
+    employerToPost: boolean;
   },
 ) {
   const { employeeId, legalName, issues } = f;
@@ -181,6 +186,7 @@ function listRow(
     ...employerFlag,
     ...(filed.mismatch && { filedMismatch: filed.mismatch }),
     ...(filed.correction && { filedCorrection: filed.correction }),
+    ...(filed.employerToPost && { employerCorrectionToPost: true as const }),
   };
 }
 
@@ -296,6 +302,12 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const given = await givenW2View(db, q.data.year, figures);
     // PAY-303: whose W-2 online differs from the filed one, and what corrects it.
     const corrections = await filedCorrectionsOf({ db, config }, q.data.year, figures);
+    const employerToPost = await employerCorrectionsToPost(
+      { db, config },
+      q.data.year,
+      figures,
+      corrections,
+    );
     const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
     // PAY-217 step (b): former employees who can still get this W-2 online.
     const former = await formerEmployeeW2Access(
@@ -323,6 +335,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
               ? undefined
               : filedView.mismatches.get(f.employeeId),
             correction: corrections.get(f.employeeId)?.state,
+            employerToPost: employerToPost.has(f.employeeId),
           },
         ),
       ),
