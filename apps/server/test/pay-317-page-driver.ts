@@ -249,6 +249,9 @@ export interface World extends Omit<FilingOpts, "list"> {
   details: Answer | ((path: string) => Answer);
   prints: Answer;
   given: Answer;
+  /** The owner records their own copies, and takes that back. */
+  own: Answer;
+  back: Answer;
   sent: Sent[];
   /** The next answers with the list, in the order they are asked for; then `list` again. */
   slow: { list: List; until: Promise<void> }[];
@@ -266,12 +269,16 @@ export const world = (list: List, over: Partial<World> = {}): World => ({
   details: ok(details(list.w2s[0]?.legalName ?? "")),
   prints: { status: 201, body: { printId: PRINT, corrected: false } },
   given: ok({ furnished: "paper", corrected: false }),
+  own: ok({ id: OWN, corrected: false }),
+  back: ok({ takenBack: true }),
   sent: [],
   slow: [],
   ...over,
 });
 /** The id of the print that the server answers with. */
 export const PRINT = 4711;
+/** The id of the record of the owner's own copies. */
+export const OWN = 815;
 const isList = (method: string, path: string): boolean =>
   method === "GET" && path.startsWith("/api/admin/annual-forms/w2?");
 /** The answer to one request; the list may have to wait for its turn. */
@@ -288,6 +295,8 @@ async function answerTo(
   }
   if (/\/as-filed\/prints\?/.test(path)) return w.prints;
   if (/\/as-filed\/given-on-paper\?/.test(path)) return w.given;
+  if (/\/own-copy-given\/take-back\?/.test(path)) return w.back;
+  if (/\/own-copy-given\?/.test(path)) return w.own;
   if (/\/as-filed\?/.test(path))
     return typeof w.details === "function" ? w.details(path) : w.details;
   return filingServer(w)(path, { method, ...init });
@@ -307,6 +316,8 @@ export const urls = {
   details: (r: { employeeId: number }) => `${base(r)}/as-filed?year=2026`,
   prints: (r: { employeeId: number }) => `${base(r)}/as-filed/prints?year=2026`,
   given: (r: { employeeId: number }) => `${base(r)}/as-filed/given-on-paper?year=2026`,
+  own: (r: { employeeId: number }) => `${base(r)}/own-copy-given?year=2026`,
+  back: (r: { employeeId: number }) => `${base(r)}/own-copy-given/take-back?year=2026`,
   packet: (r: { employeeId: number }) => `${base(r)}/print-packet?year=2026`,
 };
 /** The link to the PDF of this print, whatever the order of its two parameters. */
@@ -402,6 +413,26 @@ export const differs = ({ employeeId }: Who, has: string | null, over: Over = {}
   canReprint: false,
   ...over,
 });
+/** An entry of `ownCopy`: their own copies can be recorded. */
+export const mayOwn = ({ employeeId, legalName }: Who, over: Over = {}) => ({
+  employeeId,
+  legalName,
+  ask: ["own_copies_as_filed"],
+  earliest: "2026-12-01",
+  ...over,
+});
+/** An entry of `ownCopyGiven`: recorded for the 20th. */
+export const ownGiven = ({ employeeId, legalName }: Who, over: Over = {}) => ({
+  id: OWN,
+  employeeId,
+  legalName,
+  on: "2027-01-20",
+  corrected: false,
+  now: "differs",
+  recordChanged: false,
+  canRecordAgain: true,
+  ...over,
+});
 export const unsent = ({ employeeId, legalName }: Who, noW2Now = false) => ({
   employeeId,
   legalName,
@@ -416,6 +447,8 @@ export const listWith = (w2s: readonly Row[], over: Over = {}): List => ({
   asFiled: [],
   givenAsFiled: [],
   givenDiffers: [],
+  ownCopy: [],
+  ownCopyGiven: [],
   ...over,
 });
 const DIFFERS = { filedMismatch: "differs" };

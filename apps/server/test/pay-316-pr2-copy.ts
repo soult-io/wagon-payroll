@@ -15,6 +15,7 @@
 import {
   type Code,
   onlySupport,
+  ownWhere,
   printSteps,
   refusal,
   T1,
@@ -27,8 +28,10 @@ import {
   T90,
   T91,
   T93,
+  T128,
 } from "./pay-317-page-copy.js";
 
+import { T121, T123, T124, T126 } from "./pay-317-o-page-copy.js";
 import { T207, T208, T209, T216, T217 } from "./pay-303-a-copy.js";
 
 export type Reason = "not_in_filing" | "ein_not_recorded" | "differs";
@@ -39,11 +42,15 @@ export interface Who {
   noW2Now?: boolean;
   /** PAY-317: "print": the W-2 can be printed as it was filed; a code: why not. */
   asFiled?: "print" | Code;
+  /** PAY-317: they have a different W-2 from before the filing. */
+  olderCopy?: true;
 }
 /** Everybody a page or an email names, sorted by name, and what the server says about Recompute. */
 export interface Situation {
   people: readonly Who[];
   safe?: boolean;
+  /** PAY-317: the list offers to record the own copies of everybody in it. */
+  own?: boolean;
 }
 
 export const DUE = "February 1, 2027";
@@ -188,7 +195,11 @@ function why(block: readonly Who[], where: Where): string[] {
   return [texts[block[0]?.reason as Reason][one ? 0 : 1], ...(lost.length > 0 ? [noRow] : [])];
 }
 
-/** D1 to D3. */
+const nameOf = (p: Who) => p.name;
+/** Where the button for the own copies of these people is. */
+const ownAt = (people: readonly Who[], where: Where): string =>
+  ownWhere(people.map(nameOf), people.filter((p) => p.noW2Now).map(nameOf), where);
+/** D1, D2, T128 (PAY-317) and D3. */
 function stepsD(block: readonly Who[], page: boolean): string[] {
   const one = block.length === 1;
   const compare = block.some((p) => !p.noW2Now)
@@ -201,6 +212,7 @@ function stepsD(block: readonly Who[], page: boolean): string[] {
     one
       ? "Give them the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA. Don't use a W-2 from this app, because it may not match."
       : "Give each of them the employee copies (B, C and 2) with the same amounts and EIN you sent to SSA. Don't use W-2s from this app, because they may not match.",
+    T128(ownAt(block, page ? "page" : "email"), page ? "page" : "email"),
     ...(page ? [PENDING.D3[one ? "one" : "several"]] : []),
   ];
 }
@@ -214,7 +226,8 @@ function stepsPrint(block: readonly Who[], where: Where): string[] {
   ];
 }
 /** F1 to F5. */
-function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): string[] {
+function stepsF(block: readonly Who[], phase: Phase, safe: boolean, page: boolean): string[] {
+  const one = block.length === 1;
   const nobody = one ? "If there isn't," : "For anyone who doesn't,";
   const check = page
     ? "check their W-2 here: select Download Copy D in the list below."
@@ -222,7 +235,7 @@ function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): strin
   const [at, there] = page ? ["this page", "here"] : ["the W-2/W-3 page", "there"];
   return [
     `Look at your own copy of what you sent to Social Security (SSA), or contact support if you don't have one. Is there a W-2 for ${one ? "them" : "each of them"}?`,
-    `${one ? "If there is," : "For anyone who has one,"} give them the employee copies (B, C and 2) with the same amounts and EIN you sent. Don't print one from this app.`,
+    `${one ? "If there is," : "For anyone who has one,"} give them the employee copies (B, C and 2) with the same amounts and EIN you sent. Don't print one from this app. Then select Mark own copies as given ${ownAt(block, page ? "page" : "email")}.`,
     PENDING.F3(
       phase,
       `${nobody} ${check}`,
@@ -237,8 +250,7 @@ function stepsF(one: boolean, phase: Phase, safe: boolean, page: boolean): strin
 function steps(block: readonly Who[], phase: Phase, safe: boolean, where: Where): string[] {
   const [first] = block;
   if (forSupport(block)) return [];
-  if (first?.reason === "not_in_filing")
-    return stepsF(block.length === 1, phase, safe, where === "page");
+  if (first?.reason === "not_in_filing") return stepsF(block, phase, safe, where === "page");
   return first?.reason === "differs" && first.asFiled === "print"
     ? stepsPrint(block, where)
     : stepsD(block, where === "page");
@@ -284,6 +296,14 @@ export const wList = (phase: Phase): string[] => [
   "This app doesn't make Form W-2c. If you're not sure, ask a tax professional.",
 ];
 
+/** What the note offers for somebody who isn't in the list. */
+function buttonsOf(p: Who, own: boolean): string[] {
+  const print = p.reason === "differs" && p.asFiled === "print" ? [T5, T1] : [];
+  const line = forSupport([p]) ? T126 : p.reason === "not_in_filing" ? T124 : T123;
+  const record = own ? [line(p.name), T121] : [];
+  const shown = [...print, ...record];
+  return shown.length === 0 ? [] : [[T10(p.name), ...shown].join(" ")];
+}
 /** The parts of the page's note, in order. */
 export function note(s: Situation, phase: Phase) {
   const one = s.people.length === 1;
@@ -303,19 +323,17 @@ export function note(s: Situation, phase: Phase) {
       why: [...why(b, "page"), ...refusals(b)],
       steps: steps(b, phase, s.safe === true, "page"),
       /** Under the steps: the print of somebody who isn't in the list. */
-      buttons: b
-        .filter((p) => p.noW2Now && p.reason === "differs" && p.asFiled === "print")
-        .map((p) => `${T10(p.name)} ${T5} ${T1}`),
+      buttons: b.filter((p) => p.noW2Now).flatMap((p) => buttonsOf(p, s.own === true)),
     })),
     wList: wList(phase),
-    already: T86,
+    already: T86(ownAt(s.people, "page")),
   };
 }
 /** Everything a reader sees in the note, in order. */
 export function noteText(s: Situation, phase: Phase): string {
   const n = note(s, phase);
   if (allForSupport(s)) {
-    const reasons = n.blocks.flatMap((b) => b.why);
+    const reasons = n.blocks.flatMap((b) => [...b.why, ...b.buttons]);
     const when = T208(s.people.length === 1, phase);
     return [n.heading, ...n.names, when, supportRecord(s), ...reasons, T216].join(" ");
   }
@@ -373,7 +391,7 @@ export function emailParts(s: Situation, phase: Phase): string[] {
       ...steps(b, phase, s.safe === true, "email"),
     ]),
     PENDING.EW(phase),
-    T87(phase),
+    T87(phase, ownAt(s.people, "email")),
     ...(phase === "late" ? [last] : []),
     EMAIL_LINK,
   ];

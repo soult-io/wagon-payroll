@@ -451,7 +451,7 @@ describe("the note", () => {
     expect(steps(note(p))).toEqual([[...T.printSteps([ANN], [], "page"), WRONG.one]]);
     expect(byTag(note(p), "h4").map(seen)).not.toContain(ANN);
     expect(seen(note(p))).not.toContain("Find your own copy of the W-2 you sent");
-    expect(times(note(p), T.T86)).toBe(1);
+    expect(times(note(p), T.T86("next to their name in the list below"))).toBe(1);
     expect(byTag(note(p), "strong").map(seen)).toContain(T.T86_BOLD);
   });
 

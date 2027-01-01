@@ -40,8 +40,8 @@ export const T10 = (name: string) => `${name}'s 2026 W-2`;
 export const T102 = "Not in the W-2 list below";
 export const T103 = (list: readonly string[]) =>
   list.length === 1
-    ? `${list[0]} was in our record of the W-2s you filed, but this app has no 2026 W-2 for them now. We have no record that we sent them one or that you marked one as given.`
-    : `${names(list)} were in our record of the W-2s you filed, but this app has no 2026 W-2s for them now. We have no record that we sent them one or that you marked one as given.`;
+    ? `${list[0]} was in our record of the W-2s you filed, but this app has no 2026 W-2 for them now. We have no record that we sent them the W-2 you filed, or that you marked it as given.`
+    : `${names(list)} were in our record of the W-2s you filed, but this app has no 2026 W-2s for them now. We have no record that we sent them the W-2s you filed, or that you marked them as given.`;
 export const T104 = (p: Phase) =>
   `Select Print W-2 as filed, give or mail the copies, then select Mark given on paper. ${doIt(p)}`;
 
@@ -332,24 +332,39 @@ export function printSteps(
       : "Print copies B, C and 2 for each of them, and give or mail them out. Don't give out any other W-2s from this app.",
     `Then select Mark given on paper${one ? "" : " for each one"}. ${leave}, and we stop emailing you about them.`,
     one
-      ? "If the details don't match the W-2 you filed, or you're not sure, don't print it. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support."
-      : "If someone's details don't match the W-2 you filed, or you're not sure, don't print that W-2. Give them your own copies (B, C and 2) of the W-2 you filed. If you don't have any, contact support.",
+      ? "If the details don't match the W-2 you filed, or you're not sure, don't print it. Give them your own copies (B, C and 2) of the W-2 you filed, then select Mark own copies as given. If you don't have any, contact support."
+      : "If someone's details don't match the W-2 you filed, or you're not sure, don't print that W-2. Give them your own copies (B, C and 2) of the W-2 you filed, then select Mark own copies as given. If you don't have any, contact support.",
   ];
 }
 const OWN_COPY = "Already gave them your own copy?";
-const NOTHING_MORE =
-  "If it matches the one you filed, and the filed one was right, there's nothing more to do.";
-export const T86 = `${OWN_COPY} ${NOTHING_MORE} We can't record that here yet, so this note stays.`;
+/** Where "Mark own copies as given" is for these people; `noRow`: those without a W-2 now. */
+export function ownWhere(
+  list: readonly string[],
+  noRow: readonly string[],
+  where: "page" | "email",
+): string {
+  const one = list.length === 1;
+  if (where === "email") return `on the W-2/W-3 page${one ? "" : " for each of them"}`;
+  if (noRow.length === list.length)
+    return one ? `under "${list[0]}'s 2026 W-2" in this note` : "under each name in this note";
+  const below = `next to ${one ? "their name" : "each name"} in the list below`;
+  return noRow.length === 0 ? below : `${below}. For ${names(noRow)}, the button is in this note`;
+}
+/** The step after the own copies were given. */
+export const T128 = (at: string, where: "page" | "email") =>
+  `Then select Mark own copies as given ${at}. ${where === "page" ? "They leave this list" : "They leave the list on that page"}, and we stop emailing you about them.`;
+export const T86 = (at: string) =>
+  `${OWN_COPY} If it matches the one you filed, select Mark own copies as given ${at}. They leave this list, and we stop emailing you about them.`;
 export const T86_BOLD = OWN_COPY;
-export const T87 = (p: Phase) =>
-  `${OWN_COPY} ${NOTHING_MORE}${p === "late" ? "" : " We can't record that in the app yet, so you may get this email again."}`;
+export const T87 = (p: Phase, at: string) =>
+  `${OWN_COPY} If it matches the one you filed, select Mark own copies as given ${at}. ${p === "late" ? "They then leave the list on that page." : "Until you do, you may get this email again."}`;
 
 // ------------------------------------------------------------------ 2.10 employees who have a W-2
 
 export const T107 = (name: string) =>
   `The W-2 here is different from the one you filed, so don't give it out. The amounts and state boxes on the W-2 ${name} already has are the ones you filed. If the name and Social Security number on it are too, you don't need to give them another copy. If they aren't, contact support.`;
 export const T108 = (name: string, p: Phase) =>
-  `The W-2 ${name} has is different from the one you filed. The W-2 here is different too, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed, and write CORRECTED on them first. ${doIt(p)} If you don't have them, contact support. We can't record that here yet, so this message stays.`;
+  `The W-2 ${name} has is different from the one you filed. The W-2 here is different too, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed, and write CORRECTED on them first. ${doIt(p)} If you don't have them, contact support.`;
 export const T110 = (name: string) =>
   `The W-2 here is different from the one you filed, so don't give it out. The W-2 ${name} has may be different too. Compare it with the one you filed. If they're the same, you don't need to give them another copy. If not, or if you can't compare them, contact support.`;
 /** {when} of T112 and T115: `by`, "today", or once that day is over. */
@@ -361,20 +376,29 @@ export const WHEN = {
   over: "as soon as you can",
 };
 export const T112 = (name: string, when: string) =>
-  `Our email telling ${name} that their W-2 is ready didn't arrive, so they may not have it. The W-2 here is different from the one you filed, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support. We can't record that here yet, so this message stays.`;
+  `Our email telling ${name} that their W-2 is ready didn't arrive, so they may not have it. The W-2 here is different from the one you filed, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support.`;
 export const T113 =
   "They also have an older W-2 with different details, so write CORRECTED on the copies first.";
 export const T114 = "Needs the W-2 you filed";
 /** `list`: "Ann One (email failed January 13, 2027)", as the page names them. */
-export const T115 = (list: readonly string[], when: string) =>
+/** `mark`: where "Mark own copies as given" is, when somebody in it can be recorded. */
+export const T115 = (list: readonly string[], when: string, mark?: string) =>
+  `${cantPrint(list, when)}${mark === undefined ? "" : ` Once you've given or mailed them, select Mark own copies as given ${mark}.`}`;
+const cantPrint = (list: readonly string[], when: string) =>
   list.length === 1
-    ? `1 employee didn't get the email that their 2026 W-2 is ready: ${list[0]}. We can't print the W-2 you filed for them here. Give them copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support. We can't record that here yet, so this message stays.`
-    : `${list.length} employees didn't get the email that their 2026 W-2 is ready: ${list.join(", ")}. We can't print the W-2s you filed for them here. Give each of them copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support. We can't record that here yet, so this message stays.`;
+    ? `1 employee didn't get the email that their 2026 W-2 is ready: ${list[0]}. We can't print the W-2 you filed for them here. Give them copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support.`
+    : `${list.length} employees didn't get the email that their 2026 W-2 is ready: ${list.join(", ")}. We can't print the W-2s you filed for them here. Give each of them copies B, C and 2 of the W-2 you filed ${when}. If you don't have them, contact support.`;
 /** The text of today, for the others. */
 export const NOTICE_FAILED = (list: readonly string[], year = 2026) =>
   `${list.length === 1 ? "1 employee" : `${list.length} employees`} didn't get the email that their ${year} W-2 is ready: ${list.join(", ")}. Give them a paper copy within 30 days.`;
-export const T116 =
-  "If they need a paper copy, give them copies B, C and 2 of the W-2 you filed. We can't record that here yet.";
+/** `mark`: where the button is, when they can be recorded; `corrected`: they have an older W-2. */
+export const T116_WITH = (mark?: string, corrected = false) =>
+  [
+    "If they need a paper copy, give them copies B, C and 2 of the W-2 you filed.",
+    ...(corrected ? ["Write CORRECTED on them first."] : []),
+    ...(mark === undefined ? [] : [`Then select Mark own copies as given ${mark}.`]),
+  ].join(" ");
+export const T116 = T116_WITH();
 export const T117 =
   "If someone can't sign in, give them a paper copy, then select Mark handed on paper. If that button isn't there, follow the text in its place.";
 export const T117_BEFORE =

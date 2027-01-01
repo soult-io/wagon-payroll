@@ -745,7 +745,7 @@ describe("K. the page and the email", () => {
       await leftOut(e, isGone ? [] : [MARCH]);
       if (lee) await addRuns(env, lee, [MARCH]);
       const p = await open();
-      expect(text(noteOf(p))).toBe(noteText(s, "before"));
+      expect(text(noteOf(p))).toBe(noteText({ ...s, own: true }, "before"));
       expect(seen(noteOf(p))).toContain(support(e.name));
       if (!isGone) noButton(p, e.name);
       else expect(buttons(p.root, T.T1)).toEqual([]);

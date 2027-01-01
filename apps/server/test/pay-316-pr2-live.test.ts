@@ -130,7 +130,7 @@ describe("the note and the email name the same people, for the same reasons", ()
     await make(env, s);
     await clearMail(env);
     await goTo(env, DAY);
-    expect(text(noteOf(await filingPage()))).toBe(noteText(s, "before"));
+    expect(text(noteOf(await filingPage()))).toBe(noteText({ ...s, own: true }, "before"));
     await send(env, DAY);
     const [mail] = await mailsOfA(env);
     expect(bodyOfMail(mail?.bodyHtml ?? "")).toBe(emailParts(s, "before").join(" "));
@@ -144,7 +144,7 @@ describe("R2-1: Lee isn't in the filing, and neither is somebody the note doesn'
   async function notRecompute(): Promise<void> {
     await clearMail(env);
     await goTo(env, DAY);
-    expect(text(noteOf(await filingPage()))).toBe(noteText(S, "before"));
+    expect(text(noteOf(await filingPage()))).toBe(noteText({ ...S, own: true }, "before"));
     await send(env, DAY);
     const [mail] = await mailsOfA(env);
     const body = bodyOfMail(mail?.bodyHtml ?? "");
