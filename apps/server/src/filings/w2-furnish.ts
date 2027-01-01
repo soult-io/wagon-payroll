@@ -70,7 +70,6 @@ import {
   isSettled,
   revisionsDisagree,
   heldCopy,
-  isCorrected,
   latestGivenCopies,
   latestRow,
   ONLINE_METHODS,
