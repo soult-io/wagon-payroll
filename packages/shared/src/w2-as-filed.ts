@@ -143,6 +143,13 @@ export interface GivenAsFiledEntry {
 /** How the W-2 an employee has compares with the filing; "unknown": nobody can tell, or it needs a look. */
 export type HeldW2 = "filed" | "different_before" | "unknown";
 
+/**
+ * PAY-303: the W-2 online differs from the filed one. "to_post": the app posts the
+ * filed one. "on_paper": the owner gives it on paper. "support": nobody can tell
+ * from here what is right.
+ */
+export type FiledCorrectionState = "to_post" | "on_paper" | "support";
+
 /** An employee who was given a W-2, and whose W-2 of now differs from the filing, or who is no longer in it. */
 export interface GivenDiffersEntry {
   employeeId: number;

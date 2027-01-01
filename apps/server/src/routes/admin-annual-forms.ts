@@ -66,9 +66,15 @@ import {
   w3InputFor,
   withCopyHolds,
 } from "../filings/annual.js";
-import { type FiledMismatch, formatCents, stateIdReleaseBody } from "@payroll/shared";
+import {
+  type FiledCorrectionState,
+  type FiledMismatch,
+  formatCents,
+  stateIdReleaseBody,
+} from "@payroll/shared";
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
+import { filedCorrectionsOf } from "../filings/w2-filed-correction.js";
 import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
 import { asFiledView } from "../filings/w2-as-filed-list.js";
 import { givenW2View } from "../filings/w2-given-view.js";
@@ -142,7 +148,10 @@ function listRow(
   furnishing: FurnishingView | undefined,
   versions: AdminW2VersionView[] | undefined,
   employerFlag: EmployerFlag | undefined,
-  filedMismatch: FiledMismatch | undefined,
+  filed: {
+    mismatch: FiledMismatch | undefined;
+    correction: FiledCorrectionState | undefined;
+  },
 ) {
   const { employeeId, legalName, issues } = f;
   const boxes = f.box1Cents === null ? NULL_BOXES : w2BoxStrings(f);
@@ -169,7 +178,8 @@ function listRow(
     versions: versions ?? [],
     // PAY-304: nobody can tell which employer name and address their W-2 shows.
     ...employerFlag,
-    ...(filedMismatch && { filedMismatch }),
+    ...(filed.mismatch && { filedMismatch: filed.mismatch }),
+    ...(filed.correction && { filedCorrection: filed.correction }),
   };
 }
 
@@ -249,9 +259,10 @@ async function sendVersionCopyD(
 export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps): void {
   const { db, config, guards } = deps;
   const admin = guards.requireRole("admin");
+  const notStored = { preHandler: admin, onSend: noStore };
 
   /** Per-employee W-2 figures for the year (review list — figures, no PII). */
-  app.get("/api/admin/annual-forms/w2", { preHandler: admin }, async (req, reply) => {
+  app.get("/api/admin/annual-forms/w2", notStored, async (req, reply) => {
     const q = yearQuery.safeParse(req.query);
     if (!q.success) return reply.code(400).send({ error: "invalid_year", details: q.error.issues });
     let figures: W2Figures[];
@@ -280,6 +291,8 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const linked = new Set(givenAsFiled.map((g) => g.employeeId));
     // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
     const given = await givenW2View(db, q.data.year, figures);
+    // PAY-303: whose W-2 online differs from the filed one, and what corrects it.
+    const corrections = await filedCorrectionsOf({ db, config }, q.data.year, figures);
     const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
     // PAY-217 step (b): former employees who can still get this W-2 online.
     const former = await formerEmployeeW2Access(
@@ -302,7 +315,10 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           furnishing.get(f.employeeId),
           versions.get(f.employeeId),
           flags.get(f.employeeId),
-          linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
+          {
+            mismatch: linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
+            correction: corrections.get(f.employeeId)?.state,
+          },
         ),
       ),
       notSent: filedView.notSent,

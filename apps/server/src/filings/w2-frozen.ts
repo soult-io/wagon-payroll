@@ -10,7 +10,12 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { w2FurnishedFigures } from "@payroll/db";
 import { assertW2Printable, W2FormTextError, type W2Input } from "@payroll/documents";
-import { decryptFrozenStateId, einDefaultId } from "../company/state-ids.js";
+import {
+  decryptFrozenStateId,
+  EinUnreadableError,
+  einDefaultId,
+  StateIdUnreadableError,
+} from "../company/state-ids.js";
 import { einOfFigures, W2EinUnknownError } from "../company/w2-ein.js";
 import { type Employer, employerOfCopy, employerOnW2s } from "../company/w2-employer.js";
 import type { AppConfig } from "../config.js";
@@ -208,6 +213,44 @@ function frozenBox15(verified: VerifiedVersion, key: string): Box15Resolver {
     }
     return out;
   };
+}
+
+/** A number on one of two compared versions can't be read, so nobody can tell whether they are the same. */
+export class NumbersUnreadableError extends Error {
+  constructor() {
+    super("W-2 state numbers could not be read");
+    this.name = "NumbersUnreadableError";
+  }
+}
+
+/**
+ * PAY-303: `shown` prints the state numbers of `filed`, wherever `filed` has one.
+ * For two versions that differ in nothing but how the numbers are stored: digits
+ * typed by hand and the EIN used as the number can print the same. The decrypted
+ * numbers stay in here: they are never returned, logged or stored, and an error
+ * carries neither them nor its cause.
+ */
+export async function printsSameNumbers(
+  deps: { db: ReadDb; config: AppConfig },
+  year: number,
+  shown: VerifiedVersion,
+  filed: VerifiedVersion,
+): Promise<boolean> {
+  try {
+    const ein = await einOfFigures(deps.db, year, filed.figures.einDigest ?? null);
+    const printed = (v: VerifiedVersion) => frozenBox15(v, deps.config.encryptionKey)([], ein);
+    const [online, asFiled] = [await printed(shown), await printed(filed)];
+    return [...asFiled].every(([state, id]) => id === null || online.get(state) === id);
+  } catch (err) {
+    if (
+      err instanceof StateIdUnreadableError ||
+      err instanceof EinUnreadableError ||
+      err instanceof W2EinUnknownError
+    ) {
+      throw new NumbersUnreadableError();
+    }
+    throw err;
+  }
 }
 
 /** The identity on a row of the filing; null unless all of it was recorded. */
