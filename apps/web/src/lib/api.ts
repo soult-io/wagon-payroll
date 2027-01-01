@@ -12,6 +12,7 @@ import type { SentAnswers } from "@payroll/shared";
 import type {
   AsFiledDetails,
   AsFiledEntry,
+  FiledCorrectionState,
   FiledMismatch,
   GivenAsFiledEntry,
   GivenDiffersEntry,
@@ -1632,6 +1633,8 @@ export interface W2FiguresRow {
   employerNotKnown?: true;
   /** PAY-316 — filed, and this W-2 doesn't match the filing (2026+). */
   filedMismatch?: FiledMismatch;
+  /** PAY-303 — the W-2 online differs from the filed one, and what corrects it (2026+). */
+  filedCorrection?: FiledCorrectionState;
 }
 
 /** PAY-317 — what the owner confirmed about the W-2 before a print. */

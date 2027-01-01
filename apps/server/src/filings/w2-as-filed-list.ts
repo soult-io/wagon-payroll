@@ -39,6 +39,7 @@ import {
   isInHand,
   yearFiledRows,
   recordChanged,
+  withoutCopy,
 } from "./w2-furnish-core.js";
 
 type ReadDb = Pick<Db, "select">;
@@ -140,7 +141,7 @@ async function stillSame(
     }),
   );
   const readable = figures.flatMap((f) =>
-    f.box1Cents === null || !given.has(f.employeeId) ? [] : [{ ...f, inForce: undefined }],
+    f.box1Cents === null || !given.has(f.employeeId) ? [] : [withoutCopy(f)],
   );
   const revision = { ...filed.revision, figures: asGiven, conflicting: new Set<number>() };
   const compared = { ...filed, revision };

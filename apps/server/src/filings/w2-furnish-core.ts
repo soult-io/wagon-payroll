@@ -263,6 +263,11 @@ export function countedRows<R extends { boxesHash: string }>(
   return notGiven ? rows.filter((r) => !notGiven.includes(r.boxesHash)) : rows;
 }
 
+/** The W-2 of now, also when a given copy stays in force. */
+export function withoutCopy<F extends Pick<CopyFigures, "inForce">>(figures: F): F {
+  return { ...figures, inForce: undefined };
+}
+
 /** The hash of the W-2 the employee should hold: the version in force, else the current figures. */
 export function copyHash(employeeId: number, taxYear: number, f: CopyFigures): string {
   return f.inForce?.boxesHash ?? w2FiguresHash(employeeId, taxYear, f);
@@ -1444,9 +1449,7 @@ function asPosted(
   rows: readonly FurnishingRow[],
 ): CopyFigures {
   const posted = latestRow(rows, "portal_notice")?.boxesHash;
-  return posted === copyHash(employeeId, taxYear, figures)
-    ? figures
-    : { ...figures, inForce: undefined };
+  return posted === copyHash(employeeId, taxYear, figures) ? figures : withoutCopy(figures);
 }
 
 /** `current` with box c as on the given copy when that stands, so the two compare without it. */

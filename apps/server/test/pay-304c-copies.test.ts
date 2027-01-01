@@ -25,6 +25,7 @@ import {
   w2Row,
 } from "./pay-222-p2-pr2-harness.js";
 import { recompute } from "./pay-236-harness.js";
+import { tickAt } from "./pay-295-harness.js";
 import { copies, digits, EIN_A, EIN_B, einHash, givePaper, myW2 } from "./pay-299-harness.js";
 import { boot299b, file, filedEin, reached, savedByOldImage, typo } from "./pay-299b-harness.js";
 import {
@@ -263,16 +264,23 @@ describe("ruling 7: a copy with no EIN, and the other answers", () => {
     ["ein", EIN_A],
     ["blank", EIN_A],
   ] as const)(
-    "box b the EIN on file, box 15 %s: flagged, no copy or mail; the corrected copy shows the EIN",
+    "box b the EIN on file, box 15 %s: online one corrected W-2 with the EIN and one notice (PAY-303); on paper flagged, and the corrected copy shows the EIN",
     async (box15, ein) => {
       const c = await couple(NY_ZERO);
-      await give(c);
+      // Before the filing date, whatever the tests before this one did to the clock.
+      await noon(env, 7);
+      await tickAt(env, "2027-01-07");
+      await givePaper(env, c.pat.employeeId);
       await firstEin(env);
       await fileSent(env, { ein: "on_file", box15: { NY: box15 } });
+      await env.t.pglite.exec("UPDATE email_outbox SET status = 'sent'");
       await dailyJob(env);
       await dailyJob(env);
-      expect(await both(c)).toEqual([FLAGGED, FLAGGED]);
-      const [, pat] = c.people;
+      expect(await both(c)).toEqual([[2, 1, false, true], FLAGGED]);
+      const [olga, pat] = c.people;
+      expect(await form(env, myW2(), c.olga.session)).toEqual(
+        packetOf(w2Pages(olga, ein, printed({ NY: box15 })), true),
+      );
       expect(await form(env, packet(pat.employeeId))).toEqual(
         packetOf(w2Pages(pat, ein, printed({ NY: box15 })), true),
       );

@@ -31,6 +31,7 @@ import {
   filedMismatches,
   filedYearOf,
   mismatchWithoutFigures,
+  withoutCopy,
 } from "./w2-furnish-core.js";
 import { w2w3Filed } from "./w2-furnish.js";
 
@@ -82,7 +83,7 @@ export async function filedYearView(
   const lost = [...employeeIds, ...onlyEarlier].filter((id) => !withW2.has(id));
   const notSent = await notSentOf(db, filed, mismatches, lost);
   // A copy given as filed hides that their W-2 of now is another one.
-  const linked = ready.filter((f) => f.inForce?.asFiled).map((f) => ({ ...f, inForce: undefined }));
+  const linked = ready.filter((f) => f.inForce?.asFiled).map(withoutCopy);
   const replaced = await filedMismatches(db, filed, linked);
   return {
     mismatches,

@@ -5,8 +5,8 @@
  * 26 CFR 31.6051-1(j)(5)(iii), https://www.law.cornell.edu/cfr/text/26/31.6051-1.
  * What is posted shows every box as filed. Someone who left the online channel
  * also gets it on paper; an employee on paper gets paper and the courtesy mail.
- * Nothing else is sent in a filed year. Consent given late:
- * pay-304g-consent.test.ts.
+ * An amount, a state line or the EIN corrected before the filing goes out too
+ * (PAY-303, pay-303-b-*.test.ts). Consent given late: pay-304g-consent.test.ts.
  *
  * Published method: pay-304e-harness.ts (2026 General Instructions for Forms
  * W-2 and W-3, https://www.irs.gov/instructions/iw2w3). noAmountMoves compares
@@ -24,7 +24,7 @@ import { inviteAndOnboard } from "./flow-helpers.js";
 import type { Env222 } from "./pay-222-harness.js";
 import { w2Row } from "./pay-222-p2-pr2-harness.js";
 import { recompute } from "./pay-236-harness.js";
-import { EIN_B, givePaper } from "./pay-299-harness.js";
+import { digits, EIN_B, givePaper } from "./pay-299-harness.js";
 import { typo } from "./pay-299b-harness.js";
 import {
   BOX,
@@ -278,21 +278,33 @@ describe("ruling 80: other channels", () => {
   });
 });
 
-describe("nothing else goes out in a filed year", () => {
+/** The emails so far were sent: a corrected W-2 waits for the one before it (PAY-303). */
+const mailsArrived = () => env.t.pglite.exec("UPDATE email_outbox SET status = 'sent'");
+
+describe("the EIN alone was wrong and corrected before the filing", () => {
+  it("one corrected W-2 with the EIN as filed, and one notice (PAY-303)", async () => {
+    const olga = await olgaHasA();
+    await mailsArrived();
+    await goTo(env, day(8));
+    await typo(env, EIN_B);
+    await file();
+    await daily(env);
+    expect(await given(env, olga)).toHaveLength(2);
+    expect(await changed(olga)).toEqual([[notice("A"), false]]);
+    expect((await row(olga)).owed).toBe(false);
+    const filed = { ...olga, printed: { NY: digits(EIN_B) } };
+    expect(await prints(env, "download", filed, { ein: EIN_B })).toBe("A CORRECTED");
+    await twoJobsSendNothing(olga);
+  });
+});
+
+describe("nothing goes out in a filed year for these", () => {
   const CASES: [string, (olga: Person) => Promise<void>][] = [
     [
       "an amount changes after the filing",
       async (olga) => {
         await file();
         await amountChanges(olga);
-      },
-    ],
-    [
-      "only the EIN was wrong, corrected before the filing",
-      async () => {
-        await goTo(env, day(8));
-        await typo(env, EIN_B);
-        await file();
       },
     ],
     [

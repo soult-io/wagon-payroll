@@ -82,6 +82,7 @@ import {
   recordChanged,
   recordFurnishing,
   showsStateNumber,
+  withoutCopy,
   w2FiguresHash,
   isDelivered,
 } from "./w2-furnish-core.js";
@@ -101,7 +102,8 @@ import {
   VersionNotAvailableError,
   VersionUnreadableError,
 } from "./w2-frozen.js";
-import { errorClass, FilingServiceError } from "./shared.js";
+import { errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
+import { filedCorrectionsOf } from "./w2-filed-correction.js";
 import {
   consentCoversYear,
   consentRowOf,
@@ -1144,7 +1146,10 @@ async function postCorrectionOnline(
   return true;
 }
 
-/** The filing settles it: given as filed (isSettled), or no correction for box c is owed after it. */
+/**
+ * The filing settles it: given as filed, or no correction for box c is owed after
+ * it. The W-2 online that differs from the filed one is asked before (filedCorrection).
+ */
 async function nothingOwed(
   tx: Tx,
   taxYear: number,
@@ -1157,6 +1162,42 @@ async function nothingOwed(
 }
 
 /**
+ * PAY-303: post the W-2 as filed in place of the different one online. Not while
+ * the email about that one is on its way: the next daily step looks again. The
+ * W-2 of now is posted, so recordFurnishing checks it against the filing itself.
+ */
+async function postFiledW2(
+  tx: Tx,
+  config: AppConfig,
+  c: {
+    figures: ReadableW2Figures;
+    taxYear: number;
+    today: string;
+    paperToo: boolean;
+    waits: boolean;
+  },
+): Promise<CorrectionFollowUp | null> {
+  const { taxYear, today, paperToo } = c;
+  const { employeeId } = c.figures;
+  const [employee] = await tx
+    .select({ userId: employees.userId, status: employees.status })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  if (c.waits || !employee?.userId) return null;
+  const posted = await postCorrectionOnline(tx, config, {
+    employeeId,
+    userId: employee.userId,
+    former: employee.status === "terminated",
+    paperToo,
+    taxYear,
+    figures: withoutCopy(c.figures),
+    today,
+  });
+  return posted ? "w2_changed_notice_sent" : null;
+}
+
+/**
  * R6 + review round D1: when the employee may hold a copy with other figures
  * and the latest DELIVERY of their channel is not the current figures,
  * furnish the correction. The electronic channel of the year (PAY-208:
@@ -1166,10 +1207,13 @@ async function nothingOwed(
  * → "w2_changed_notice_sent"; a former employee's mail also says a paper
  * copy is coming (R2, one combined mail). Otherwise → paper: a courtesy
  * mail when there is a login → "w2_paper_correction_needed". Not furnished,
- * blocked or not yet available → null; so is a year filed with SSA, unless the
- * W-2 as filed is owed for box c (PAY-304, ruling 80: a changed amount, EIN or
- * state number alone sends nothing then), and one given as it was filed (PAY-317).
- * The caller holds the employee lock in `tx`.
+ * blocked or not yet available → null; so is one given as it was filed (PAY-317).
+ * In a year filed with SSA only the W-2 as filed goes out: for box c (PAY-304,
+ * ruling 80), or when the one online differs from it and was posted before the
+ * filing (PAY-303, filedCorrection). A change after the filing sends nothing.
+ * The caller holds the employee lock in `tx`, and the daily step FILING_CLOSE_LOCK
+ * too: it isn't taken here, because a late issue calls this with SYNC_LOCK held,
+ * which comes after it.
  */
 export async function furnishCorrectionIfNeeded(
   tx: Tx,
@@ -1182,7 +1226,14 @@ export async function furnishCorrectionIfNeeded(
   const rows = await furnishingRows(tx, employeeId, taxYear);
   if (rows.length === 0) return null;
   const figures = await printableFigures(tx, employeeId, taxYear);
-  if (figures === null || (await nothingOwed(tx, taxYear, figures, rows))) return null;
+  if (figures === null) return null;
+  const correction = (await filedCorrectionsOf({ db: tx, config }, taxYear, [figures])).get(
+    employeeId,
+  );
+  if (correction?.state === "to_post") {
+    return postFiledW2(tx, config, { figures, taxYear, today, ...correction });
+  }
+  if (await nothingOwed(tx, taxYear, figures, rows)) return null;
   const hash = copyHash(employeeId, taxYear, figures);
   const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
   const employee = found[0];
@@ -1231,8 +1282,10 @@ function logFailure(step: string, year: number, err: unknown): void {
  * furnishing in an available year gets furnishCorrectionIfNeeded
  * under its own lock. Catches figure changes that are not an issue (e.g. a
  * tax_config edit). Idempotent: once the correction is furnished the latest
- * delivery equals the current figures. D5: one failing employee-year is
- * rolled back, logged by class and skipped; the others continue.
+ * delivery equals the current figures. PAY-303: FILING_CLOSE_LOCK comes before
+ * the first read, so "Mark as filed" or a recompute is seen whole or not at all.
+ * D5: one failing employee-year is rolled back, logged by class and skipped; the
+ * others continue.
  */
 export async function reconcileW2Furnishings(
   deps: Deps,
@@ -1252,6 +1305,7 @@ export async function reconcileW2Furnishings(
     try {
       const code = await deps.db.transaction(async (tx) => {
         await lockEmployee(tx, employeeId);
+        await tx.execute(FILING_CLOSE_LOCK);
         return furnishCorrectionIfNeeded(tx, deps.config, employeeId, taxYear, today);
       });
       if (code) followUps += 1;

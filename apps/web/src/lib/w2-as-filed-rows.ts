@@ -18,6 +18,7 @@ import {
   longIsoDate,
 } from "@payroll/shared";
 import type { UndeliveredNotice, W2FiguresRow } from "./api";
+import { onlineForSupportReason } from "./w2-employer-copy";
 import { undeliveredNoticesText } from "./w2-filing";
 
 export const PRINT_AS_FILED = "Print W-2 as filed";
@@ -157,6 +158,14 @@ function lastDayAfter(failedOn: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Ends "as soon as you can"; empty once those 30 days are over. */
+const thirtyDayLimit = (failedOn: string, today: string): string =>
+  lastDayAfter(failedOn) < today ? "" : ", and no later than 30 days after the email failed";
+
+/** The earliest of these ISO dates: the W-2's due date and the last days after failed emails. */
+const actBy = (dueDate: string, ...lastDays: readonly string[]): string =>
+  lastDays.reduce((a, b) => (b < a ? b : a), dueDate);
+
 /**
  * By when to act: the W-2's due date, or 30 days after our email failed if that
  * is earlier. Once those 30 days are over, only "as soon as you can".
@@ -167,7 +176,7 @@ function bouncedBy(
   today: string,
 ): string {
   const days = failedOn.flatMap((on) => (on === undefined ? [] : [lastDayAfter(on)]));
-  const by = [dueDate, ...days].reduce((a, b) => (b < a ? b : a));
+  const by = actBy(dueDate, ...days);
   const isOver = days.some((day) => day < today);
   return {
     before: `by ${longIsoDate(by)}`,
@@ -176,6 +185,26 @@ function bouncedBy(
       ? "as soon as you can"
       : "as soon as you can, and no later than 30 days after our email failed",
   }[duePhase(daysUntil(by, today))];
+}
+
+/**
+ * PAY-303: their email failed, and we post the corrected W-2 with a new email. When
+ * to give it on paper if that doesn't help: the limit is the W-2's due date, then
+ * the 30th day after the email failed.
+ */
+function willBePostedText(
+  { legalName: name, failedOn }: UndeliveredNotice,
+  { year, dueDate, today }: DueContext & { year: number },
+): string {
+  const post = `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). We'll post a corrected W-2 and email them again, usually by the next morning.`;
+  const lastDay = lastDayAfter(failedOn);
+  const by = actBy(dueDate, lastDay);
+  if (today === by || today === lastDay) {
+    return `${post} Don't wait for that. Give them the corrected W-2 on paper today.`;
+  }
+  const when =
+    today < by ? `by ${longIsoDate(by)}` : `as soon as you can${thirtyDayLimit(failedOn, today)}`;
+  return `${post} If this message is still here after that, give them the corrected W-2 on paper ${when}.`;
 }
 
 export const doThis = (phase: DuePhase, dueDate: string): string =>
@@ -238,16 +267,13 @@ export const recordChangedText = (
     ? givenRecordChangedText(name, year)
     : asFiledRefusalLine("w2_revisions_differ", { name, year });
 
-/** For support, where the email about their W-2 failed. `why`: the reason, and what not to do. */
-function failedSupportText(
-  notice: UndeliveredNotice,
-  why: string,
+/** Somebody for support whose email about the W-2 failed. `reason`: why, and what not to do. */
+function failedForSupportText(
+  { legalName: name, failedOn }: UndeliveredNotice,
+  reason: string,
   { year, today }: { year: number; today: string },
 ): string {
-  const { legalName: name, failedOn } = notice;
-  const limit =
-    lastDayAfter(failedOn) < today ? "" : ", and no later than 30 days after the email failed";
-  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${why} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${limit}.`;
+  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${reason} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${thirtyDayLimit(failedOn, today)}.`;
 }
 
 /** They downloaded another W-2 after the filing, and no W-2 can be printed for them: support decides. */
@@ -315,7 +341,9 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
  * The employees whose "your W-2 is ready" email failed. In a filed year (from
  * 2026) those whose W-2 can't be printed here have their own paragraph, and so
  * have the `differing`: their packet could be a copy other than the filed one.
- * The `changed` and the `changedAfter` are for support, each with the reason.
+ * The `changed`, the `changedAfter` and the `onlineForSupport` (a W-2 online that
+ * only support can correct) are for support, each with the reason. The `reposted`
+ * get a corrected W-2 online with a new email, so paper comes second.
  * `recordText`: how to record the owner's own copies for those of the own
  * paragraph; null: it can't be recorded for any of them.
  */
@@ -327,6 +355,8 @@ export function undeliveredTexts(
     differing,
     changed,
     changedAfter,
+    reposted,
+    onlineForSupport,
     recordText,
     dueDate,
     today,
@@ -336,20 +366,26 @@ export function undeliveredTexts(
     differing: ReadonlySet<number>;
     changed: ReadonlySet<number>;
     changedAfter: ReadonlySet<number>;
+    reposted: ReadonlySet<number>;
+    onlineForSupport: ReadonlySet<number>;
     recordText: (refused: readonly UndeliveredNotice[]) => string | null;
   },
 ): string[] {
-  const whyOf = ({ employeeId, legalName: name }: UndeliveredNotice): string | null => {
-    if (changed.has(employeeId)) return `${recordChangedReason(name, year)} ${NO_NEW_W2}`;
-    return changedAfter.has(employeeId)
-      ? `${name} got a different W-2 from this app after you filed. Don't give them another one from this app.`
-      : null;
+  const whyOf = ({ employeeId: id, legalName: name }: UndeliveredNotice): string | null => {
+    if (changed.has(id)) return `${recordChangedReason(name, year)} ${NO_NEW_W2}`;
+    if (changedAfter.has(id)) {
+      return `${name} got a different W-2 from this app after you filed. Don't give them another one from this app.`;
+    }
+    return onlineForSupport.has(id) ? onlineForSupportReason(name) : null;
   };
-  const forSupport = notices.flatMap((u) => {
+  const rest: UndeliveredNotice[] = [];
+  const own: string[] = [];
+  for (const u of notices) {
     const why = whyOf(u);
-    return why === null ? [] : [failedSupportText(u, why, { year, today })];
-  });
-  const rest = notices.filter((u) => whyOf(u) === null);
+    if (why !== null) own.push(failedForSupportText(u, why, { year, today }));
+    else if (reposted.has(u.employeeId)) own.push(willBePostedText(u, { year, dueDate, today }));
+    else rest.push(u);
+  }
   const refused = filed
     ? rest.filter((u) => u.canPrint === false || differing.has(u.employeeId))
     : [];
@@ -369,7 +405,7 @@ export function undeliveredTexts(
             record: recordText(refused),
           }),
         ]),
-    ...forSupport,
+    ...own,
   ];
 }
 
