@@ -53,6 +53,7 @@ import { appTz, localDayStart } from "../payroll/run-dates.js";
 import { worksheetHash } from "./shared.js";
 import { type W2BoxesCents, W2BlockedError } from "./w2-boxes.js";
 import { electronicW2Channel } from "./w2-consent.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
 
 /** How a W-2 reached (or could reach) the employee. */
@@ -223,6 +224,16 @@ export interface CopyFigures extends W2HashFigures {
   inForce?: InForceCopy | undefined;
   /** PAY-304: the hashes of the prints that countedRows leaves out. */
   notGiven?: readonly string[] | undefined;
+  /** PAY-317: in a filed year, the employee was given the owner's own copies of the W-2 as filed (w2-own-copies.ts). */
+  ownCopy?: { corrected: boolean } | undefined;
+}
+
+/**
+ * PAY-317: they have the W-2 as it was filed, printed here or the owner's own
+ * copy. Nothing else is printed, marked as given, posted or mailed.
+ */
+export function isSettled(f: Pick<CopyFigures, "inForce" | "ownCopy">): boolean {
+  return f.inForce?.asFiled !== undefined || f.ownCopy !== undefined;
 }
 
 /**
@@ -1107,13 +1118,16 @@ export async function filedMismatchOf(
  * The employee was given the year's W-2, so no first notice is due. PAY-295
  * (federal SME B1): on the electronic channel only a posting with its notice
  * or a paper copy handed over counts; an opened print packet, a download
- * without a notice and a backfill row prove neither.
+ * without a notice and a backfill row prove neither. PAY-317: `own`, they were
+ * given the owner's own copies, which counts on both channels.
  */
 export function wasGiven(
   rows: readonly { method: string }[],
   year: number,
   electronic: boolean,
+  own: boolean,
 ): boolean {
+  if (own) return true;
   if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
   return isDelivered(rows);
 }
@@ -1131,7 +1145,10 @@ export async function notGivenOf(
 ): Promise<Set<number>> {
   const rows = await furnishingRowsByEmployee(db, ids, taxYear);
   const electronic = await electronicW2Channel(db, ids, taxYear);
-  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, electronic.has(id))));
+  const own = await ownCopiesOf(db, ids, taxYear);
+  const isGiven = (id: number) =>
+    wasGiven(rows.get(id) ?? [], taxYear, electronic.has(id), own.has(id));
+  return new Set(ids.filter((id) => !isGiven(id)));
 }
 
 /** The employees of `ids` on the year's electronic channel who were not given its W-2 (wasGiven). */
@@ -1142,7 +1159,8 @@ export async function electronicNotGiven(
 ): Promise<number[]> {
   const electronic = await electronicW2Channel(db, ids, taxYear);
   const rows = await furnishingRowsByEmployee(db, [...electronic], taxYear);
-  return [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true));
+  const own = await ownCopiesOf(db, [...electronic], taxYear);
+  return [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true, own.has(id)));
 }
 
 /** The copy was posted, handed over or downloaded; a print or a backfill row alone proves none. */
@@ -1224,7 +1242,7 @@ interface FiledRules {
  * Whoever has a W-2 of a filed year gets no new one that differs from the
  * filing: such an error takes a Form W-2c. They still get the copy they have
  * again, the filed figures, a correction owed for box c, and, when SSA has no
- * W-2 of theirs yet, the W-2 of now.
+ * W-2 of theirs yet, the W-2 of now. PAY-317: nothing after the owner's own copies.
  */
 function filedRule(
   { filed, mismatches, electronic, asFiled }: FiledRules,
@@ -1232,6 +1250,7 @@ function filedRule(
   given: { rows: readonly FurnishingRow[]; isHeld: boolean; owed: boolean },
 ): Ordinary {
   const { employeeId, inForce } = f;
+  if (f.ownCopy) return both("w2_not_as_filed");
   if (inForce?.asFiled) {
     const changed = recordChanged(filed, { employeeId, boxesHash: inForce.boxesHash });
     return { print: changed ? "w2_not_as_filed" : "ok", mark: "w2_not_as_filed" };
@@ -1378,7 +1397,7 @@ export async function filedEmployerCorrections(
   const out = new Map<number, EmployerCorrection>();
   for (const f of figures) {
     // PAY-317: they have the W-2 as filed; if that one is wrong, it takes a Form W-2c.
-    const verdict = f.inForce?.asFiled ? SETTLED : verdicts.get(f.employeeId);
+    const verdict = isSettled(f) ? SETTLED : verdicts.get(f.employeeId);
     const kind =
       verdict &&
       correctionKind(verdict, noEin, () => revision !== null && matchesFiled(taxYear, f, revision));

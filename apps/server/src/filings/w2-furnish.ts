@@ -66,6 +66,8 @@ import {
   freezeFigures,
   furnishingState,
   hashVersionFor,
+  filedMismatchOf,
+  isSettled,
   revisionsDisagree,
   heldCopy,
   isCorrected,
@@ -89,6 +91,8 @@ import {
   writeAsFiledEvent,
 } from "./w2-as-filed-link.js";
 import { W2AsFiledError } from "./w2-as-filed-policy.js";
+import { onlineCopyKept } from "./w2-copy-facts.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 import {
   assertFormPrints,
   frozenW2Input,
@@ -194,7 +198,8 @@ export async function currentFiguresWentOnline(
  * before the reconcile posts it.
  *
  * PAY-317: the packet of an employee who was given the W-2 as it was filed is
- * that copy again (reprintAsFiled), whatever their W-2 says now.
+ * that copy again (reprintAsFiled), whatever their W-2 says now. After the owner's
+ * own copies there is no packet.
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -211,6 +216,7 @@ export async function furnishAndRender(
     if (furnishing.formerEmployee) {
       await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
+    if (furnishing.method === "admin_print") await assertNoOwnCopy(tx, employeeId, year);
     const link =
       furnishing.method === "admin_print" ? await linkInForce(tx, employeeId, year) : null;
     if (link) {
@@ -244,6 +250,12 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/** PAY-317: the owner's own copies are on record, so the app gives out no other paper. */
+async function assertNoOwnCopy(tx: Tx, employeeId: number, year: number): Promise<void> {
+  const own = await ownCopiesOf(tx, [employeeId], year);
+  if (own.size > 0) throw new W2AsFiledError("w2_already_given");
 }
 
 /**
@@ -389,7 +401,8 @@ async function inForceInput(
  * service errors (not_found, W2BlockedError, …); FormNotAvailableError
  * (409 form_not_available) when the year has no bundled W-2 form — no
  * paper copy can have been printed (D8). PAY-317: refused, before their W-2 of
- * now is read, for an employee who was given the one that was filed.
+ * now is read, for an employee who was given the one that was filed, printed here
+ * or the owner's own copy.
  */
 export async function markFurnishedOnPaper(
   deps: Deps,
@@ -399,6 +412,7 @@ export async function markFurnishedOnPaper(
 ): Promise<{ corrected: boolean }> {
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
+    await assertNoOwnCopy(tx, employeeId, year);
     if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
     // R3-5: the company-local date, like every other January gate.
     if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
@@ -469,7 +483,8 @@ function isOnHold(f: W2Figures): boolean {
 
 /**
  * R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected").
- * PAY-317: nor is one given as it was filed: a difference that is left takes a Form W-2c.
+ * PAY-317: nor is one given as it was filed, printed here or the owner's own copy: a
+ * difference that is left takes a Form W-2c.
  */
 function viewOf(
   f: W2Figures,
@@ -479,7 +494,7 @@ function viewOf(
   appTz: string,
 ): FurnishingView {
   const blocked = isOnHold(f);
-  const settled = f.inForce?.asFiled !== undefined;
+  const settled = isSettled(f);
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
@@ -586,13 +601,36 @@ function settles(notice: W2Notice, failed: W2Notice): boolean {
  * that failure (by the time of the record: a paper copy can carry an earlier day).
  * PAY-303: also once a notice of the year that was written later was sent; the
  * last attempt says nothing here, because a failed one can be tried again after
- * that. Names only: no address, no amounts. Sorted by name.
+ * that. PAY-317: not those who were given the owner's own copies, whenever that was.
+ * Names only: no address, no amounts. Sorted by name.
  */
 export async function undeliveredW2Notices(
   db: Pick<Db, "select">,
   year: number,
   appTz: string,
-): Promise<{ employeeId: number; legalName: string; failedOn: string }[]> {
+): Promise<UndeliveredNotice[]> {
+  const failed = await failedW2Notices(db, year, appTz);
+  const own = await ownCopiesOf(
+    db,
+    failed.map((n) => n.employeeId),
+    year,
+  );
+  return failed.filter((n) => !own.has(n.employeeId));
+}
+
+export interface UndeliveredNotice {
+  employeeId: number;
+  legalName: string;
+  /** ISO date of the failed attempt, by the company's calendar. */
+  failedOn: string;
+}
+
+/** undeliveredW2Notices, also for those who were given the owner's own copies. */
+export async function failedW2Notices(
+  db: Pick<Db, "select">,
+  year: number,
+  appTz: string,
+): Promise<UndeliveredNotice[]> {
   const important = "IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your";
   const notices = await db
     .select({
@@ -637,7 +675,7 @@ export async function undeliveredW2Notices(
         inArray(w2Furnishings.method, ["paper_handed", "admin_print"]),
       ),
     );
-  const out: { employeeId: number; legalName: string; failedOn: string }[] = [];
+  const out: UndeliveredNotice[] = [];
   for (const [employeeId, f] of latest) {
     const answered = paper.some(
       (p) => p.employeeId === employeeId && p.recordedAt.getTime() > f.at.getTime(),
@@ -759,7 +797,8 @@ type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
  * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
  * once: "Mark as filed" doesn't take the employee lock, so a second reading
  * could see a filing that the first one didn't. PAY-317: a W-2 given as it was
- * filed is what they get, whatever their W-2 says now.
+ * filed is what they get, whatever their W-2 says now. The owner's own copies put
+ * nothing online: what went online stays while it is the filed W-2.
  */
 async function onlineChoice(
   db: Pick<Db, "select">,
@@ -767,6 +806,7 @@ async function onlineChoice(
   figures: ReadableW2Figures,
 ): Promise<"now" | "refused" | KeptCopy> {
   const { inForce } = figures;
+  if (figures.ownCopy) return onlineAsFiled(db, year, figures);
   if (inForce?.asFiled) {
     return { boxesHash: inForce.boxesHash, corrected: inForce.asFiled.corrected };
   }
@@ -775,6 +815,19 @@ async function onlineChoice(
   const untilCorrected = await copyUntilCorrected(db, figures.employeeId, year, figures);
   if (untilCorrected) return untilCorrected;
   return online === "now" ? online : { boxesHash: online.boxesHash, corrected: online.corrected };
+}
+
+/** The last W-2 that went online for them, while it matches the filing. */
+async function onlineAsFiled(
+  db: Pick<Db, "select">,
+  year: number,
+  figures: ReadableW2Figures,
+): Promise<"refused" | KeptCopy> {
+  const kept = await onlineCopyKept(db, year, figures.employeeId);
+  if (kept === null) return "refused";
+  const inForce = { boxesHash: kept.boxesHash };
+  const mismatch = await filedMismatchOf(db, year, { ...figures, inForce });
+  return mismatch === null ? kept : "refused";
 }
 
 /**
@@ -987,14 +1040,14 @@ async function postCorrectionOnline(
   return true;
 }
 
-/** The filing settles it: given as filed, or no correction for box c is owed after it. */
+/** The filing settles it: given as filed (isSettled), or no correction for box c is owed after it. */
 async function nothingOwed(
   tx: Tx,
   taxYear: number,
   figures: ReadableW2Figures,
   rows: readonly FurnishingRow[],
 ): Promise<boolean> {
-  if (figures.inForce?.asFiled) return true;
+  if (isSettled(figures)) return true;
   if (!(await w2w3Filed(tx, taxYear))) return false;
   return (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed";
 }

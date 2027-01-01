@@ -27,6 +27,9 @@
  * w2_not_available (checked under the employee lock). The consent routes
  * stay refused (403 w2_access_only): a consent would post a paper year
  * online.
+ *
+ * PAY-317: the list also says for which years the owner recorded that they gave
+ * the employee a paper W-2 of their own, and the day; never stored in a cache.
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -74,10 +77,11 @@ import {
   VersionNotAvailableError,
   VersionUnreadableError,
 } from "../filings/w2-versions.js";
+import { ownCopyYears } from "../filings/w2-own-copies.js";
 import { companyName } from "../notify/outbox.js";
 import { electronicW2AccessThrough } from "@payroll/shared";
 import { localDate } from "../payroll/run-dates.js";
-import { PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
+import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 
 interface Deps {
   db: Db;
@@ -206,6 +210,7 @@ async function formerW2List(deps: { db: Db; config: AppConfig }, userId: string,
   return {
     w2s,
     upcomingYear: null,
+    ownCopyGiven: employee ? await ownCopyYears(db, employee.id) : [],
     former: {
       companyName: await companyName(db),
       contact: (await readW2Contact(db)).contact,
@@ -245,11 +250,11 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
 
   /** The employee's W-2 list (PAY-11 … PAY-208). */
   async function activeW2List(userId: string) {
+    const employee = await myEmployee(db, userId);
     // PAY-208: the January gate reads the company-local date (config.appTz).
     const years = await listMyW2Years(db, userId, gateToday());
     // PAY-208 (2.2b, OD5): the consent prompt shows before January.
     const upcomingYear = await myUpcomingW2Year(db, userId, gateToday());
-    const employee = years.length > 0 ? await myEmployee(db, userId) : null;
     const w2s = [];
     for (const year of years) {
       // PAY-162 (D2): a bare ready flag — never why a W-2 is not ready.
@@ -270,13 +275,14 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
         ...(await onlineFacts(employee?.id ?? null, year)),
       });
     }
-    return { w2s, upcomingYear };
+    const ownCopyGiven = employee ? await ownCopyYears(db, employee.id) : [];
+    return { w2s, upcomingYear, ownCopyGiven };
   }
 
   // PAY-217: a former employee gets their online years + the W-2 contact.
   app.get(
     "/api/my/w2",
-    { preHandler: guards.requireAuth, config: { formerEmployeeW2: true } },
+    { preHandler: guards.requireAuth, onSend: noStore, config: { formerEmployeeW2: true } },
     async (req) => {
       const userId = req.authUser!.id;
       if (req.access?.kind === "w2_only") return formerW2List({ db, config }, userId, today());
