@@ -6,6 +6,92 @@ All notable changes to this project will be documented here. Format follows
 
 ## [Unreleased]
 
+## [1.44.0] - 2027-01-02
+
+**After you upgrade:** upgrading changes no amounts. The W-2 changes listed below
+under Added and Changed are only for 2026 and later. If you've already marked
+your 2026 W-2s as filed, the app's next daily check can send emails that it
+didn't send before: one to employees whose W-2 online is different from the one
+you filed, with a corrected W-2 online, and one to you about W-2s it didn't send.
+The email to you about W-2s on hold can be new too: it covers more employees than
+before. If the W-2s you filed were wrong, contact support before you upgrade. If
+you haven't marked them as filed, only the email to you about W-2s on hold can be
+new.
+
+**Going back to an older version:** you can go back to 1.43.2 as long as you
+haven't done any of these for a 2026 or later W-2 in this version: printed it
+with "Print W-2 as filed", selected "Mark own copies as given", or saved
+"Recompute worksheet" after you marked the year as filed. If you have, contact
+support first. The older version doesn't know about these records. It could send
+an employee a second W-2, or give out one that's different from the one you
+filed. To go back further, read the same part under 1.43.0 too.
+
+### Added
+
+- **The app tells you whose W-2 it didn't send (PAY-316)** — this is for a year
+  you've marked as filed, and for employees whose Delivery shows electronic. If
+  an employee's W-2 in the app doesn't match the one you filed, or the app can't
+  tell, it doesn't send it. Now a note on the W-2/W-3 page names them and says
+  what to do. You also get an email, with reminders around the due date.
+- **Print a W-2 as you filed it (PAY-317)** — if an employee wasn't given their
+  W-2 and the one in the app is now different, select "Print W-2 as filed". You
+  first compare the details with your own copy of what you filed. Give or mail
+  the print, then select "Mark given on paper" and enter the date. The reminders
+  about that employee then stop. If the app can't print it, it tells you why.
+- **Record that you gave out your own copies (PAY-317)** — did you give an
+  employee your own copies of the W-2 you filed, not a print from the app? Where
+  the button shows, select "Mark own copies as given" and enter the date. The
+  reminders about that employee then stop. Made a mistake? Select "Take back
+  this record".
+- **A wrong W-2 online is corrected after you file (PAY-303)** — if an employee
+  got a W-2 online, you then fixed an amount, a state detail or your EIN, and you
+  marked the year as filed before the corrected W-2 went out, they used to keep
+  the wrong one. Now the app posts the W-2 you filed, marked CORRECTED, and
+  emails them. It does this once, usually by the next morning, and only while the
+  W-2 in the app still matches the one you filed. If it can't reach them online,
+  they need it on paper instead. If they no longer work for you, they need it on
+  paper too. The W-2/W-3 page tells you.
+
+### Changed
+
+- **No new W-2 that's different from the one you filed (PAY-317)** — once you've
+  marked the year as filed, the app no longer prints a W-2 with changed amounts
+  for an employee who was in your filing.
+- **"Recompute worksheet" can stop an employee's W-2 (PAY-303)** — if you save it
+  for a filed W-2/W-3 and it changes an employee's amounts, state boxes or EIN,
+  or removes them, the app gives out no new W-2 of that year for them. It can't
+  tell which W-2 Social Security (SSA) has. The window now warns you before you
+  save. If it has happened, contact support.
+- **The email about W-2s on hold covers more employees (PAY-316)** — it now also
+  counts employees whose Delivery shows electronic if their W-2 was only printed
+  or downloaded, but never sent by us or marked as given.
+
+### Fixed
+
+- **The app always uses light colors (PAY-195)** — on a device set to dark mode,
+  some parts of the app turned dark while the pages stayed light.
+- **"Today" on the W-2/W-3 page is your company's date (PAY-317)** — it follows
+  the time zone set for the app (`APP_TZ`). Before, it was the date on your
+  device. In "Mark as filed", the calendar now opens only when you select its
+  button, so you can type the filing date without it in the way.
+
+### Known limits
+
+- The app doesn't make Forms W-2c (corrected W-2s for a year you've already
+  filed). If a W-2 you filed was wrong, the employee usually needs one.
+- When the app compares a W-2 with the one you filed, it doesn't compare the
+  employee's name, address or Social Security number, or a state number that was
+  blank when you filed. Check those yourself.
+- While an employee's W-2 is on hold, or the app has none for them any more, they
+  usually can't download the one that was online before. If they ask for it and
+  you've marked the year as filed, give them your own copy of the W-2 you filed.
+  If you haven't marked it as filed, the app can't print that W-2 while it's on
+  hold. Fix the hold first, or contact support.
+- Use "Recompute worksheet" on a filed W-2/W-3 only to make the app's record match
+  what you really filed. Compare each employee's W-2 first, not only the totals.
+  If an employee's details would change, contact support before you save. Saving
+  the old details again doesn't undo it.
+
 ## [1.43.2] - 2026-12-30
 
 **After you upgrade:** there's nothing to do. Upgrading changes no amounts. This
