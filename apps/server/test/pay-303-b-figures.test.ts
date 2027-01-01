@@ -100,7 +100,7 @@ interface Expected {
 }
 /**
  * The run of the 13th posts the filed W-2, marked CORRECTED and with one notice;
- * the next one nothing. Returns the hash of every posting.
+ * the next two nothing. Returns the hash of every posting.
  */
 async function postsFiled(p: Person, id: number, o: Expected): Promise<string[]> {
   const { before, filed, lines = [], forms = 1 } = o;
@@ -110,7 +110,7 @@ async function postsFiled(p: Person, id: number, o: Expected): Promise<string[]>
   expect(await says(env, p)).toBe("to_post");
   const was = await record(env, p);
   const mailed = (await changedMails(env, p)).length;
-  for (const day of [13, 14]) {
+  for (const day of [13, 14, 15]) {
     await dailyRun(env, day);
     expect([day, (await record(env, p)).copies]).toEqual([day, [...was.copies, "portal_notice"]]);
     expect([day, (await changedMails(env, p)).length]).toEqual([day, mailed + 1]);
@@ -267,6 +267,25 @@ describe("PAY-303 B. the figures of the posting are the filed ones: state lines 
       [2, EIN_B],
     ] as const) {
       const shows = copyDLook(p, { runs: il, ein, numbers: { IL: digits(ein) } });
+      expect(await look(await versionCopyD(env, p, version))).toEqual(shows);
+    }
+  });
+});
+
+describe("PAY-303 B. a state number in another written form", () => {
+  it("Missouri, with hyphens online and without them in the filing: the filed form, once", async () => {
+    const [online, filed] = ["776-6554-4", "77665544"];
+    await typeNumber(env, online, "MO");
+    const mo = [pay("2026-03", st("MO"), 300_000, 20_000, 9_000)];
+    const six: Six = [300_000, 20_000, 300_000, 18_600, 300_000, 4_350];
+    const change: Change = () => typeNumber(env, filed, "MO");
+    const { p, id } = await gap(env, { runs: mo, change });
+    await postsFiled(p, id, { before: six, filed: six, lines: [["MO", 1, 1, 300_000, 9_000]] });
+    for (const [version, number] of [
+      [1, online],
+      [2, filed],
+    ] as const) {
+      const shows = copyDLook(p, { runs: mo, numbers: { MO: number } });
       expect(await look(await versionCopyD(env, p, version))).toEqual(shows);
     }
   });
