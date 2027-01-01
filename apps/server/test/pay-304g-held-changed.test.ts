@@ -222,23 +222,29 @@ describe("ruling 72: A was called wrong and N filed, then an amount changes", ()
     },
   );
 
-  it.each([
-    ["the W-3 is corrected with the new figures", true],
-    ["the amounts are again the ones as filed", false],
-  ])("then %s: no longer blocked, the ordinary case", async (_n, corrected) => {
+  it("then the W-3 is corrected with the new figures: still blocked, and nothing goes out (PAY-303)", async () => {
     const people = await wrongNameFiledRight();
     await amountsChange(people);
     for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
-    if (corrected) {
-      await correctW3();
-    } else {
-      for (const p of people) await voidJune(env, p);
-      behind = null;
-      await newBaseline(env);
+    await correctW3();
+    for (const p of people) {
+      expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
+      await refusedForNow(p);
     }
+    await jobsSendNothing(people);
+    expect(await prints(env, "download", people[0])).toBe("old A");
+  });
+
+  it("then the amounts are again the ones as filed: no longer blocked, the ordinary case", async () => {
+    const people = await wrongNameFiledRight();
+    await amountsChange(people);
+    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
+    for (const p of people) await voidJune(env, p);
+    behind = null;
+    await newBaseline(env);
     const [olga, pat] = people;
     expect([await row(olga), await row(pat)]).toEqual([OWED, OWED]);
-    expect(await prints(env, "download", olga)).toBe(corrected ? "old A" : "A");
+    expect(await prints(env, "download", olga)).toBe("A");
     await postedOnce(olga);
     expect(await prints(env, "download", olga)).toBe("N CORRECTED");
     await owedUntilGiven(pat);

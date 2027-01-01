@@ -66,6 +66,7 @@ import {
   freezeFigures,
   furnishingState,
   hashVersionFor,
+  revisionsDisagree,
   heldCopy,
   isCorrected,
   latestGivenCopies,
@@ -75,6 +76,7 @@ import {
   offChannelCutoff,
   offChannelCutoffs,
   ordinaryCopies,
+  packetCorrected,
   recordChanged,
   recordFurnishing,
   showsStateNumber,
@@ -193,7 +195,8 @@ export async function currentFiguresWentOnline(
  * before the reconcile posts it.
  *
  * PAY-317: the packet of an employee who was given the W-2 as it was filed is
- * that copy again (reprintAsFiled), whatever their W-2 says now.
+ * that copy again (reprintAsFiled), whatever their W-2 says now. PAY-303: a
+ * download that only the copies online decide comes before it too (keptOnline).
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -210,11 +213,13 @@ export async function furnishAndRender(
     if (furnishing.formerEmployee) {
       await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
-    const link =
-      furnishing.method === "admin_print" ? await linkInForce(tx, employeeId, year) : null;
-    if (link) {
-      return reprintAsFiled({ db: tx, config: deps.config }, link, furnishing.actorId);
-    }
+    const given = await packetAsGiven(
+      { db: tx, config: deps.config },
+      employeeId,
+      year,
+      furnishing,
+    );
+    if (given) return given;
     const { input, boxes } = await w2InputWithBoxes(
       { db: tx, config: deps.config },
       employeeId,
@@ -228,8 +233,8 @@ export async function furnishAndRender(
       await assertWentOnline(tx, employeeId, year, hash);
     }
     if (earlier) {
-      const given = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
-      return renderW2EmployeePacket(given, { corrected: earlier.corrected });
+      const kept = await keptInput({ db: tx, config: deps.config }, boxes, year, earlier);
+      return renderW2EmployeePacket(kept, { corrected: earlier.corrected });
     }
     const { corrected } = await furnishCurrent(tx, {
       employeeId,
@@ -243,6 +248,47 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/**
+ * The packet of a copy the employee has, whatever their W-2 says now: the W-2 as
+ * filed again, or online what keptOnline says. null: their W-2 of now decides.
+ */
+async function packetAsGiven(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  { method, actorId }: { method: "employee_download" | "admin_print"; actorId: string },
+): Promise<Buffer | null> {
+  if (method === "admin_print") {
+    const link = await linkInForce(deps.db, employeeId, year);
+    return link && reprintAsFiled(deps, link, actorId);
+  }
+  const online = await keptOnline(deps.db, employeeId, year);
+  return online === undefined ? null : renderOnline(deps, employeeId, year, online);
+}
+
+/** The download that keptOnline decides. It records nothing: the employee has this copy already. */
+async function renderOnline(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  copy: KeptCopy | "refused",
+): Promise<Buffer> {
+  assertW2Available(year, deps.config);
+  if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
+  if (copy === "refused") throw new W2BlockedError([]);
+  const input = await inForceInput(deps, employeeId, year, copy);
+  return renderW2EmployeePacket(input, { corrected: copy.corrected });
+}
+
+/** The January gate, by the company's calendar. */
+function assertW2Available(year: number, { appTz }: Pick<AppConfig, "appTz">): void {
+  if (isW2Available(year, localDate(new Date(), appTz))) return;
+  throw new FilingServiceError(
+    "invalid_transition",
+    `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
+  );
 }
 
 /**
@@ -399,13 +445,7 @@ export async function markFurnishedOnPaper(
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
     if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
-    // R3-5: the company-local date, like every other January gate.
-    if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
-      throw new FilingServiceError(
-        "invalid_transition",
-        `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
-      );
-    }
+    assertW2Available(year, deps.config);
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
     if (figures.inForce?.unverified) throw new W2BlockedError([]);
@@ -500,8 +540,9 @@ function viewOf(
 /**
  * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
  * corrected copy is made of it. When the EIN as filed isn't recorded, whoever
- * has a W-2 is sent to support for it, except somebody who is only in an earlier
- * revision of the filing: the EIN isn't their reason.
+ * has a W-2 is sent to support for it, except where the revisions of the filing
+ * don't agree on the W-2: the EIN isn't their reason. PAY-303: nor is a corrected
+ * copy owed to those when they may print the copy they have again.
  */
 async function differentFromFiled(
   db: Pick<Db, "select">,
@@ -514,10 +555,14 @@ async function differentFromFiled(
   if (filed === null) return new Set();
   const { einNotRecorded: isEinUnknown, revision } = filed;
   const isForEin = (id: number) =>
-    isEinUnknown && !revision.onlyEarlier.has(id) && isDelivered(rows.get(id) ?? []);
+    isEinUnknown && !revisionsDisagree(revision, id) && isDelivered(rows.get(id) ?? []);
   const copies = await ordinaryCopies(db, year, figures, rows, corrections);
-  const ids = figures.map((f) => f.employeeId);
-  return new Set(ids.filter((id) => copies.get(id)?.print === "w2_not_as_filed" && !isForEin(id)));
+  const isDifferent = (id: number) => {
+    const print = copies.get(id)?.print;
+    if (print === "ok") return revisionsDisagree(revision, id);
+    return print === "w2_not_as_filed" && !isForEin(id);
+  };
+  return new Set(figures.map((f) => f.employeeId).filter(isDifferent));
 }
 
 /** R8: furnishing fields for every W-2 of the year, by employee. */
@@ -554,13 +599,33 @@ export async function furnishingViews(
   );
 }
 
+interface W2Notice {
+  employeeId: number;
+  status: string;
+  createdAt: Date | null;
+}
+
+/** `notice` was sent and was written after `failed`, to the same employee. */
+function settles(notice: W2Notice, failed: W2Notice): boolean {
+  return (
+    notice.status === "sent" &&
+    notice.employeeId === failed.employeeId &&
+    notice.createdAt !== null &&
+    failed.createdAt !== null &&
+    notice.createdAt.getTime() > failed.createdAt.getTime()
+  );
+}
+
 /**
  * PAY-208 (26 CFR 31.6051-1(j)(5)(ii)): employees whose CONSENTED notice for
  * `year` (the w2_available legal notice or a corrected w2_changed notice —
  * both carry the IMPORTANT subject) ended 'failed' in the outbox, with the
  * company-local date of the failed attempt (N4). An employee drops off once
  * a paper_handed or admin_print furnishing of the year is recorded AFTER
- * that failure (by the time of the record: a paper copy can carry an earlier day). Names only: no address, no amounts. Sorted by name.
+ * that failure (by the time of the record: a paper copy can carry an earlier day).
+ * PAY-303: also once a notice of the year that was written later was sent; the
+ * last attempt says nothing here, because a failed one can be tried again after
+ * that. Names only: no address, no amounts. Sorted by name.
  */
 export async function undeliveredW2Notices(
   db: Pick<Db, "select">,
@@ -568,18 +633,19 @@ export async function undeliveredW2Notices(
   appTz: string,
 ): Promise<{ employeeId: number; legalName: string; failedOn: string }[]> {
   const important = "IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your";
-  const failures = await db
+  const notices = await db
     .select({
       employeeId: employees.id,
       legalName: employees.legalName,
       lastAttemptAt: emailOutbox.lastAttemptAt,
       createdAt: emailOutbox.createdAt,
+      status: emailOutbox.status,
     })
     .from(emailOutbox)
     .innerJoin(employees, eq(employees.userId, emailOutbox.userId))
     .where(
       and(
-        eq(emailOutbox.status, "failed"),
+        inArray(emailOutbox.status, ["failed", "sent"]),
         inArray(emailOutbox.eventType, [EVENT_TYPE.w2Available, EVENT_TYPE.w2Changed]),
         or(
           like(emailOutbox.subject, `${important} ${year} W-2 from %`),
@@ -587,6 +653,9 @@ export async function undeliveredW2Notices(
         ),
       ),
     );
+  const failures = notices.filter(
+    (n) => n.status === "failed" && !notices.some((later) => settles(later, n)),
+  );
   if (failures.length === 0) return [];
   const latest = new Map<number, { legalName: string; at: Date }>();
   for (const f of failures) {
@@ -711,25 +780,63 @@ async function onlineCopy(
   employeeId: number,
   year: number,
 ): Promise<KeptCopy | null> {
+  const kept = await keptOnline(db, employeeId, year);
+  if (kept) return kept === "refused" ? null : kept;
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);
   if (choice === "refused") return null;
   if (choice !== "now") return choice;
-  const boxesHash = copyHash(employeeId, year, figures);
-  const rows = countedRows(await furnishingRows(db, employeeId, year), figures);
-  return { boxesHash, corrected: isCorrected(rows, boxesHash, hashVersionFor(year)) };
+  const rows = await furnishingRows(db, employeeId, year);
+  return {
+    boxesHash: copyHash(employeeId, year, figures),
+    corrected: packetCorrected(rows, year, figures),
+  };
 }
 
 /** A given copy and whether it says CORRECTED. */
 type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
 
 /**
+ * The W-2 online of somebody whose W-2 of now doesn't matter: the newest one that
+ * was posted or downloaded, with its own mark, because what went online stays
+ * there (26 CFR 31.6051-1(j)(6)). "refused": nothing went online. undefined: their
+ * W-2 of now decides (onlineChoice), so this is asked before it is read.
+ */
+async function keptOnline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<KeptCopy | "refused" | undefined> {
+  if (!(await onlyKeptOnline(db, employeeId, year))) return undefined;
+  const rows = await furnishingRows(db, employeeId, year);
+  const copy = latestRow(rows.filter((r) => ONLINE_METHODS.has(r.method)));
+  return copy ? { boxesHash: copy.boxesHash, corrected: copy.corrected } : "refused";
+}
+
+/**
+ * PAY-303: the revisions of the filing don't agree on their W-2, so online they
+ * get no other one. Not once they were given the W-2 as it was filed (PAY-317):
+ * that is the one they get.
+ */
+async function onlyKeptOnline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<boolean> {
+  if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return false;
+  const filed = await filedYearOf(db, year);
+  if (filed === null || !revisionsDisagree(filed.revision, employeeId)) return false;
+  return (await linkInForce(db, employeeId, year)) === null;
+}
+
+/**
  * What the employee gets online: their W-2 of now, a given copy they keep
  * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
  * once: "Mark as filed" doesn't take the employee lock, so a second reading
  * could see a filing that the first one didn't. PAY-317: a W-2 given as it was
- * filed is what they get, whatever their W-2 says now.
+ * filed is what they get, whatever their W-2 says now. keptOnline comes before
+ * all of it.
  */
 async function onlineChoice(
   db: Pick<Db, "select">,
@@ -759,6 +866,9 @@ export async function myW2FormCount(
   year: number,
 ): Promise<number | null> {
   if (!hasTemplate(year, "fw2")) return null;
+  const kept = await keptOnline(db, employeeId, year);
+  if (kept === "refused") return null;
+  if (kept) return printableFormCount(db, employeeId, year, kept.boxesHash);
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);

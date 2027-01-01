@@ -71,7 +71,6 @@ beforeEach(async () => reset317(env));
 
 const GIVEN_OK = [200, { furnished: "paper", corrected: false }];
 const ENDED = [410, { error: "w2_print_ended" }];
-const RUNS_T = { runs: [MARCH, JUNE] };
 
 describe("C. repeats", () => {
   it.each(["one after the other", "at the same time"])(
@@ -141,14 +140,7 @@ describe('C. "Recompute worksheet"', () => {
 
     expect(said(await openLink(env, p, printId))).toEqual(ENDED);
     const print = { id: printId, on: "2027-01-15", earliest: "2027-01-15", corrected: false };
-    expect(await offered(env, p)).toEqual(
-      cannot(p, "w2_revisions_differ", {
-        now: "matches",
-        revision: 2,
-        print,
-        ordinary: true,
-      }),
-    );
+    expect(await offered(env, p)).toEqual(cannot(p, "w2_revisions_differ", { revision: 2, print }));
     await given(env, p, printId, "2027-01-15");
     const [event] = await events(env, GIVEN, p);
     expect(event?.after.revision, "the printed revision").toBe(1);
@@ -165,15 +157,14 @@ describe('C. "Recompute worksheet"', () => {
     expect(await got(env, p)).toEqual({ mails: [], rows: ["paper_handed"] });
   });
 
-  it("20. before any print: refused as filed; the ordinary print works, because the W-2 matches now", async () => {
+  it("20. before any print: refused as filed and as the ordinary print, and listed for support (PAY-303)", async () => {
     const p = await ann(env);
     const id = await filedThen(env, p);
     await recompute(env as never, id);
     await refusesBoth(env, p, { error: "w2_revisions_differ" }, ASK, 2);
-    expect(await offered(env, p)).toBeUndefined();
-    expect(await look(await PLACES["the ordinary print packet"](env, p))).toEqual(
-      packetLook(p, RUNS_T),
-    );
+    expect(await offered(env, p)).toEqual(cannot(p, "w2_revisions_differ", { revision: 2 }));
+    const packet = PLACES["the ordinary print packet"];
+    expect(errorOf(await nothing(env, () => packet(env, p)))).toEqual([409, "w2_not_as_filed"]);
   });
 
   /** Her figures are the filed ones again while the worksheet follows Bob's. */

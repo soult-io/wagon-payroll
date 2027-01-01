@@ -23,6 +23,7 @@ import {
   releasedSsaText,
   W2_CARD_HEADING,
   type W2Contact,
+  isAllForSupport,
   type W2NotSent,
   type W2NotSentBlock,
   w2cWhenNumberArrivesText,
@@ -1476,6 +1477,21 @@ function notSentBlockText({ heading, why, steps }: W2NotSentBlock): string {
   );
 }
 
+/** The subject up to the due date. */
+function notSentSubject({
+  employees,
+  year,
+  reminder,
+}: Pick<W2NotSent, "employees" | "year"> & { reminder: boolean }): string {
+  const n = employees.length;
+  if (isAllForSupport(employees)) {
+    const about = n === 1 ? `1 employee's ${year} W-2` : `${n} employees' ${year} W-2s`;
+    return `${reminder ? "Reminder: contact" : "Contact"} support about ${about}`;
+  }
+  const whose = n === 1 ? `1 employee their ${year} W-2` : `${n} employees their ${year} W-2s`;
+  return `${reminder ? "Reminder: give" : "Give"} ${whose}`;
+}
+
 /**
  * Admin: who didn't get their W-2 because it doesn't match the filing, and what
  * to do by the due date. The sentences are those of the W-2/W-3 page. Names,
@@ -1491,9 +1507,7 @@ export function w2NotSent(
   },
 ): RenderedEmail {
   const { year, daysLeft } = data;
-  const n = data.employees.length;
   const { before, blocks, after } = w2NotSentEmail({ ...data, phase: duePhase(daysLeft) });
-  const whose = n === 1 ? `1 employee their ${year} W-2` : `${n} employees their ${year} W-2s`;
   const url = w2FilingUrl(ctx, year);
   const open = `and select the W-2/W-3 row for ${year}.`;
   const html = [
@@ -1508,8 +1522,7 @@ export function w2NotSent(
     ...after,
     `Open Tax filings ${open} ${url}`,
   ].join("\n\n");
-  const give = data.reminder ? "Reminder: give" : "Give";
-  return email(ctx, `${give} ${whose}, ${dueIn(daysLeft)}`, html, text);
+  return email(ctx, `${notSentSubject(data)}, ${dueIn(daysLeft)}`, html, text);
 }
 
 // ---------------------------------------------------------------------------

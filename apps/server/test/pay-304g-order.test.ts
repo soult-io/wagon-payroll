@@ -342,7 +342,7 @@ describe("ruling 83: A was filed; then in this order", () => {
   );
 
   it.each(WAYS.map((way) => [way.who, way] as const))(
-    "guard: %s, and the W-3 has the new figures: no flag, and it can be printed and marked as given",
+    "%s, and the W-3 has the new figures: the flags stay, and nothing is printed or marked (PAY-303)",
     async (_w, way) => {
       const p = (await haveA())[way.i];
       await file();
@@ -355,9 +355,8 @@ describe("ruling 83: A was filed; then in this order", () => {
       await daily(env);
       await daily(env);
       expect(await record(p)).toEqual(before);
-      expect(await flags(p)).toEqual([p.name, "absent", "absent"]);
-      expect(await prints(env, "packet", p)).toBe("A CORRECTED");
-      expect((await mark(p)).statusCode).toBe(200);
+      expect(await flags(p)).toEqual([p.name, true, true]);
+      await refused(p);
     },
   );
 });

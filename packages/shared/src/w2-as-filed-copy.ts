@@ -32,7 +32,7 @@ function reasonOf(code: AsFiledRefusal | "form_not_available", c: RefusalContext
     case "w2_filed_unreadable":
       return `We can't read our record of the W-2 you filed for ${name}. This is a problem in the app, not something you entered.`;
     case "w2_revisions_differ":
-      return `Our record of the W-2 you filed for ${name} was changed later, and the details are different. One of the two records may be wrong, or you filed a Form W-2c (a corrected W-2). We can't tell which.`;
+      return `Our record of the W-2 you filed for ${name} was changed later, and the details are different. One of our records may be wrong or may leave them out, or you filed a Form W-2c (a corrected W-2). We can't tell which.`;
     case "w2_changed_after_filing":
       return `${name} got a different W-2 from this app after you filed.`;
     case "w2_employer_not_known":

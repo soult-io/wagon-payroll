@@ -8,6 +8,7 @@
 import {
   type AsFiledEntry,
   asFiledRefusalLine,
+  asFiledRefusalText,
   daysUntil,
   type DuePhase,
   duePhase,
@@ -129,7 +130,7 @@ export const reissuedText = (name: string): string =>
   `Did ${name} lose the copy you gave them? Write REISSUED STATEMENT on the new copies B, C and 2 before you hand them over.`;
 
 const RECORD_CHANGED =
-  "Our record of the filing changed after you gave them this W-2. One of our two records may be wrong, or you filed a Form W-2c (a corrected W-2) for them. Don't give them another W-2 from this app. Contact support.";
+  "Our record of the filing changed after you gave them this W-2. One of our records may be wrong, or you filed a Form W-2c (a corrected W-2) for them. Don't give them another W-2 from this app. Contact support.";
 const NOT_WHAT_THEY_HAVE =
   "The W-2 here is different from the one you filed and gave them. If the name, SSN, EIN, a state number, an amount, or a code or checkbox on what you filed was wrong, they need a Form W-2c (a corrected W-2), which this app doesn't make.";
 
@@ -149,6 +150,13 @@ export function givenAsFiledCopy(e: GivenAsFiledEntry): GivenCopy {
   };
 }
 
+/** The last day, ISO, of the 30 after our email failed. */
+function lastDayAfter(failedOn: string): string {
+  const d = new Date(`${failedOn.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 30);
+  return d.toISOString().slice(0, 10);
+}
+
 /**
  * By when to act: the W-2's due date, or 30 days after our email failed if that
  * is earlier. Once those 30 days are over, only "as soon as you can".
@@ -158,12 +166,7 @@ function bouncedBy(
   failedOn: readonly (string | undefined)[],
   today: string,
 ): string {
-  const days = failedOn.flatMap((on) => {
-    if (on === undefined) return [];
-    const d = new Date(`${on.slice(0, 10)}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + 30);
-    return [d.toISOString().slice(0, 10)];
-  });
+  const days = failedOn.flatMap((on) => (on === undefined ? [] : [lastDayAfter(on)]));
   const by = [dueDate, ...days].reduce((a, b) => (b < a ? b : a));
   const isOver = days.some((day) => day < today);
   return {
@@ -218,9 +221,34 @@ export function isRecordChanged(e: GivenDiffersEntry | AsFiledEntry): boolean {
   return e.recordChanged === true;
 }
 
-/** The text for isRecordChanged: the reason and the next step, everywhere. */
-export const recordChangedText = (name: string, year: number): string =>
-  asFiledRefusalLine("w2_revisions_differ", { name, year });
+const NO_NEW_W2 = "Don't give them a new W-2 from this app.";
+const recordChangedReason = (name: string, year: number): string =>
+  asFiledRefusalText("w2_revisions_differ", { name, year }).reason;
+
+/** isRecordChanged, for somebody who was given a W-2: the reason and the next step. */
+const givenRecordChangedText = (name: string, year: number): string =>
+  `${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support.`;
+
+/** The text for isRecordChanged; an entry with a name is about somebody who was given nothing. */
+export const recordChangedText = (
+  e: GivenDiffersEntry | AsFiledEntry,
+  name: string,
+  year: number,
+): string =>
+  "legalName" in e
+    ? asFiledRefusalLine("w2_revisions_differ", { name, year })
+    : givenRecordChangedText(name, year);
+
+/** The same where the email about their W-2 failed. */
+function failedRecordChangedText(
+  notice: UndeliveredNotice,
+  { year, today }: { year: number; today: string },
+): string {
+  const { legalName: name, failedOn } = notice;
+  const limit =
+    lastDayAfter(failedOn) < today ? "" : ", and no later than 30 days after the email failed";
+  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${limit}.`;
+}
 
 /** They downloaded another W-2 after the filing, and no W-2 can be printed for them: support decides. */
 export const isChangedAfterFiling = (e: AsFiledEntry): boolean =>
@@ -241,7 +269,9 @@ export function givenDiffersCopy(
   return {
     employeeId: e.employeeId,
     legalName,
-    text: changed ? recordChangedText(legalName, due.year) : givenDiffersText(e, legalName, due),
+    text: changed
+      ? givenRecordChangedText(legalName, due.year)
+      : givenDiffersText(e, legalName, due),
     isAboutReprint: !changed,
     canReprint: !changed && e.has === "filed" && e.canReprint && !e.bounced,
     reissued: row.furnished === "paper",
@@ -334,7 +364,7 @@ export function undeliveredTexts(
     ...(refused.length === 0
       ? []
       : [cantPrintUndelivered(refused, { year, by: bouncedBy(dueDate, failedOn, today) })]),
-    ...forSupport.map((u) => recordChangedText(u.legalName, year)),
+    ...forSupport.map((u) => failedRecordChangedText(u, { year, today })),
   ];
 }
 

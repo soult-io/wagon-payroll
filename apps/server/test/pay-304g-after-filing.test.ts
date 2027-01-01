@@ -241,27 +241,30 @@ describe.each(CASES)("ruling 79: %s", (_c, { asFiled, steps }) => {
     },
   );
 
-  it("the W-3 is then corrected with the new figures: no longer blocked", async () => {
+  it("the W-3 is then corrected with the new figures: still blocked (PAY-303)", async () => {
     const people = await haveA();
     await steps();
     await amountsChange(people);
     for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
     await correctW3();
-    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, AMOUNT]);
+    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
   });
 
-  it("guard: once the W-3 has the new figures: no flag about the name or address, and the changed amount has the rule it always had", async () => {
+  it("once the W-3 has the new figures: no print, no mark, nothing sent, and the download shows the W-2 they hold (PAY-303)", async () => {
     const people = await haveA();
-    const [olga, pia] = people;
+    const [olga] = people;
     await steps();
     await amountsChange(people);
     await correctW3();
+    const before = [await record(people[0]), await record(people[1])];
     await daily(env);
     await daily(env);
-    for (const p of people) expect([p.name, await row(p)]).toEqual([p.name, AMOUNT]);
-    expect(await prints(env, "download", olga)).toBe(`${asFiled} CORRECTED`);
-    expect(await hand(env, pia)).toBe(`${asFiled} CORRECTED`);
-    expect(await row(pia)).toEqual({ ...AMOUNT, owed: false });
+    expect([await record(people[0]), await record(people[1])]).toEqual(before);
+    for (const p of people) {
+      expect([p.name, await row(p)]).toEqual([p.name, BLOCKED]);
+      await refused(p);
+    }
+    expect(await prints(env, "download", olga)).toBe("old A");
   });
 
   it("guard: no amount changes: nothing owed, no flag, and A stands (ruling 43)", async () => {

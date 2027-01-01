@@ -22,8 +22,6 @@ import {
   identityChangedSince,
 } from "./w2-copy-facts.js";
 import {
-  copyHash,
-  countedRows,
   type EmployerCorrection,
   type FiledYear,
   filedEmployerCorrections,
@@ -31,13 +29,12 @@ import {
   filedYearOf,
   type FurnishingRow,
   furnishingRowsByEmployee,
-  hashVersionFor,
-  isCorrected,
   isDelivered,
   isInHand,
   latestRow,
   type OrdinaryCopy,
   ordinaryCopies,
+  packetCorrected,
   withFiledFigures,
 } from "./w2-furnish-core.js";
 
@@ -86,7 +83,7 @@ async function givenDiffersOf(
 ): Promise<GivenDiffersEntry[]> {
   const filed = year < W2_CONSENT_GATE_FROM_TAX_YEAR ? null : await filedYearOf(db, year);
   if (filed === null) return [];
-  const changed = await givenAndOnlyEarlier(db, filed);
+  const changed = await givenWhereRevisionsDisagree(db, filed);
   const differing = await whoDiffers(db, filed, figures, rows, corrections);
   const ids = [...new Set([...differing, ...changed.keys()])];
   if (ids.length === 0) return [];
@@ -117,11 +114,15 @@ async function givenDiffersOf(
 }
 
 /**
- * PAY-317 (ruling F10): given a W-2, not one printed as filed, and only in an
- * earlier revision of the filing; with their copies. Whatever their W-2 is now.
+ * PAY-317, PAY-303: given a W-2, not one printed as filed, and the revisions of
+ * the filing don't agree on it (revisionsDisagree); with their copies. Whatever
+ * their W-2 is now.
  */
-async function givenAndOnlyEarlier(db: ReadDb, { taxYear, revision }: FiledYear): Promise<Rows> {
-  const ids = [...revision.onlyEarlier];
+async function givenWhereRevisionsDisagree(
+  db: ReadDb,
+  { taxYear, revision }: FiledYear,
+): Promise<Rows> {
+  const ids = [...revision.onlyEarlier, ...revision.conflicting];
   if (ids.length === 0) return new Map();
   const rows = await furnishingRowsByEmployee(db, ids, taxYear);
   const asFiled = await linksInForceOf(db, ids, taxYear);
@@ -202,7 +203,5 @@ function isSameReprint(
 ): boolean {
   const held = latestRow(rows.filter(isInHand));
   if (held === null || copy?.print !== "ok" || !copy.isHeld) return false;
-  const hash = copyHash(f.employeeId, ctx.year, f);
-  const corrected = isCorrected(countedRows(rows, f), hash, hashVersionFor(ctx.year));
-  return corrected === held.corrected && !identityChangedSince(ctx, held);
+  return packetCorrected(rows, ctx.year, f) === held.corrected && !identityChangedSince(ctx, held);
 }
