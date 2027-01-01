@@ -13,7 +13,7 @@ import type { OwnCopyAction } from "../lib/w2-own-copy-rows";
 const props = defineProps<{
   action: OwnCopyAction;
   place: AsFiledPlace;
-  /** The text above that says why support comes first. */
+  /** The text above about the other W-2 they got. */
   reasonId?: string | undefined;
 }>();
 const emit = defineEmits<{ open: [request: AsFiledRequest] }>();

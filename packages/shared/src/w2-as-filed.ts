@@ -166,6 +166,8 @@ export type HeldW2 = "filed" | "different_before" | "unknown";
 /** An employee who was given a W-2, and whose W-2 of now differs from the filing, or who is no longer in it. */
 export interface GivenDiffersEntry {
   employeeId: number;
+  /** Only with recordChanged, for somebody who has no W-2 here now: no row in the list gives their name. */
+  legalName?: string;
   /** null: nothing on record reached them. */
   has: HeldW2 | null;
   /** The email about the last posting failed, and no paper copy was recorded after it. */

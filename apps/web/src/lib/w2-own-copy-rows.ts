@@ -81,6 +81,10 @@ export function ownCopyAction(
 export const saysCorrected = (e: GivenDiffersEntry | undefined): boolean =>
   e?.has === "different_before" && e.recordChanged !== true && e.changedAfter !== true;
 
+/** They got another W-2 after the filing, and the text that says so is part of what the button is about. */
+export const isAfterAnother = ({ entry }: OwnCopyAction): boolean =>
+  entry.support === "w2_changed_after_filing";
+
 // ------------------------------------------------------------------ not in the W-2 list
 
 /** An employee without a row whom neither the note nor the message about failed emails names. */
@@ -118,6 +122,16 @@ export function personWithoutRow(
     own: { ...own, lines: own.lines.slice(-1) },
     text: `Give ${name} copies B, C and 2 of the W-2 you filed, and write CORRECTED on them first. ${doThis(phase, dueDate)} If you don't have them, contact support.`,
   };
+}
+
+/** Somebody who was given a W-2 and whose record changed; []: another entry, or one with a row. */
+export function personWithChangedRecord(
+  { employeeId, legalName, recordChanged }: GivenDiffersEntry,
+  year: number,
+): NotInListPerson[] {
+  if (!recordChanged || legalName === undefined) return [];
+  const text = givenRecordChangedText(legalName, year);
+  return [{ employeeId, legalName, actions: undefined, own: undefined, text }];
 }
 
 const hasOlderCopy = ({ actions, own }: NotInListPerson): boolean =>

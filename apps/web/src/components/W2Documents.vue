@@ -19,7 +19,7 @@ import {
 } from "../lib/w2-as-filed-rows";
 import { onlyCopyHeld } from "../lib/w2-issues";
 import { ONLY_TO_COMPARE } from "../lib/w2-not-sent-rows";
-import type { OwnCopyAction, OwnCopyRecord } from "../lib/w2-own-copy-rows";
+import { isAfterAnother, type OwnCopyAction, type OwnCopyRecord } from "../lib/w2-own-copy-rows";
 import W2AsFiledActions from "./W2AsFiledActions.vue";
 import W2GivenCopy from "./W2GivenCopy.vue";
 import W2NotSentDocuments from "./W2NotSentDocuments.vue";
@@ -137,7 +137,7 @@ const printHelpIds = computed(
       class="own-copy-place"
       :action="ownCopy"
       :place="place"
-      :reason-id="given?.checkFirst ? givenTextId : undefined"
+      :reason-id="given?.text && isAfterAnother(ownCopy) ? givenTextId : undefined"
       @open="(request) => emit('open', request)"
     />
     <W2OwnCopyRecord v-if="ownRecord" :record="ownRecord" :place="place" part="text" />

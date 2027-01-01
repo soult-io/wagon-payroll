@@ -216,7 +216,7 @@ function givenDiffersText(
  * the W-2 here can't be printed for them: only support can say what is right.
  */
 export function isRecordChanged(e: GivenDiffersEntry | AsFiledEntry): boolean {
-  if ("legalName" in e) return e.reason === "w2_revisions_differ" && e.ordinary !== true;
+  if (!("has" in e)) return e.reason === "w2_revisions_differ" && e.ordinary !== true;
   return e.recordChanged === true;
 }
 
@@ -228,15 +228,15 @@ const recordChangedReason = (name: string, year: number): string =>
 export const givenRecordChangedText = (name: string, year: number): string =>
   `${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support.`;
 
-/** The text for isRecordChanged; an entry with a name is about somebody who was given nothing. */
+/** The text for isRecordChanged; an entry without `has` is about somebody who was given nothing. */
 export const recordChangedText = (
   e: GivenDiffersEntry | AsFiledEntry,
   name: string,
   year: number,
 ): string =>
-  "legalName" in e
-    ? asFiledRefusalLine("w2_revisions_differ", { name, year })
-    : givenRecordChangedText(name, year);
+  "has" in e
+    ? givenRecordChangedText(name, year)
+    : asFiledRefusalLine("w2_revisions_differ", { name, year });
 
 /** For support, where the email about their W-2 failed. `why`: the reason, and what not to do. */
 function failedSupportText(

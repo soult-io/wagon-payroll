@@ -20,6 +20,7 @@ import {
   type OwnCopyAction,
   ownCopyAction,
   ownCopyRecord,
+  personWithChangedRecord,
   personWithoutRow,
   recordUndeliveredText,
   saysCorrected,
@@ -105,19 +106,27 @@ export function useOwnCopies(page: PageState) {
     ),
   );
 
-  /** Without a row, and named nowhere else at the top. */
+  /** Without a row, and named nowhere else at the top; the first that says something about them counts. */
   const notInList = computed(() => {
+    const given = (page.lists.value.givenDiffers ?? []).flatMap((e) =>
+      personWithChangedRecord(e, page.due.value.year),
+    );
+    const everybody: NotInListPerson[] = [
+      ...[...page.actions.value.values()].map((actions) => ({
+        employeeId: actions.entry.employeeId,
+        legalName: actions.entry.legalName,
+        actions,
+        own: own.value.get(actions.entry.employeeId),
+        text: null,
+      })),
+      ...[...own.value.values()].map((button) => personWithoutRow(button, page.due.value)),
+      ...given,
+    ];
     const people = new Map<number, NotInListPerson>();
-    for (const [employeeId, actions] of page.actions.value) {
-      if (isElsewhere(employeeId)) continue;
-      const { legalName } = actions.entry;
-      const button = own.value.get(employeeId);
-      people.set(employeeId, { employeeId, legalName, actions, own: button, text: null });
-    }
-    for (const [employeeId, button] of own.value) {
-      if (isElsewhere(employeeId) || undeliveredIds.value.has(employeeId)) continue;
-      if (people.has(employeeId)) continue;
-      people.set(employeeId, personWithoutRow(button, page.due.value));
+    for (const person of everybody) {
+      const id = person.employeeId;
+      const isThere = people.has(id) || isElsewhere(id) || undeliveredIds.value.has(id);
+      if (!isThere) people.set(id, person);
     }
     return [...people.values()].sort(byNameThenId);
   });

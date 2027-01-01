@@ -6,7 +6,7 @@
 import type { AsFiledRequest } from "../composables/useAsFiledW2s";
 import { useDates } from "../composables/useDates";
 import { type AsFiledActions, printedAsFiledText, w2Label } from "../lib/w2-as-filed-rows";
-import type { OwnCopyAction } from "../lib/w2-own-copy-rows";
+import { isAfterAnother, type OwnCopyAction } from "../lib/w2-own-copy-rows";
 import W2AsFiledActions from "./W2AsFiledActions.vue";
 import W2OwnCopyAction from "./W2OwnCopyAction.vue";
 
@@ -37,7 +37,7 @@ const { date } = useDates();
       v-if="own"
       :action="own"
       place="top"
-      :reason-id="text ? `w2-top-text-${employeeId}` : undefined"
+      :reason-id="text && isAfterAnother(own) ? `w2-top-text-${employeeId}` : undefined"
       @open="(request) => emit('open', request)"
     />
   </div>

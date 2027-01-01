@@ -4,7 +4,7 @@
  * possible days. A typed date is never dropped for that: `problem` says what is
  * wrong with it.
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import DatePicker from "primevue/datepicker";
 import { useDates } from "../composables/useDates";
 import { DATE_HELP, DATE_LABEL, dateFormatHelp } from "../lib/w2-as-filed-given";
@@ -22,6 +22,21 @@ const handedOn = defineModel<Date | null>({ required: true });
 const { companyToday, fromIso } = useDates();
 
 const calendarOpen = ref(false);
+const root = ref<HTMLElement | null>(null);
+
+/** Escape closes the calendar first, wherever the focus is, and not the window behind it too. */
+function closeCalendar(event: KeyboardEvent): void {
+  if (event.code !== "Escape") return;
+  event.stopPropagation();
+  root.value?.querySelector<HTMLElement>(".p-datepicker-dropdown")?.click();
+  document.getElementById("given-date")?.focus();
+}
+watch(calendarOpen, (isOpen, _, onCleanup) => {
+  if (!isOpen) return;
+  document.addEventListener("keydown", closeCalendar, true);
+  onCleanup(() => document.removeEventListener("keydown", closeCalendar, true));
+});
+
 const range = computed(() =>
   calendarOpen.value
     ? {
@@ -38,7 +53,7 @@ const input = computed(() => ({
 </script>
 
 <template>
-  <div class="date">
+  <div ref="root" class="date">
     <label for="given-date">{{ DATE_LABEL }}</label>
     <DatePicker
       v-model="handedOn"
@@ -71,10 +86,5 @@ const input = computed(() => ({
 .problem {
   color: var(--p-red-700);
   font-weight: 600;
-}
-@media (prefers-color-scheme: dark) {
-  .problem {
-    color: var(--p-red-300);
-  }
 }
 </style>

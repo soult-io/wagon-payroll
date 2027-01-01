@@ -2,7 +2,8 @@
  * PAY-317: what the W-2/W-3 page says about employees who were given a W-2: whose
  * W-2 of now differs from the filing, which one they have, and whether the
  * ordinary print and "given on paper" are open. It only reads, and returns ids
- * and codes: never a name, amount, SSN, EIN or hash.
+ * and codes, and the name of somebody who has no W-2 now: never an amount, SSN, EIN
+ * or hash.
  */
 
 import { and, eq, inArray } from "drizzle-orm";
@@ -72,11 +73,32 @@ export async function givenW2View(
   const corrections = await filedEmployerCorrections(db, year, printable, rows);
   const copies = await ordinaryCopies(db, year, printable, rows, corrections);
   const hasForm = hasTemplate(year, "fw2");
+  const givenDiffers = await givenDiffersOf(db, year, printable, rows, corrections, copies);
   return {
-    givenDiffers: await givenDiffersOf(db, year, printable, rows, corrections, copies),
+    givenDiffers: await withNames(db, givenDiffers, new Set(figures.map((f) => f.employeeId))),
     canPrint: (id) => hasForm && copies.get(id)?.print === "ok",
     canMarkPaper: (id) => hasForm && copies.get(id)?.mark === "ok",
   };
+}
+
+/** The record of the filing changed for them, and they have no W-2 now: no row of the list names them. */
+async function withNames(
+  db: ReadDb,
+  entries: readonly GivenDiffersEntry[],
+  withW2: ReadonlySet<number>,
+): Promise<GivenDiffersEntry[]> {
+  const isUnnamed = (e: GivenDiffersEntry) => e.recordChanged && !withW2.has(e.employeeId);
+  const ids = entries.filter(isUnnamed).map((e) => e.employeeId);
+  if (ids.length === 0) return [...entries];
+  const people = await db
+    .select({ id: employees.id, legalName: employees.legalName })
+    .from(employees)
+    .where(inArray(employees.id, ids));
+  const names = new Map(people.map((p) => [p.id, p.legalName]));
+  return entries.map((e) => {
+    const legalName = names.get(e.employeeId);
+    return legalName === undefined ? e : { ...e, legalName };
+  });
 }
 
 async function givenDiffersOf(

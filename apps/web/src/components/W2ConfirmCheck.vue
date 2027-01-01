@@ -58,9 +58,4 @@ const describedBy = computed(
   color: var(--p-red-700);
   font-weight: 600;
 }
-@media (prefers-color-scheme: dark) {
-  .problem {
-    color: var(--p-red-300);
-  }
-}
 </style>
