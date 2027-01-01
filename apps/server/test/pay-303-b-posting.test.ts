@@ -243,7 +243,7 @@ describe("PAY-303 B. only the state number was typed again", () => {
       [typed(AGAIN, "CA"), typed(CA_ID, "CA")],
     ],
     ["the same as the EIN posted, then those digits typed", IL, null, [typed(EIN_DIGITS, "IL")]],
-    // An earlier release stored the digits also where they are the EIN.
+    // The number is on file as digits, and they are those of the EIN.
     [
       "the same as the EIN posted, then those digits stored",
       IL,
@@ -524,7 +524,7 @@ describe("PAY-303 B. the business name was called wrong before the filing", () =
           await addRuns(env, q, [JUNE]);
         },
       });
-      // An earlier release can have recorded the filing without the number.
+      // The W-2 as filed is on record without a state number.
       const row = (await filedRows(env as never, id)).find((r) => r.employee_id === p.employeeId);
       const figures = {
         ...(row?.figures as Frozen),
