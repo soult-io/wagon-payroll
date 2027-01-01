@@ -125,7 +125,7 @@ async function stillSame(
   figures: readonly W2Figures[],
 ): Promise<Set<number>> {
   const rows = await yearFiledRows(db, [...given.keys()], filed.taxYear);
-  // As if the revision each was given were the one on file.
+  // As if the revision each was given were the only one on file.
   const asGiven = new Map(
     [...given.values()].flatMap(({ employeeId, revision }) => {
       const row = rows.find((r) => r.employeeId === employeeId && r.revision === revision);
@@ -136,7 +136,8 @@ async function stillSame(
   const readable = figures.flatMap((f) =>
     f.box1Cents === null || !given.has(f.employeeId) ? [] : [{ ...f, inForce: undefined }],
   );
-  const compared = { ...filed, revision: { ...filed.revision, figures: asGiven } };
+  const revision = { ...filed.revision, figures: asGiven, conflicting: new Set<number>() };
+  const compared = { ...filed, revision };
   const differing = await filedMismatches(db, compared, readable);
   return new Set(readable.map((f) => f.employeeId).filter((id) => !differing.has(id)));
 }

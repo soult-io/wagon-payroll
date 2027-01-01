@@ -62,14 +62,10 @@ const owners = async (p: Named) => [await form(env, w3Url()), await form(env, co
 const current = async (p: Named) => [...(await owners(p)), await form(env, packet(p.employeeId))];
 /**
  * PAY-317 (contract 4.5): while the W-2 differs from the filing its packet is
- * refused. `prints`: box b "other", so nobody knows the filed EIN, and the
- * latest revision has the amounts of now: it prints.
+ * refused, and so it is once the record of the filing has other amounts too
+ * (PAY-303). The owner's own forms print.
  */
-async function differs(p: Named, ein: string | null, ids: Printed, prints = false) {
-  if (prints) {
-    expect(await current(p)).toEqual(expCurrent(p, ein, ids));
-    return;
-  }
+async function differs(p: Named, ein: string | null, ids: Printed) {
   expect(await owners(p)).toEqual(expCurrent(p, ein, ids).slice(0, 2));
   const res = await pdf(env, packet(p.employeeId));
   expect(res.statusCode, "the packet").toBe(409);
@@ -144,7 +140,7 @@ describe("(d) a run is voided and the worksheet corrected", () => {
       expect(await filedEin(env, id)).toEqual([identity, identity]);
       const [first, second] = await filedDigests(env, id);
       expect(second).toEqual([2, first?.[1], true]);
-      expect(await current(p)).toEqual(expCurrent(p, shows(ein), { NY: null }));
+      await differs(p, shows(ein), { NY: null });
       // Correcting again with the same figures writes nothing.
       await recompute(env as never, id);
       expect(await filedDigests(env, id)).toHaveLength(2);
@@ -161,7 +157,7 @@ describe("(d) a run is voided and the worksheet corrected", () => {
       const without = await voidMonth(start, "2026-06");
       expect(await recompute(env as never, id)).toBe(w3Hash([without]));
       expect(await filedLines(env, id, start.employeeId, 2)).toEqual([]);
-      expect(await current(without)).toEqual(expCurrent(without, shows(ein), {}));
+      await differs(without, shows(ein), {});
 
       const back = await addRuns(without, [run("2026-09", st("NY"), 9_999)]);
       expect(await recompute(env as never, id)).toBe(w3Hash([back]));
@@ -230,11 +226,11 @@ describe("(d) the state tax itself changes after filing", () => {
     expect(await recompute(env as never, id)).toBe(w3Hash([p]));
     expect(await filedLines(env, id, p.employeeId, 2)).toEqual([[code, null]]);
     await check();
-    expect(await current(p)).toEqual(expCurrent(p, ein, { [code]: null }));
+    await differs(p, ein, { [code]: null });
   }
 
   it.each(BOX_B)(
-    "box b %s: New York nets to zero at filing, then the refund run is voided: released, not on hold, the forms print",
+    "box b %s: New York nets to zero at filing, then the refund run is voided: released, not on hold, the owner's forms print",
     async (ein) => {
       const start = await person(env, "Net Zero", netZero("NY"));
       await firstEin(env);
@@ -290,12 +286,12 @@ describe("(b) v1.40.0 ran in between and wrote a revision 2 without the answer",
       await correctedByOldImage(env, id, [p], ["NY"]);
       expect(await filedLines(env, id, p.employeeId, 2)).toEqual([["NY", "ein_default"]]);
 
-      await differs(p, EIN_A, { NY: null }, ein === "other");
+      await differs(p, EIN_A, { NY: null });
       expect(await worksheetHashes(env, id)).toEqual([w3Hash([p]), w3Hash([p])]);
       await recompute(env as never, id);
       expect(await filedLines(env, id, p.employeeId, 3)).toEqual([["NY", null]]);
       expect((await filedDigests(env, id)).map((r) => r[2])).toEqual([true, true, true]);
-      expect(await current(p)).toEqual(expCurrent(p, EIN_A, { NY: null }));
+      await differs(p, EIN_A, { NY: null });
     },
   );
 });

@@ -55,10 +55,12 @@ const withoutRow = (employees: readonly W2NotSentRow[]): AsFiledActions[] =>
         @open="(...task) => emit('open', ...task)"
       />
     </template>
-    <h4>{{ note.wrong.heading }}</h4>
-    <ul>
-      <li v-for="item in note.wrong.items" :key="item">{{ item }}</li>
-    </ul>
+    <template v-if="note.wrong">
+      <h4>{{ note.wrong.heading }}</h4>
+      <ul>
+        <li v-for="item in note.wrong.items" :key="item">{{ item }}</li>
+      </ul>
+    </template>
     <p><strong>{{ note.already.question }}</strong> {{ note.already.text }}</p>
   </Message>
 </template>

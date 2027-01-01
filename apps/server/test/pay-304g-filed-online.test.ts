@@ -209,20 +209,19 @@ describe("ruling 80: consent in force", () => {
     await twoJobsSendNothing(olga);
   });
 
-  it("blocked by a changed amount: nothing; once the W-3 has the new figures, the job posts those", async () => {
+  it("blocked by a changed amount: nothing; still blocked, and nothing sent, once the W-3 has the new figures (PAY-303)", async () => {
     const olga = await olgaHasA();
     await filedRight();
     await amountChanges(olga);
     expect(await row(olga)).toEqual(BLOCKED);
     await twoJobsSendNothing(olga);
     await correctW3();
-    expect(await row(olga)).toEqual(OWED);
-    await daily(env);
-    expect(await given(env, olga)).toEqual(["portal_notice old no key", POSTED]);
-    expect((await changed(olga)).length).toBe(1);
-    expect(await prints(env, "download", olga)).toBe("N CORRECTED"); // with the new amount
-    expect(await row(olga)).toEqual(SETTLED);
+    expect(await row(olga)).toEqual(BLOCKED);
     await twoJobsSendNothing(olga);
+    expect(await given(env, olga)).toEqual(["portal_notice old no key"]);
+    expect(await changed(olga)).toEqual([]);
+    expect(await prints(env, "download", olga)).toBe("old A");
+    expect(await row(olga)).toEqual(BLOCKED);
   });
 });
 

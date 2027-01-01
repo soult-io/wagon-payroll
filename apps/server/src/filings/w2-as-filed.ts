@@ -33,7 +33,7 @@ import {
   type W2Identity,
 } from "./annual.js";
 import { type Deps, errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
-import { asFiledYear, sameFiledFigures, verifiedRow } from "./w2-as-filed-facts.js";
+import { asFiledYear, verifiedRow } from "./w2-as-filed-facts.js";
 import {
   type AsFiledLink,
   AsFiledWriteError,
@@ -62,7 +62,13 @@ import {
   VersionUnreadableError,
   w2InputAsFiled,
 } from "./w2-frozen.js";
-import { type FiledRow, yearFiledRows, furnishingRows, isDelivered } from "./w2-furnish-core.js";
+import {
+  type FiledRow,
+  yearFiledRows,
+  furnishingRows,
+  isDelivered,
+  sameFiledFigures,
+} from "./w2-furnish-core.js";
 
 /** The PDF link of a print works for the admin who made it, on that day, while the filing stands. */
 export class W2PrintEndedError extends Error {
@@ -339,7 +345,10 @@ async function openPrint(
   return { input, corrected: print.corrected };
 }
 
-/** The employee's row of `revision`, while the latest revision has the same W-2 for them. */
+/**
+ * The employee's row of `revision`, while every revision with them has the same
+ * W-2 and the latest one has them, with the same name and numbers.
+ */
 async function standingRow(
   db: ReadDb,
   employeeId: number,
@@ -347,11 +356,11 @@ async function standingRow(
   revision: number,
 ): Promise<FiledRow | undefined> {
   const rows = await yearFiledRows(db, null, year);
-  const own = (r: FiledRow) => r.employeeId === employeeId;
-  const printed = rows.find((r) => own(r) && r.revision === revision);
-  const latest = rows.find((r) => own(r) && r.revision === rows[0]?.revision);
-  if (!printed || !latest) return undefined;
-  return sameFiledFigures(printed, latest) && sameIdentity(printed, latest) ? printed : undefined;
+  const own = rows.filter((r) => r.employeeId === employeeId);
+  const printed = own.find((r) => r.revision === revision);
+  const latest = own.find((r) => r.revision === rows[0]?.revision);
+  if (!printed || !latest || !sameIdentity(printed, latest)) return undefined;
+  return own.every((r) => sameFiledFigures(r, printed)) ? printed : undefined;
 }
 
 function sameIdentity(a: FiledRow, b: FiledRow): boolean {

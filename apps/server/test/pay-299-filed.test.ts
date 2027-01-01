@@ -217,7 +217,11 @@ describe("(e) one year filed, the next one open", () => {
       [1, "recorded", ct],
       [2, "recorded", ct],
     ]);
-    await allShow(id, second ? EIN_B : EIN_A);
+    for (const url of [copyD(id), w3Url()]) {
+      expect([url, await shownAt(env, url)]).toEqual([url, showing(second ? EIN_B : EIN_A, D)]);
+    }
+    // PAY-303: the record has two W-2s for them, so the employee's copies aren't printed.
+    expect((await pdf(env, packet(id))).statusCode, "the packet").toBe(409);
   });
 
   it("guard: a worksheet correction that changes no amount adds no revision only for the EIN", async () => {

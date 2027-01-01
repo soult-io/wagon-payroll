@@ -29,6 +29,8 @@ import {
   T93,
 } from "./pay-317-page-copy.js";
 
+import { T207, T208, T209, T216, T217 } from "./pay-303-a-copy.js";
+
 export type Reason = "not_in_filing" | "ein_not_recorded" | "differs";
 export type Phase = "before" | "on" | "late";
 export interface Who {
@@ -251,7 +253,18 @@ const paper = (one: boolean): string =>
 const wasDue = (one: boolean): string =>
   `${one ? "It was" : "They were"} due by ${DUE} at the latest.`;
 
-export function heading({ people }: Situation, phase: Phase): string {
+/** PAY-303: everybody is for support, so the note and the email ask for that first. */
+const allForSupport = ({ people }: Situation): boolean => people.every((p) => forSupport([p]));
+const namesOf = ({ people }: Situation): string[] => people.map((p) => p.name);
+/** The record line of such a note or email. */
+function supportRecord({ people }: Situation): string {
+  const one = people.length === 1;
+  return people.some((p) => p.asFiled === "w2_changed_after_filing") ? T217(one) : record(one);
+}
+
+export function heading(s: Situation, phase: Phase): string {
+  if (allForSupport(s)) return T207(namesOf(s));
+  const { people } = s;
   const what =
     people.length === 1
       ? `Give ${people[0]?.name} their 2026 W-2`
@@ -301,6 +314,11 @@ export function note(s: Situation, phase: Phase) {
 /** Everything a reader sees in the note, in order. */
 export function noteText(s: Situation, phase: Phase): string {
   const n = note(s, phase);
+  if (allForSupport(s)) {
+    const reasons = n.blocks.flatMap((b) => b.why);
+    const when = T208(s.people.length === 1, phase);
+    return [n.heading, ...n.names, when, supportRecord(s), ...reasons, T216].join(" ");
+  }
   return [
     n.heading,
     ...n.names,
@@ -330,6 +348,16 @@ export function emailParts(s: Situation, phase: Phase): string[] {
     ? "The W-2 is still owed until you've given it to them"
     : "These W-2s are still owed until you've given them out";
   const last = `We don't plan to email you about this again unless something changes. ${owed}, and the W-2/W-3 page keeps showing who needs one.`;
+  if (allForSupport(s)) {
+    return [
+      T209(namesOf(s), phase),
+      supportRecord(s),
+      ...blocks.flatMap((b) => refusals(b)),
+      T216,
+      ...(phase === "late" ? [last] : []),
+      EMAIL_LINK,
+    ];
+  }
   return [
     {
       before: `${give} as soon as you can, and no later than ${DUE}. ${STATES}`,
