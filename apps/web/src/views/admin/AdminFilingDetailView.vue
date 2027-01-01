@@ -2195,10 +2195,10 @@ onMounted(async () => {
             <p v-if="!recomputeDiff.length" class="muted small" style="margin: 0">
               No figures change. You can still save to record a review in the audit log.
             </p>
-            <DataTable v-else :value="recomputeDiff" striped-rows>
+            <DataTable v-else :value="recomputeDiff" striped-rows class="recompute-table">
               <Column field="title" header="Figure" />
-              <Column field="before" header="Current" style="width: 8rem; text-align: right" />
-              <Column field="after" header="Recomputed" style="width: 8rem; text-align: right" />
+              <Column field="before" header="Current" class="recompute-amount" />
+              <Column field="after" header="Recomputed" class="recompute-amount" />
             </DataTable>
             <div class="field">
               <label for="recomputeReason">Reason (required — written to the audit log)</label>
@@ -2615,6 +2615,23 @@ onMounted(async () => {
   .w3-table :deep(th),
   .w3-table :deep(td) {
     padding-inline: 0.5rem;
+  }
+}
+/* PAY-303: the three columns fit a phone, and amounts stay on one line. */
+.recompute-table :deep(.recompute-amount) {
+  width: 8rem;
+  text-align: right;
+}
+@media (max-width: 575px) {
+  .recompute-table :deep(th),
+  .recompute-table :deep(td) {
+    padding-inline: 0.375rem;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+  .recompute-table :deep(.recompute-amount) {
+    width: 1%;
+    white-space: nowrap;
   }
 }
 /* Spec 24 (PAY-116) PR-4: stacked document buttons keep each label on one line. */

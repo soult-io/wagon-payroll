@@ -100,6 +100,8 @@ export const TARGETS = {
       "test/pay-295-*.test.ts",
       "test/pay-316-*.test.ts",
       "test/pay-317-*.test.ts",
+      // PAY-303: no new W-2 once the records of a filing differ for an employee.
+      "test/pay-303-*.test.ts",
       // Import from src/filings without the module in their names.
       "test/calendar.test.ts",
       "test/mailing-address.test.ts",
