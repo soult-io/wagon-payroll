@@ -80,6 +80,7 @@ import {
   recordChanged,
   recordFurnishing,
   showsStateNumber,
+  withoutCopy,
   w2FiguresHash,
   isDelivered,
 } from "./w2-furnish-core.js";
@@ -99,7 +100,7 @@ import {
   VersionUnreadableError,
 } from "./w2-frozen.js";
 import { errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
-import { filedCorrectionsOf, withoutCopy } from "./w2-filed-correction.js";
+import { filedCorrectionsOf } from "./w2-filed-correction.js";
 import {
   consentCoversYear,
   consentRowOf,

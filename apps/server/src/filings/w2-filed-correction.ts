@@ -38,6 +38,7 @@ import {
   latestRow,
   revisionsDisagree,
   sameButEmployer,
+  withoutCopy,
   yearFiledRows,
 } from "./w2-furnish-core.js";
 import { type PostingNotice, postingNotices } from "./w2-given-view.js";
@@ -82,7 +83,7 @@ export interface FiledCorrectionFacts {
   /** The W-2 of now is the filed one, with the EIN as filed on record. */
   matchesFiling: boolean;
   /** The rule for the employer's name and address decides. */
-  isForEmployer: boolean;
+  employerRuleDecides: boolean;
   /** Posted by the filing day, and before the filing was recorded. */
   postedInTime: boolean;
   channel: ChannelFacts;
@@ -95,7 +96,7 @@ export function filedCorrection(f: FiledCorrectionFacts): FiledCorrection | null
   if (f.online === "same") return null;
   // Nobody can tell which W-2 SSA has, so this comes before the W-2 of now.
   if (f.recordsDisagree) return { state: "support" };
-  if (!f.matchesFiling || f.isForEmployer) return null;
+  if (!f.matchesFiling || f.employerRuleDecides) return null;
   // An error found after the filing takes a Form W-2c.
   if (!f.postedInTime) return { state: "support" };
   return byChannel(f.channel);
@@ -104,12 +105,12 @@ export function filedCorrection(f: FiledCorrectionFacts): FiledCorrection | null
 /** Online or on paper, once it is clear that the filed W-2 is owed. */
 function byChannel(c: ChannelFacts): FiledCorrection | null {
   const hasPaper = c.paperOn.length > 0;
-  const settledByPaper = hasPaper ? null : ({ state: "on_paper" } as const);
-  if (!c.consents || !c.hasLogin || c.notice === "suppressed") return settledByPaper;
+  const unlessOnPaper = hasPaper ? null : ({ state: "on_paper" } as const);
+  if (!c.consents || !c.hasLogin || c.notice === "suppressed") return unlessOnPaper;
   if (c.agreedSince && hasPaper) return null;
   if (c.notice === "failed") {
     const { newAddressOn } = c;
-    if (newAddressOn === null) return settledByPaper;
+    if (newAddressOn === null) return unlessOnPaper;
     if (c.paperOn.some((day) => day <= newAddressOn)) return null;
   }
   return { state: "to_post", paperToo: c.hasLeft && !hasPaper, waits: c.notice === "pending" };
@@ -117,17 +118,14 @@ function byChannel(c: ChannelFacts): FiledCorrection | null {
 
 // ------------------------------------------------------------------ the facts
 
-/** What a corrected posting shows: the W-2 of now, not a given copy that stays in force. */
-export function withoutCopy<F extends W2Figures>(figures: F): F {
-  return { ...figures, inForce: undefined };
-}
-
 /** An employee with a W-2 posted online. */
 interface Candidate {
   figures: ReadableW2Figures;
   rows: readonly FurnishingRow[];
   /** The last posting. */
   posted: FurnishingRow;
+  /** Given on paper after it. */
+  paper: readonly FurnishingRow[];
 }
 
 type NextToFiled = FiledCorrectionFacts["online"];
@@ -140,7 +138,7 @@ interface YearFacts {
   /** By furnishing id: each posting, and each later paper copy, next to the filed W-2. */
   compared: ReadonlyMap<number, NextToFiled>;
   mismatches: ReadonlyMap<number, unknown>;
-  forEmployer: ReadonlySet<number>;
+  employerRuleDecides: ReadonlySet<number>;
   people: ReadonlyMap<number, PersonFacts>;
   notices: ReadonlyMap<number, PostingNotice>;
   newAddresses: ReadonlyMap<number, Date>;
@@ -289,7 +287,7 @@ async function yearFacts(
   if (filing === null) return null;
   const ids = candidates.map((c) => c.figures.employeeId);
   const plain = candidates.map((c) => withoutCopy(c.figures));
-  const copies = candidates.flatMap((c) => [c.posted, ...paperAfter(c)]);
+  const copies = candidates.flatMap((c) => [c.posted, ...c.paper]);
   const ctx = await copyContext(db, taxYear, employer, filing.filedOn, copies);
   const filedRows = await yearFiledRows(db, null, taxYear);
   const compared = new Map<number, NextToFiled>();
@@ -297,7 +295,7 @@ async function yearFacts(
     const row = filedRows.find(
       (r) => r.employeeId === c.posted.employeeId && r.revision === filed.revision.number,
     );
-    for (const copy of [c.posted, ...paperAfter(c)]) {
+    for (const copy of [c.posted, ...c.paper]) {
       compared.set(copy.id, await nextToFiled(deps, filed, ctx, copy, c, row));
     }
   }
@@ -312,15 +310,12 @@ async function yearFacts(
     recordedAt: filedRows.at(-1)?.createdAt ?? null,
     compared,
     mismatches: await filedMismatches(db, filed, plain),
-    forEmployer: await decidedForEmployer(db, taxYear, candidates),
+    employerRuleDecides: await decidedForEmployer(db, taxYear, candidates),
     people: await peopleOf(db, ids, taxYear),
     notices,
     newAddresses: await newAddressesAfter(db, candidates, notices),
   };
 }
-
-const paperAfter = ({ rows, posted }: Candidate): FurnishingRow[] =>
-  rows.filter((r) => r.method === "paper_handed" && r.id > posted.id);
 
 function channelOf(y: YearFacts, c: Candidate): ChannelFacts {
   const { posted } = c;
@@ -335,7 +330,7 @@ function channelOf(y: YearFacts, c: Candidate): ChannelFacts {
     hasLeft: person?.hasLeft === true,
     notice: y.notices.get(posted.id)?.status ?? null,
     newAddressOn: newAddressAt ? dayOf(newAddressAt) : null,
-    paperOn: paperAfter(c)
+    paperOn: c.paper
       .filter((r) => y.compared.get(r.id) === "same")
       .map((r) => dayOf(r.furnishedAt)),
   };
@@ -349,7 +344,7 @@ function factsOf(y: YearFacts, c: Candidate): FiledCorrectionFacts {
     online: y.compared.get(posted.id) ?? "unreadable",
     recordsDisagree: revisionsDisagree(y.filed.revision, employeeId),
     matchesFiling: !y.mismatches.has(employeeId),
-    isForEmployer: y.forEmployer.has(employeeId),
+    employerRuleDecides: y.employerRuleDecides.has(employeeId),
     postedInTime:
       localDate(posted.furnishedAt, appTz()) <= y.filedOn &&
       y.recordedAt !== null &&
@@ -371,7 +366,9 @@ function candidatesOf(
     const own = rows.get(f.employeeId) ?? [];
     const posted = latestRow(own, "portal_notice");
     const isOut = !revision.employeeIds.has(f.employeeId) || f.inForce?.asFiled !== undefined;
-    return posted === null || isOut ? [] : [{ figures: f, rows: own, posted }];
+    if (posted === null || isOut) return [];
+    const paper = own.filter((r) => r.method === "paper_handed" && r.id > posted.id);
+    return [{ figures: f, rows: own, posted, paper }];
   });
 }
 

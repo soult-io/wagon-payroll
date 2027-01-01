@@ -157,6 +157,14 @@ function lastDayAfter(failedOn: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Ends "as soon as you can"; empty once those 30 days are over. */
+const thirtyDayLimit = (failedOn: string, today: string): string =>
+  lastDayAfter(failedOn) < today ? "" : ", and no later than 30 days after the email failed";
+
+/** The earliest of these ISO dates: the W-2's due date and the last days after failed emails. */
+const actBy = (dueDate: string, ...lastDays: readonly string[]): string =>
+  lastDays.reduce((a, b) => (b < a ? b : a), dueDate);
+
 /**
  * By when to act: the W-2's due date, or 30 days after our email failed if that
  * is earlier. Once those 30 days are over, only "as soon as you can".
@@ -167,7 +175,7 @@ function bouncedBy(
   today: string,
 ): string {
   const days = failedOn.flatMap((on) => (on === undefined ? [] : [lastDayAfter(on)]));
-  const by = [dueDate, ...days].reduce((a, b) => (b < a ? b : a));
+  const by = actBy(dueDate, ...days);
   const isOver = days.some((day) => day < today);
   return {
     before: `by ${longIsoDate(by)}`,
@@ -189,12 +197,12 @@ function willBePostedText(
 ): string {
   const post = `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). We'll post a corrected W-2 and email them again, usually by the next morning.`;
   const lastDay = lastDayAfter(failedOn);
-  const by = lastDay < dueDate ? lastDay : dueDate;
+  const by = actBy(dueDate, lastDay);
   if (today === by || today === lastDay) {
     return `${post} Don't wait for that. Give them the corrected W-2 on paper today.`;
   }
-  const limit = lastDay < today ? "" : ", and no later than 30 days after the email failed";
-  const when = today < by ? `by ${longIsoDate(by)}` : `as soon as you can${limit}`;
+  const when =
+    today < by ? `by ${longIsoDate(by)}` : `as soon as you can${thirtyDayLimit(failedOn, today)}`;
   return `${post} If this message is still here after that, give them the corrected W-2 on paper ${when}.`;
 }
 
@@ -265,9 +273,7 @@ function failedRecordChangedText(
   { year, today }: { year: number; today: string },
 ): string {
   const { legalName: name, failedOn } = notice;
-  const limit =
-    lastDayAfter(failedOn) < today ? "" : ", and no later than 30 days after the email failed";
-  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${limit}.`;
+  return `${name} didn't get the email that their ${year} W-2 is ready (email failed ${longIsoDate(failedOn)}). ${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support right away. If we can't reach ${name} by email, tell them by mail or in person as soon as you can${thirtyDayLimit(failedOn, today)}.`;
 }
 
 /** They downloaded another W-2 after the filing, and no W-2 can be printed for them: support decides. */
