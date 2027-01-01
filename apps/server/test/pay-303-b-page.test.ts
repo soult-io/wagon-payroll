@@ -29,6 +29,7 @@ import {
   T197,
   T211,
   T219,
+  T221,
 } from "./pay-303-b-copy.js";
 import { boot303b, gap, notice } from "./pay-303-b-harness.js";
 import { dailyRun, goTo } from "./pay-316-harness.js";
@@ -214,15 +215,15 @@ describe("PAY-303 B. the page", () => {
   });
 });
 
-describe("PAY-303 B. the message about failed emails, while we still post", () => {
+describe("PAY-303 B. the message about failed emails", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-  const failed = (r: Row, failedOn: string) => ({
+  const failed = (r: Row, failedOn: string, canPrint = true) => ({
     employeeId: r.employeeId,
     legalName: r.legalName,
     failedOn,
-    canPrint: true,
+    canPrint,
   });
   const message = (p: Page): string[] => {
     const el = byTestId(p.root, "w2-undelivered-notices");
@@ -241,7 +242,7 @@ describe("PAY-303 B. the message about failed emails, while we still post", () =
     ["after the 30th day", "2027-02-13", "2027-01-13", "over"],
     ["the due date, after the 30th day", "2027-02-01", "2027-01-01", "over"],
   ];
-  it.each(DAYS)("%s (%s)", async (_n, day, failedOn, when) => {
+  it.each(DAYS)("we still post it, %s (%s)", async (_n, day, failedOn, when) => {
     today(day);
     const her = wrong(ANN, "to_post");
     const p = await open([her], { undeliveredNotices: [failed(her, failedOn)] });
@@ -274,6 +275,50 @@ describe("PAY-303 B. the message about failed emails, while we still post", () =
       const p = await open([her], { undeliveredNotices: [failed(her, "2027-01-13")] });
       expect(message(p)).toEqual([GIVE_PAPER(ANN, "January 13, 2027")]);
     }
+  });
+
+  /** 30 days after January 13 is February 12. */
+  const SUPPORT = (
+    [
+      ["before the 30th day", "2027-01-15", false],
+      ["the 30th day", "2027-02-12", false],
+      ["after the 30th day", "2027-02-13", true],
+    ] as const
+  ).flatMap(([when, day, isOver]) =>
+    [true, false].map((canPrint) => [when, canPrint, day, isOver] as const),
+  );
+  it.each(SUPPORT)(
+    "support, %s, canPrint %s: to contact support, and not to give paper",
+    async (_n, canPrint, day, isOver) => {
+      today(day);
+      const her = wrong(ANN, "support");
+      const p = await open([her], { undeliveredNotices: [failed(her, "2027-01-13", canPrint)] });
+      expect(message(p)).toEqual([T221(ANN, "January 13, 2027", isOver)]);
+    },
+  );
+
+  it.each([true, false])(
+    "support for two, canPrint %s: a paragraph for each; a colleague is counted alone in the present one",
+    async (canPrint) => {
+      today("2027-01-15");
+      const [her, bea] = [wrong(ANN, "support"), wrong(BEA, "support")];
+      const cal = row("Cal Right", { ...ONLINE, corrected: false, correctionToFurnish: false });
+      const on = "2027-01-13";
+      const p = await open([her, bea, cal], {
+        undeliveredNotices: [failed(her, on, canPrint), failed(bea, on, canPrint), failed(cal, on)],
+      });
+      const shown = "January 13, 2027";
+      expect([...message(p)].sort()).toEqual(
+        [GIVE_PAPER("Cal Right", shown), T221(ANN, shown, false), T221(BEA, shown, false)].sort(),
+      );
+    },
+  );
+
+  it("guard: nobody needs support: the present paragraph alone", async () => {
+    today("2027-01-15");
+    const cal = row("Cal Right", { ...ONLINE, corrected: false, correctionToFurnish: false });
+    const p = await open([cal], { undeliveredNotices: [failed(cal, "2027-01-13")] });
+    expect(message(p)).toEqual([GIVE_PAPER("Cal Right", "January 13, 2027")]);
   });
 });
 
