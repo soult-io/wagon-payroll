@@ -502,8 +502,8 @@ function viewOf(
  * PAY-317: their W-2 of now isn't the filed one and isn't printed, so no
  * corrected copy is made of it. When the EIN as filed isn't recorded, whoever
  * has a W-2 is sent to support for it, except where the revisions of the filing
- * don't agree on the W-2: the EIN isn't their reason. PAY-303: nor is one owed to
- * those in conflict who may print the copy they have again.
+ * don't agree on the W-2: the EIN isn't their reason. PAY-303: nor is a corrected
+ * copy owed to those when they may print the copy they have again.
  */
 async function differentFromFiled(
   db: Pick<Db, "select">,
@@ -520,7 +520,7 @@ async function differentFromFiled(
   const copies = await ordinaryCopies(db, year, figures, rows, corrections);
   const isDifferent = (id: number) => {
     const print = copies.get(id)?.print;
-    if (print === "ok") return revision.conflicting.has(id);
+    if (print === "ok") return revisionsDisagree(revision, id);
     return print === "w2_not_as_filed" && !isForEin(id);
   };
   return new Set(figures.map((f) => f.employeeId).filter(isDifferent));
