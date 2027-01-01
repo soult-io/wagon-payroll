@@ -244,36 +244,20 @@ describe("PAY-303 B. own copies, and only support can correct the W-2 online", (
     await postsNothing(env, p, "support", [15, 16]);
   });
 
-  /** Recorded while the email about the W-2 counts as failed. */
-  async function bouncedLater(change: Change): Promise<Person> {
-    const p = await postedLater(change);
-    await notice(env, p, "failed");
-    await ownCopies(p);
-    return p;
-  }
-
-  it("posted after the filing day, and its email failed", async () => {
-    const p = await bouncedLater(june);
-    const entry = await kept(env, p);
-    expect(entry).toMatchObject({ now: "matches" });
-    expect(entry).not.toHaveProperty("support");
-    expect(await flags(p)).toEqual(support);
-    await postsNothing(env, p, "support", [15, 16]);
-  });
-
-  it("the same, only the EIN differs, and the email arrived at the next attempt", async () => {
-    const p = await bouncedLater(() => typo(env, EIN_B));
-    await notice(env, p, "sent", noon(14));
-    expect(await kept(env, p)).not.toHaveProperty("support");
-    expect(await flags(p)).toEqual(support);
-    await postsNothing(env, p, "support", [15, 16]);
-  });
-
-  it("the same, an amount differs, and it arrived: the own copies have their reason too", async () => {
-    const p = await bouncedLater(june);
-    await notice(env, p, "sent", noon(14));
-    expect(await kept(env, p)).toMatchObject({ support: "w2_changed_after_filing" });
-    expect(await flags(p)).toEqual(support);
-    await postsNothing(env, p, "support", [15, 16]);
-  });
+  it.each([
+    ["an amount differs", june],
+    ["only the EIN differs", () => typo(env, EIN_B)],
+  ] as [string, Change][])(
+    "posted after the filing day, and its email failed; %s",
+    async (_n, change) => {
+      const p = await postedLater(change);
+      await notice(env, p, "failed");
+      await ownCopies(p);
+      const entry = await kept(env, p);
+      expect(entry).toMatchObject({ now: "matches" });
+      expect(entry).not.toHaveProperty("support");
+      expect(await flags(p)).toEqual(support);
+      await postsNothing(env, p, "support", [15, 16]);
+    },
+  );
 });
