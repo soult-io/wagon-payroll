@@ -42,6 +42,9 @@ app.use(PrimeVue, {
   // @primeuix/themes (@primevue/themes is deprecated).
   theme: {
     preset: Material,
+    // Light only (PAY-195): the default, "system", turns PrimeVue's components
+    // dark with the operating system while the app's own pages stay light.
+    options: { darkModeSelector: "none" },
   },
 });
 app.use(ToastService);
