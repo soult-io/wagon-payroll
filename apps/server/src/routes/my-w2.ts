@@ -30,7 +30,7 @@
  *
  * PAY-317: the list also says for which years the owner recorded that they gave
  * the employee a paper W-2 of their own, and the day; never stored in a cache. A W-2
- * that went online stays in the list with it, also when there is none for the year now.
+ * that went online stays in the list, also when there is none for the year now.
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -128,6 +128,7 @@ async function sendW2Pdf(
     return reply
       .header("content-type", "application/pdf")
       .header("content-disposition", `inline; filename="w2-${year}.pdf"`)
+      .header("cache-control", "no-store")
       .send(pdf);
   } catch (err) {
     // PAY-217: one body for never online / window closed / not posted.
@@ -241,7 +242,7 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
    */
   async function closedBody(employeeId: number, year: number) {
     const own = await ownCopiesOf(db, [employeeId], year);
-    if (own.size > 0 && (await yearsOnline(db, employeeId, [year])).length > 0) {
+    if (own.size > 0 && (await yearsOnline(db, employeeId)).includes(year)) {
       return { error: "w2_not_available" };
     }
     return {
@@ -270,8 +271,7 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
     const employee = await myEmployee(db, userId);
     // PAY-208: the January gate reads the company-local date (config.appTz).
     const ownCopyGiven = employee ? await ownCopyYears(db, employee.id) : [];
-    const ownYears = ownCopyGiven.map((c) => c.year);
-    const online = employee ? await yearsOnline(db, employee.id, ownYears) : [];
+    const online = employee ? await yearsOnline(db, employee.id) : [];
     const issued = await listMyW2Years(db, userId, gateToday());
     const years = [...new Set([...issued, ...online])].sort((a, b) => b - a);
     // PAY-208 (2.2b, OD5): the consent prompt shows before January.

@@ -59,6 +59,7 @@ import {
   type EmployerCorrection,
   employerCorrectionOf,
   filedEmployerCorrections,
+  filedMismatches,
   filedYearOf,
   type FurnishingRow,
   furnishingRows,
@@ -850,24 +851,27 @@ async function keptOnline(
   return copy ? { boxesHash: copy.boxesHash, corrected: copy.corrected } : "refused";
 }
 
-/** PAY-317: of these years, those in which a W-2 was posted or downloaded. */
+/** The tax years in which a W-2 was posted to the employee or downloaded by them. */
 export async function yearsOnline(
-  db: Pick<Db, "select">,
+  db: Pick<Db, "selectDistinct">,
   employeeId: number,
-  years: readonly number[],
 ): Promise<number[]> {
-  const out: number[] = [];
-  for (const year of years) {
-    if ((await onlineRows(db, employeeId, year)).length > 0) out.push(year);
-  }
-  return out;
+  const rows = await db
+    .selectDistinct({ year: w2Furnishings.taxYear })
+    .from(w2Furnishings)
+    .where(
+      and(
+        eq(w2Furnishings.employeeId, employeeId),
+        inArray(w2Furnishings.method, [...ONLINE_METHODS]),
+      ),
+    );
+  return rows.map((r) => r.year);
 }
 
 /**
  * In a filed year, no other W-2 goes online for them. PAY-317: they were given the
- * owner's own copies. PAY-303: the revisions of the filing don't agree on their
- * W-2; not once they were given the W-2 as it was filed (PAY-317): that is the one
- * they get.
+ * owner's own copies, or isOffline holds and their W-2 of now isn't the filed one. PAY-303: the revisions of the filing don't agree on their W-2. The last two
+ * not once they were given the W-2 as it was filed: that is the one they get.
  */
 async function onlyKeptOnline(
   db: Pick<Db, "select">,
@@ -878,8 +882,27 @@ async function onlyKeptOnline(
   const filed = await filedYearOf(db, year);
   if (filed === null) return false;
   if ((await ownCopiesOf(db, [employeeId], year)).size > 0) return true;
-  if (!revisionsDisagree(filed.revision, employeeId)) return false;
-  return (await linkInForce(db, employeeId, year)) === null;
+  if (await linkInForce(db, employeeId, year)) return false;
+  if (revisionsDisagree(filed.revision, employeeId)) return true;
+  if (!(await isOffline(db, employeeId, year))) return false;
+  const figures = await printableFigures(db, employeeId, year);
+  return figures !== null && (await filedMismatches(db, filed, [figures])).size > 0;
+}
+
+/** They no longer work here, or their consent to W-2s online doesn't cover the year any more. */
+async function isOffline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<boolean> {
+  const [employee] = await db
+    .select({ status: employees.status })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  const consent = await consentRowOf(db, employeeId);
+  const isUncovered = consent !== undefined && !consentCoversYear(consent, year);
+  return employee?.status === "terminated" || isUncovered;
 }
 
 /**
