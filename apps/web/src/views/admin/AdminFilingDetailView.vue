@@ -456,7 +456,7 @@ const employerFiledNote = computed(() => {
 const isEmployerInQuestion = (row: W2FiguresRow): boolean =>
   row.employerNotKnown === true && !ownRecordOf(row);
 const w2EmployerNote = computed(() =>
-  employerNote(w2Rows.value.filter(isEmployerInQuestion), filed.value),
+  w2Rows.value.some(isEmployerInQuestion) ? employerNote(w2Rows.value, filed.value) : null,
 );
 /** PAY-316: the note under the "Filed" message; null when it names nobody. */
 const notSentNote = computed(() => {
@@ -2302,7 +2302,7 @@ onMounted(async () => {
           </Message>
           <div class="field">
             <label for="filedOn">Filing date</label>
-            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon :max-date="lastFilingDay" @show="filedOnCalendarOpen = true" @hide="filedOnCalendarOpen = false" @update:model-value="filedOnPicked = true" />
+            <DatePicker id="filedOn" v-model="filedOn" :disabled="fileBusy" date-format="yy-mm-dd" show-icon :show-on-focus="false" :max-date="lastFilingDay" @show="filedOnCalendarOpen = true" @hide="filedOnCalendarOpen = false" @update:model-value="filedOnPicked = true" />
             <small class="muted">The day you sent it, even if that was earlier than today.</small>
             <small role="status">{{ dateChanged ? DATE_CHANGED : "" }}</small>
           </div>
