@@ -109,6 +109,7 @@ import {
   hashVersionFor,
   type InForceCopy,
   isCorrected,
+  isSettled,
   latestGivenCopies,
   provenCopies,
   type W2HashFigures,
@@ -117,6 +118,7 @@ import {
   withGivenEmployer,
 } from "./w2-furnish-core.js";
 import { linksInForceOf } from "./w2-as-filed-link.js";
+import { type OwnCopy, ownCopiesOf } from "./w2-own-copies.js";
 import { electronicW2Channel, readW2Contact, W2_CONSENT_GATE_FROM_TAX_YEAR } from "./w2-consent.js";
 import {
   type Deps,
@@ -564,6 +566,8 @@ export type W2Figures = {
   inForce?: InForceCopy;
   /** PAY-304: prints that don't count (CopyFigures). Never in an API body. */
   notGiven?: readonly string[];
+  /** PAY-317: the owner's own copies are on record as given (CopyFigures). Never in an API body. */
+  ownCopy?: { corrected: boolean };
   /** PAY-299: which EIN this W-2 shows; no key = the original (company/w2-ein.ts). Never in an API body. */
   einDigest?: string;
   /** PAY-304: box c when it is not the original one (company/w2-employer.ts). Never in an API body. */
@@ -884,7 +888,8 @@ export function blankNumberStates(f: Pick<W2Figures, "stateLines">): string[] {
  * when nobody knows which EIN was filed, any copy that differs only in its EIN
  * and in blank numbers stands: the app can't say that it is wrong. Box c has its
  * own rule (copyInForce). PAY-317: a W-2 given as it was filed comes before all of
- * that, also while the W-2 of now is on hold or has the same figures.
+ * that, also while the W-2 of now is on hold or has the same figures. The owner's
+ * own copies are marked beside it, and change no copy or hash.
  */
 async function withCopiesInForce(
   db: ReadDb,
@@ -897,7 +902,13 @@ async function withCopiesInForce(
   const ids = figures.map((f) => f.employeeId);
   const given = await latestGivenCopies(db, year, ids, employer);
   const asFiled = await copiesAsFiled(db, year, ids, employer);
-  return figures.map((f) => {
+  const isFiled = employer.history.filing !== null;
+  const ownCopies = isFiled ? await ownCopiesOf(db, ids, year) : new Map<number, OwnCopy>();
+  const marked = figures.map((f) => {
+    const own = ownCopies.get(f.employeeId);
+    return own ? { ...f, ownCopy: { corrected: own.corrected } } : f;
+  });
+  return marked.map((f) => {
     const linked = asFiled.get(f.employeeId);
     if (linked) return { ...f, inForce: linked };
     const copy = given.get(f.employeeId);
@@ -2100,7 +2111,9 @@ async function legalNoticeKind(
   if (differs) return "skipped";
   const hash = copyHash(figures.employeeId, year, figures);
   if (!isCorrected(countedRows(rows, figures), hash, hashVersionFor(year))) return "ready";
-  const owed = filed !== null && !wasGiven(rows, year, true) && !pastLastNotice(year, run.today);
+  const own = figures.ownCopy !== undefined;
+  const owed =
+    filed !== null && !wasGiven(rows, year, true, own) && !pastLastNotice(year, run.today);
   return owed ? "changed" : "skipped";
 }
 
@@ -2191,7 +2204,8 @@ async function sendOneW2AvailableNotice(
       recipient.employeeId,
     );
     const rows = await furnishingRows(tx, recipient.employeeId, year);
-    const given = wasGiven(rows, year, consented);
+    const own = (await ownCopiesOf(tx, [recipient.employeeId], year)).size > 0;
+    const given = wasGiven(rows, year, consented, own);
     if (await leftOut(tx, recipient, year, run, { consented, given })) return "skipped";
     const figures = await recipientFigures(tx, recipient.employeeId, year);
     if (figures === null) return "skipped";
@@ -2239,8 +2253,8 @@ async function recordNotice(
  * have none: a recipient is anyone with an issued W-2 run in the year, and
  * one whose runs carry no W-2 entries has no W-2 to tell them about (not a
  * failure, so it does not stop the year from being notified). PAY-317: null too
- * once they were given the W-2 as it was filed, on hold or not and on both
- * channels: nothing makes another notice due.
+ * once they were given the W-2 as it was filed (isSettled), on hold or not and on
+ * both channels: nothing makes another notice due.
  */
 async function recipientFigures(
   db: ReadDb,
@@ -2248,7 +2262,7 @@ async function recipientFigures(
   year: number,
 ): Promise<W2Figures | null> {
   const own = (await w2FiguresForYear(db, year)).find((f) => f.employeeId === employeeId);
-  if (own === undefined || own.inForce?.asFiled) return null;
+  if (own === undefined || isSettled(own)) return null;
   return (await withRenderChecks(db, year, [own]))[0] ?? null;
 }
 

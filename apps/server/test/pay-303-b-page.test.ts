@@ -2,10 +2,10 @@
  * PAY-303, part B — what the owner sees about a W-2 online that differs from
  * the filed one: that the app posts the corrected one, that paper is needed, or
  * that support has to look at it. The page is really rendered
- * (pay-316-pr2-page.ts), its columns and what a phone shows under each name; the
- * strings are typed out in pay-303-b-copy.ts. Independent test author. The
- * implementer may not edit this file. Synthetic data only. "guard:" = holds
- * without the change too.
+ * (pay-316-pr2-page.ts), its columns and what a phone shows under each name;
+ * the strings are typed out in pay-303-b-copy.ts. Independent test author. The
+ * implementer may not edit this file. Synthetic data only. "guard:" = what must
+ * stay as it is.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

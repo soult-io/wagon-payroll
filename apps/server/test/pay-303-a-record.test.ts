@@ -27,13 +27,23 @@ import {
   mark,
   MARCH,
   mismatch,
+  onPaper,
   type Person,
   print,
   TODAY,
   twoRuns,
   voidPay,
 } from "./pay-316-harness.js";
-import { ann, arrays, boot317, type Env317, offered, PEOPLE, reset317 } from "./pay-317-harness.js";
+import {
+  ann,
+  arrays,
+  boot317,
+  type Env317,
+  offered,
+  pat,
+  PEOPLE,
+  reset317,
+} from "./pay-317-harness.js";
 import { bothRefuse, bothWork, lists } from "./pay-317-i-harness.js";
 import { NONE, noFirstW2, onRecord, record, refused, twoRecords } from "./pay-303-a-harness.js";
 import { type FxRun, st } from "./w2-state-oracle.js";
@@ -139,6 +149,23 @@ describe("PAY-303 A. one detail of the first record is another one", () => {
   });
 });
 
+describe("PAY-303 A. three records, and the first has other details for her than the other two", () => {
+  it.each(PEOPLE)("%s: no W-2, and support", async (channel, make) => {
+    const p = await make(env);
+    const bob = await onPaper(env, "Bob Later");
+    const id = await fileIt(env);
+    await goTo(env, 14);
+    for (const who of [p, bob]) {
+      await addRuns(env, who, [JUNE]);
+      await recompute(env as never, id);
+    }
+    expect(await onRecord(env, id, p)).toEqual([512_347, 612_347, 612_347]);
+    await noFirstW2(env, p, { isElectronic: channel === "electronic", revision: 3 });
+    await twoRuns(env);
+    expect(await record(env, p)).toEqual(NONE);
+  });
+});
+
 describe("PAY-303 A. two records with the same details for her", () => {
   type Change = Parameters<typeof twoRecords>[3];
   const CASES: [string, Change, 1 | 2, BoxC?][] = [
@@ -209,6 +236,31 @@ describe("PAY-303 A. other years", () => {
       expect([marked.statusCode, marked.json()]).toEqual([
         200,
         { furnished: "paper", corrected: isGiven },
+      ]);
+    },
+  );
+
+  it.each([
+    ["one record", false],
+    ["two records, box 1 differs by one cent", true],
+  ])(
+    "guard: 2025, %s, and the business name on her W-2 was wrong: the corrected one is marked as given",
+    async (_n, isTwo) => {
+      const p = await pat(env, [MARCH_2025]);
+      await goTo(env, 8);
+      await givePaper(env, p.employeeId, 2025);
+      await goTo(env, 9);
+      await save(env, "N", { name: "wrong" });
+      const id = await fileIt(env, 12, 2025);
+      if (isTwo) await twoRecords(env, id, p, (f) => ({ ...f, box1Cents: f.box1Cents + 1 }));
+      await goTo(env, 15);
+      const row = (await lists(env, 2025)).w2s.find((r) => r.employeeId === p.employeeId);
+      expect(row).toMatchObject({ corrected: true, employerCorrectionOwed: true });
+      expect(row).not.toHaveProperty("employerCorrectionBlocked");
+      const marked = await mark(env, p, 2025);
+      expect([marked.statusCode, marked.json()]).toEqual([
+        200,
+        { furnished: "paper", corrected: true },
       ]);
     },
   );

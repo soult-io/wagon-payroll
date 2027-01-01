@@ -5,6 +5,16 @@
 
 import { APP_TIMEZONE } from "@payroll/shared";
 
+function dayFormat(timeZone: string): Intl.DateTimeFormat {
+  const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...day, timeZone });
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    return new Intl.DateTimeFormat("en-CA", { ...day, timeZone: APP_TIMEZONE });
+  }
+}
+
 export function useDates() {
   /** "2025-06-15" → "15 Jun 2025" (date-only values stay date-only). */
   function date(iso: string | null | undefined): string {
@@ -51,14 +61,14 @@ export function useDates() {
     }).format(d);
   }
 
-  /** Today's "YYYY-MM-DD" in the company's time zone, wherever the browser is. */
+  /**
+   * Today's "YYYY-MM-DD" in the company's time zone, wherever the browser is; in
+   * the display timezone when the browser doesn't know the company's.
+   */
   function companyToday(timeZone: string = APP_TIMEZONE): string {
-    return new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      timeZone,
-    }).format(new Date());
+    const parts = dayFormat(timeZone).formatToParts(new Date());
+    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
   }
 
   /** DatePicker (Date) → "YYYY-MM-DD" wire format; null-safe. */

@@ -15,7 +15,6 @@ import {
   fileByText,
   type GivenAsFiledEntry,
   type GivenDiffersEntry,
-  joinLabels,
   longIsoDate,
 } from "@payroll/shared";
 import type { UndeliveredNotice, W2FiguresRow } from "./api";
@@ -28,8 +27,9 @@ export const PRINT_AGAIN = "Print this copy again";
 
 /** Where the buttons of a W-2 are: a table cell, under the name on a phone, or a message at the top. */
 export type AsFiledPlace = "documents" | "name" | "top";
+export type AsFiledAction = "print" | "given" | "own" | "back";
 export const asFiledButtonId = (
-  action: "print" | "given",
+  action: AsFiledAction,
   place: AsFiledPlace,
   employeeId: number,
 ): string => `w2-as-filed-${action}-${place}-${employeeId}`;
@@ -207,10 +207,9 @@ function willBePostedText(
   return `${post} If this message is still here after that, give them the corrected W-2 on paper ${when}.`;
 }
 
-const doThis = (phase: DuePhase, dueDate: string): string =>
+export const doThis = (phase: DuePhase, dueDate: string): string =>
   `Do this ${fileByText(phase, dueDate)}.`;
 
-const CANT_RECORD = "We can't record that here yet, so this message stays.";
 const OLDER_W2 =
   "They also have an older W-2 with different details, so write CORRECTED on the copies first.";
 const DIFFERENT_HERE = "The W-2 here is different from the one you filed, so don't give it out.";
@@ -228,14 +227,14 @@ function givenDiffersText(
 ): string {
   if (bounced) {
     const by = bouncedBy(dueDate, [failedOn], today);
-    const text = `Our email telling ${name} that their W-2 is ready didn't arrive, so they may not have it. The W-2 here is different from the one you filed, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed ${by}. If you don't have them, contact support. ${CANT_RECORD}`;
+    const text = `Our email telling ${name} that their W-2 is ready didn't arrive, so they may not have it. The W-2 here is different from the one you filed, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed ${by}. If you don't have them, contact support.`;
     return has === "different_before" ? `${text} ${OLDER_W2}` : text;
   }
   switch (has) {
     case "filed":
       return `${DIFFERENT_HERE} The amounts and state boxes on the W-2 ${name} already has are the ones you filed. If the name and Social Security number on it are too, you don't need to give them another copy. If they aren't, contact support.`;
     case "different_before":
-      return `The W-2 ${name} has is different from the one you filed. The W-2 here is different too, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed, and write CORRECTED on them first. ${doThis(duePhase(daysUntil(dueDate, today)), dueDate)} If you don't have them, contact support. ${CANT_RECORD}`;
+      return `The W-2 ${name} has is different from the one you filed. The W-2 here is different too, so we can't print it. Give ${name} copies B, C and 2 of the W-2 you filed, and write CORRECTED on them first. ${doThis(duePhase(daysUntil(dueDate, today)), dueDate)} If you don't have them, contact support.`;
     default:
       return `${DIFFERENT_HERE} The W-2 ${name} has may be different too. Compare it with the one you filed. If they're the same, you don't need to give them another copy. If not, or if you can't compare them, contact support.`;
   }
@@ -246,7 +245,7 @@ function givenDiffersText(
  * the W-2 here can't be printed for them: only support can say what is right.
  */
 export function isRecordChanged(e: GivenDiffersEntry | AsFiledEntry): boolean {
-  if ("legalName" in e) return e.reason === "w2_revisions_differ" && e.ordinary !== true;
+  if (!("has" in e)) return e.reason === "w2_revisions_differ" && e.ordinary !== true;
   return e.recordChanged === true;
 }
 
@@ -255,18 +254,18 @@ const recordChangedReason = (name: string, year: number): string =>
   asFiledRefusalText("w2_revisions_differ", { name, year }).reason;
 
 /** isRecordChanged, for somebody who was given a W-2: the reason and the next step. */
-const givenRecordChangedText = (name: string, year: number): string =>
+export const givenRecordChangedText = (name: string, year: number): string =>
   `${recordChangedReason(name, year)} ${NO_NEW_W2} Contact support.`;
 
-/** The text for isRecordChanged; an entry with a name is about somebody who was given nothing. */
+/** The text for isRecordChanged; an entry without `has` is about somebody who was given nothing. */
 export const recordChangedText = (
   e: GivenDiffersEntry | AsFiledEntry,
   name: string,
   year: number,
 ): string =>
-  "legalName" in e
-    ? asFiledRefusalLine("w2_revisions_differ", { name, year })
-    : givenRecordChangedText(name, year);
+  "has" in e
+    ? givenRecordChangedText(name, year)
+    : asFiledRefusalLine("w2_revisions_differ", { name, year });
 
 /** Somebody for support whose email about the W-2 failed. `reason`: why, and what not to do. */
 function failedForSupportText(
@@ -281,9 +280,15 @@ function failedForSupportText(
 export const isChangedAfterFiling = (e: AsFiledEntry): boolean =>
   !e.canPrint && e.reason === "w2_changed_after_filing" && e.ordinary !== true;
 
-/** The text for isChangedAfterFiling. */
+/** The text for isChangedAfterFiling, and for `changedAfter` of somebody who was given a W-2. */
 export const changedAfterFilingText = (name: string, year: number): string =>
   asFiledRefusalLine("w2_changed_after_filing", { name, year });
+
+/** Only support can say which W-2 is right; null: it needn't. */
+function supportTextOf(e: GivenDiffersEntry, name: string, year: number): string | null {
+  if (isRecordChanged(e)) return givenRecordChangedText(name, year);
+  return e.changedAfter ? changedAfterFilingText(name, year) : null;
+}
 
 /** An employee who has another W-2, while the one here differs from the filing. */
 export function givenDiffersCopy(
@@ -292,19 +297,18 @@ export function givenDiffersCopy(
   due: DueContext & { year: number; failedOn: string | undefined },
 ): GivenCopy {
   const { legalName } = row;
-  const changed = isRecordChanged(e);
+  const support = supportTextOf(e, legalName, due.year);
+  const isOpen = support === null;
   return {
     employeeId: e.employeeId,
     legalName,
-    text: changed
-      ? givenRecordChangedText(legalName, due.year)
-      : givenDiffersText(e, legalName, due),
-    isAboutReprint: !changed,
-    canReprint: !changed && e.has === "filed" && e.canReprint && !e.bounced,
+    text: support ?? givenDiffersText(e, legalName, due),
+    isAboutReprint: isOpen,
+    canReprint: isOpen && e.has === "filed" && e.canReprint && !e.bounced,
     reissued: row.furnished === "paper",
-    differs: !changed,
-    checkFirst: changed,
-    needsFiled: !changed && (e.bounced || e.has === "different_before"),
+    differs: isOpen,
+    checkFirst: !isOpen,
+    needsFiled: isOpen && (e.bounced || e.has === "different_before"),
   };
 }
 
@@ -319,34 +323,13 @@ export const DIFFERENT_W2C_TEXT =
 export const NOT_IN_LIST_ID = "w2-not-in-list";
 export const NOT_IN_LIST_HEADING = "Not in the W-2 list below";
 
-export function notInListTexts(
-  entries: readonly AsFiledEntry[],
-  { year, dueDate, phase }: { year: number; dueDate: string; phase: DuePhase },
-): string[] {
-  const names = joinLabels(entries.map((e) => e.legalName));
-  const who =
-    entries.length === 1
-      ? `${names} was in our record of the W-2s you filed, but this app has no ${year} W-2 for them now. We have no record that we sent them one or that you marked one as given.`
-      : `${names} were in our record of the W-2s you filed, but this app has no ${year} W-2s for them now. We have no record that we sent them one or that you marked one as given.`;
-  const printable = entries.filter((e) => e.canPrint);
-  if (printable.length === 0) return [who];
-  const select =
-    entries.length === 1
-      ? "Select"
-      : `For ${joinLabels(printable.map((e) => e.legalName))}, select`;
-  return [
-    who,
-    `${select} Print W-2 as filed, give or mail the copies, then select Mark given on paper. ${doThis(phase, dueDate)}`,
-  ];
-}
-
 function cantPrintUndelivered(
   notices: readonly UndeliveredNotice[],
-  { year, by }: { year: number; by: string },
+  { year, by, record }: { year: number; by: string; record: string | null },
 ): string {
   const n = notices.length;
   const names = failedNames(notices).join(", ");
-  const rest = `${by}. If you don't have them, contact support. ${CANT_RECORD}`;
+  const rest = `${by}. If you don't have them, contact support.${record ? ` ${record}` : ""}`;
   return n === 1
     ? `1 employee didn't get the email that their ${year} W-2 is ready: ${names}. We can't print the W-2 you filed for them here. Give them copies B, C and 2 of the W-2 you filed ${rest}`
     : `${n} employees didn't get the email that their ${year} W-2 is ready: ${names}. We can't print the W-2s you filed for them here. Give each of them copies B, C and 2 of the W-2 you filed ${rest}`;
@@ -358,9 +341,11 @@ const failedNames = (notices: readonly UndeliveredNotice[]): string[] =>
  * The employees whose "your W-2 is ready" email failed. In a filed year (from
  * 2026) those whose W-2 can't be printed here have their own paragraph, and so
  * have the `differing`: their packet could be a copy other than the filed one.
- * The `changed` are for support, each with the reason. The `reposted` get a
- * corrected W-2 online with a new email, so paper comes second. The
- * `onlineForSupport` have a W-2 online that only support can correct.
+ * The `changed`, the `changedAfter` and the `onlineForSupport` (a W-2 online that
+ * only support can correct) are for support, each with the reason. The `reposted`
+ * get a corrected W-2 online with a new email, so paper comes second.
+ * `recordText`: how to record the owner's own copies for those of the own
+ * paragraph; null: it can't be recorded for any of them.
  */
 export function undeliveredTexts(
   notices: readonly UndeliveredNotice[],
@@ -369,8 +354,10 @@ export function undeliveredTexts(
     filed,
     differing,
     changed,
+    changedAfter,
     reposted,
     onlineForSupport,
+    recordText,
     dueDate,
     today,
   }: DueContext & {
@@ -378,22 +365,26 @@ export function undeliveredTexts(
     filed: boolean;
     differing: ReadonlySet<number>;
     changed: ReadonlySet<number>;
+    changedAfter: ReadonlySet<number>;
     reposted: ReadonlySet<number>;
     onlineForSupport: ReadonlySet<number>;
+    recordText: (refused: readonly UndeliveredNotice[]) => string | null;
   },
 ): string[] {
+  const whyOf = ({ employeeId: id, legalName: name }: UndeliveredNotice): string | null => {
+    if (changed.has(id)) return `${recordChangedReason(name, year)} ${NO_NEW_W2}`;
+    if (changedAfter.has(id)) {
+      return `${name} got a different W-2 from this app after you filed. Don't give them another one from this app.`;
+    }
+    return onlineForSupport.has(id) ? onlineForSupportReason(name) : null;
+  };
   const rest: UndeliveredNotice[] = [];
   const own: string[] = [];
   for (const u of notices) {
-    const { employeeId: id, legalName: name } = u;
-    if (changed.has(id)) {
-      const reason = `${recordChangedReason(name, year)} ${NO_NEW_W2}`;
-      own.push(failedForSupportText(u, reason, { year, today }));
-    } else if (onlineForSupport.has(id)) {
-      own.push(failedForSupportText(u, onlineForSupportReason(name), { year, today }));
-    } else if (reposted.has(id)) {
-      own.push(willBePostedText(u, { year, dueDate, today }));
-    } else rest.push(u);
+    const why = whyOf(u);
+    if (why !== null) own.push(failedForSupportText(u, why, { year, today }));
+    else if (reposted.has(u.employeeId)) own.push(willBePostedText(u, { year, dueDate, today }));
+    else rest.push(u);
   }
   const refused = filed
     ? rest.filter((u) => u.canPrint === false || differing.has(u.employeeId))
@@ -407,7 +398,13 @@ export function undeliveredTexts(
     ...(others === null ? [] : [others]),
     ...(refused.length === 0
       ? []
-      : [cantPrintUndelivered(refused, { year, by: bouncedBy(dueDate, failedOn, today) })]),
+      : [
+          cantPrintUndelivered(refused, {
+            year,
+            by: bouncedBy(dueDate, failedOn, today),
+            record: recordText(refused),
+          }),
+        ]),
     ...own,
   ];
 }
@@ -419,6 +416,3 @@ export function formerIntroText(filed: boolean): string {
     : "If someone can't sign in, give them a paper copy and select Mark handed on paper.";
   return `These people no longer work here. A W-2 you gave them online must stay online through the date shown, so they can still sign in to download it. If someone shows Locked out, unlock them under Settings → Users. ${paper}`;
 }
-/** In place of "Mark handed on paper". */
-export const FORMER_GIVE_FILED =
-  "If they need a paper copy, give them copies B, C and 2 of the W-2 you filed. We can't record that here yet.";

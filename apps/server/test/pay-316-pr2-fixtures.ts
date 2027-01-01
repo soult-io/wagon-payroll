@@ -102,6 +102,7 @@ export function listOf(
               ...(p.asFiled === "print"
                 ? { canPrint: true, corrected: false, ask: ["same_figures"] }
                 : { canPrint: false, reason: p.asFiled }),
+              ...(p.olderCopy ? { olderCopy: true } : {}),
             },
           ],
     ),

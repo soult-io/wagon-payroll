@@ -191,6 +191,8 @@ describe("print, give, record", () => {
 });
 
 describe("somebody who has a W-2", () => {
+  /** Where her own copies can be recorded. */
+  const BELOW = "next to their name in the list below";
   it("their W-2 here is the one they got, not the one that was filed: nobody is told to print it", async () => {
     const e = await ann(env);
     // 5,123.47 posted on the 8th; the email failed, and she left.
@@ -206,10 +208,12 @@ describe("somebody who has a W-2", () => {
     expect(await listsSay(env, e)).toEqual({ canPrint: true, canMarkPaper: true });
     const p = await open();
     const when = T.WHEN.by(T.DUE);
-    expect(times(p.root, T.T115([`${e.name} (email failed January 8, 2027)`], when))).toBe(1);
+    expect(times(p.root, T.T115([`${e.name} (email failed January 8, 2027)`], when, BELOW))).toBe(
+      1,
+    );
     expect(seen(p.root)).not.toContain("Give them a paper copy within 30 days.");
     expect(seen(docs(p, e.name))).toContain(T.T112(e.name, when));
-    expect(times(p.root, T.T116)).toBe(1);
+    expect(times(p.root, T.T116_WITH(BELOW))).toBe(1);
     expect(buttons(p.root, "Mark handed on paper")).toEqual([]);
     expect(seen(docs(p, e.name))).not.toMatch(/Print packet|Print corrected|Mark given/);
   });
@@ -257,7 +261,9 @@ describe("somebody who has a W-2", () => {
     // The email failed on the 8th; 30 days later is February 7, so the due date is first.
     const when = T.WHEN.by(T.DUE);
     expect(seen(cells(p, e.name).Documents)).toContain(T.T112(e.name, when));
-    expect(times(p.root, T.T115([`${e.name} (email failed January 8, 2027)`], when))).toBe(1);
+    expect(times(p.root, T.T115([`${e.name} (email failed January 8, 2027)`], when, BELOW))).toBe(
+      1,
+    );
     expect(tags(cells(p, e.name).Delivery)).toContainEqual([T.T114, "warn"]);
   });
 });

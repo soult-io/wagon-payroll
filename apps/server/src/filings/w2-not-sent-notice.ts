@@ -6,7 +6,7 @@
  * comments are the record of who was mailed about, so there is no other state.
  */
 
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, like, ne, sql } from "drizzle-orm";
 import { emailOutbox } from "@payroll/db";
 import { EVENT_TYPE, escapeHtml, w2NotSent as tplW2NotSent } from "@payroll/notifications";
 import { daysUntil, isSupportOnly, type W2NotSentEmployee } from "@payroll/shared";
@@ -50,10 +50,15 @@ async function withAsFiled(
   return notSent.map((employee) => {
     const entry = entries.get(employee.employeeId);
     if (entry === undefined) return employee;
-    const { canPrint, reason, state } = entry;
+    const { canPrint, reason, state, olderCopy } = entry;
     return {
       ...employee,
-      asFiled: { canPrint, ...(reason ? { reason } : {}), ...(state ? { state } : {}) },
+      asFiled: {
+        canPrint,
+        ...(reason ? { reason } : {}),
+        ...(state ? { state } : {}),
+        ...(olderCopy ? { olderCopy } : {}),
+      },
     };
   });
 }
@@ -103,12 +108,19 @@ function mailedState({ body, cases }: StoredEmail, e: NamedEmployee): string | n
 
 /** The year's emails, oldest first, without those that failed. Their text is only compared, never logged. */
 async function storedEmails(db: Pick<Db, "select">, year: number): Promise<StoredEmail[]> {
+  // The query leaves out the other years; this decides.
   // "$" is the end of the whole body, so nothing inside an email can pass for its marker.
   const comment = new RegExp(`<!-- ${markerStart(year)}([a-z0-9_]+):([a-z0-9_,-]+) -->$`);
   const rows = await db
     .select({ body: emailOutbox.bodyHtml })
     .from(emailOutbox)
-    .where(and(eq(emailOutbox.eventType, EVENT_TYPE.w2NotSent), ne(emailOutbox.status, "failed")))
+    .where(
+      and(
+        eq(emailOutbox.eventType, EVENT_TYPE.w2NotSent),
+        ne(emailOutbox.status, "failed"),
+        like(emailOutbox.bodyHtml, `%<!-- ${markerStart(year)}%`),
+      ),
+    )
     .orderBy(emailOutbox.id);
   return rows.flatMap(({ body }) => {
     const [, stage, cases] = comment.exec(body) ?? [];

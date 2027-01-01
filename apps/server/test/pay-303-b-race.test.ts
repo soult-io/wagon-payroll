@@ -5,7 +5,7 @@
  * request runs to its end just before a transaction, and the order of the locks
  * is read from the statements. Independent test author; rule, amounts and days
  * in pay-303-b-harness.ts. The implementer may not edit this file. Synthetic
- * data only. "guard:" = holds without the posting too.
+ * data only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -207,7 +207,7 @@ describe("PAY-303 B. something fails", () => {
   });
 });
 
-describe("PAY-303 B. the first run after an upgrade", () => {
+describe("PAY-303 B. a year filed weeks ago, with W-2s online that still differ from the filed ones", () => {
   it("several employees of a year filed weeks ago: each once; who has the filed W-2 gets nothing", async () => {
     const wrong = [await posted(env), await posted(env, [SMALL], { name: "Bea Online" })];
     const right = await posted(env, BOTH, { name: "Cal Right" });

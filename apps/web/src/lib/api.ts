@@ -16,6 +16,8 @@ import type {
   FiledMismatch,
   GivenAsFiledEntry,
   GivenDiffersEntry,
+  OwnCopyEntry,
+  OwnCopyGivenEntry,
   StateNumberGiven,
   W2IssueCode,
   W2NotSentEmployee,
@@ -1633,6 +1635,8 @@ export interface W2FiguresRow {
   filedMismatch?: FiledMismatch;
   /** PAY-303 — the W-2 online differs from the filed one, and what corrects it (2026+). */
   filedCorrection?: FiledCorrectionState;
+  /** PAY-317 — own copies on record, and the app still posts the corrected business name or address. */
+  employerCorrectionToPost?: true;
 }
 
 /** PAY-317 — what the owner confirmed about the W-2 before a print. */
@@ -1694,6 +1698,12 @@ export interface MyW2Year {
   accessThrough: string;
   /** PAY-304 — nobody can tell which employer name and address the given W-2 shows. */
   employerNotKnown?: true;
+}
+
+/** PAY-317 — a paper W-2 that the employer recorded as given; `on`: ISO date. */
+export interface MyOwnCopy {
+  year: number;
+  on: string;
 }
 
 /** PAY-162 — a filing-level block issue on the tax-filings list. */
@@ -1871,7 +1881,25 @@ export const adminFilingsApi = {
       givenAsFiled: GivenAsFiledEntry[];
       /** PAY-317: who has a W-2 while the one here differs from the filing. */
       givenDiffers: GivenDiffersEntry[];
+      /** PAY-317: for whom the owner can record their own copies, and for whom they did. */
+      ownCopy: OwnCopyEntry[];
+      ownCopyGiven: OwnCopyGivenEntry[];
     }>(`/api/admin/annual-forms/w2?year=${year}`),
+  /** PAY-317 — the owner handed over or mailed their own copies of the filed W-2. */
+  w2OwnCopyGiven: (
+    employeeId: number,
+    year: number,
+    input: { handedOn: string; confirmed: string[]; textVersion: number },
+  ) =>
+    post<{ id: number; corrected: boolean }>(
+      `/api/admin/annual-forms/w2/${employeeId}/own-copy-given?year=${year}`,
+      input,
+    ),
+  w2OwnCopyTakeBack: (employeeId: number, year: number, id: number) =>
+    post<{ takenBack: true }>(
+      `/api/admin/annual-forms/w2/${employeeId}/own-copy-given/take-back?year=${year}`,
+      { id },
+    ),
   // PAY-317 — the W-2 as it was filed: what would print, the print, its PDF, and that it was given
   w2AsFiled: (employeeId: number, year: number) =>
     get<AsFiledDetails>(`/api/admin/annual-forms/w2/${employeeId}/as-filed?year=${year}`),
@@ -1997,7 +2025,13 @@ export const myW2Api = {
    * PAY-217: + former (former employees only; their years furnished online).
    */
   list: () =>
-    get<{ w2s: MyW2Year[]; upcomingYear: number | null; former?: FormerW2Info }>("/api/my/w2"),
+    get<{
+      w2s: MyW2Year[];
+      upcomingYear: number | null;
+      /** PAY-317 — the years for which the employer recorded a paper W-2. */
+      ownCopyGiven: MyOwnCopy[];
+      former?: FormerW2Info;
+    }>("/api/my/w2"),
   pdfUrl: (year: number) => `/api/my/w2/${year}/pdf`,
   consent: () => get<W2ConsentStatus>("/api/my/w2/consent"),
   /** PAY-208 D-B: the one-page test PDF with a single-use code. */

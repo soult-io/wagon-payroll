@@ -76,7 +76,9 @@ const F2: Look = { runs: [MARCH, JUNE] };
 /** Details, list, print and PDF agree on the mark. */
 async function prints(p: Person, corrected: boolean, l: Look, ask = askOf()): Promise<number> {
   expect(said(await details(env, p))).toEqual([200, expect.objectContaining({ corrected, ask })]);
-  expect(await offered(env, p)).toEqual(canPrint(p, { corrected, ask }));
+  expect(await offered(env, p)).toEqual(
+    canPrint(p, { corrected, ask, ...(corrected ? { olderCopy: true as const } : {}) }),
+  );
   const printId = await printed(env, p, { corrected, ask });
   expect(await look(await openLink(env, p, printId))).toEqual(packetLook(p, { ...l, corrected }));
   return printId;

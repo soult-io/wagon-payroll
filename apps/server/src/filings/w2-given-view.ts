@@ -2,7 +2,8 @@
  * PAY-317: what the W-2/W-3 page says about employees who were given a W-2: whose
  * W-2 of now differs from the filing, which one they have, and whether the
  * ordinary print and "given on paper" are open. It only reads, and returns ids
- * and codes: never a name, amount, SSN, EIN or hash.
+ * and codes, and the name of somebody who has no W-2 now: never an amount, SSN, EIN
+ * or hash.
  */
 
 import { and, eq, inArray } from "drizzle-orm";
@@ -14,7 +15,7 @@ import { employerOnW2s } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { canBeGiven, type ReadableW2Figures, type W2Figures } from "./annual.js";
 import { linksInForceOf } from "./w2-as-filed-link.js";
-import { heldW2 } from "./w2-as-filed-policy.js";
+import { heldW2, judgeCopy } from "./w2-as-filed-policy.js";
 import {
   type CopyContext,
   copyContext,
@@ -24,6 +25,7 @@ import {
 import {
   type EmployerCorrection,
   type FiledYear,
+  type FrozenFigures,
   filedEmployerCorrections,
   filedMismatches,
   filedYearOf,
@@ -31,12 +33,14 @@ import {
   furnishingRowsByEmployee,
   isDelivered,
   isInHand,
+  isSettled,
   latestRow,
   type OrdinaryCopy,
   ordinaryCopies,
   packetCorrected,
   withFiledFigures,
 } from "./w2-furnish-core.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 
 type ReadDb = Pick<Db, "select">;
 
@@ -66,11 +70,32 @@ export async function givenW2View(
   const corrections = await filedEmployerCorrections(db, year, printable, rows);
   const copies = await ordinaryCopies(db, year, printable, rows, corrections);
   const hasForm = hasTemplate(year, "fw2");
+  const givenDiffers = await givenDiffersOf(db, year, printable, rows, corrections, copies);
   return {
-    givenDiffers: await givenDiffersOf(db, year, printable, rows, corrections, copies),
+    givenDiffers: await withNames(db, givenDiffers, new Set(figures.map((f) => f.employeeId))),
     canPrint: (id) => hasForm && copies.get(id)?.print === "ok",
     canMarkPaper: (id) => hasForm && copies.get(id)?.mark === "ok",
   };
+}
+
+/** The record of the filing changed for them, and they have no W-2 now: no row of the list names them. */
+async function withNames(
+  db: ReadDb,
+  entries: readonly GivenDiffersEntry[],
+  withW2: ReadonlySet<number>,
+): Promise<GivenDiffersEntry[]> {
+  const isUnnamed = (e: GivenDiffersEntry) => e.recordChanged && !withW2.has(e.employeeId);
+  const ids = entries.filter(isUnnamed).map((e) => e.employeeId);
+  if (ids.length === 0) return [...entries];
+  const people = await db
+    .select({ id: employees.id, legalName: employees.legalName })
+    .from(employees)
+    .where(inArray(employees.id, ids));
+  const names = new Map(people.map((p) => [p.id, p.legalName]));
+  return entries.map((e) => {
+    const legalName = names.get(e.employeeId);
+    return legalName === undefined ? e : { ...e, legalName };
+  });
 }
 
 async function givenDiffersOf(
@@ -99,22 +124,24 @@ async function givenDiffersOf(
     .map((employeeId) => {
       const own = of(employeeId);
       const f = now.get(employeeId);
-      const bounced = hasBounced(own, failed);
+      const { bounced, reached } = reachedCopies(own, failed);
       const asFiled = filed.revision.figures.get(employeeId) ?? null;
-      const reached = copiesReached(own, failed, bounced);
+      const changedAfter = gotAnotherAfter(ctx, own, failed, asFiled);
+      const isReprint = f !== undefined && isSameReprint(ctx, f, own, copies.get(employeeId));
       return {
         employeeId,
         has: heldW2(reached.map((r) => copyFactsOf(ctx, r, own, asFiled))),
         bounced,
-        canReprint: f !== undefined && isSameReprint(ctx, f, own, copies.get(employeeId)),
+        canReprint: isReprint && !changedAfter,
         ...(changed.has(employeeId) ? { recordChanged: true as const } : {}),
+        ...(changedAfter ? { changedAfter: true as const } : {}),
       };
     })
     .sort((a, b) => a.employeeId - b.employeeId);
 }
 
 /**
- * PAY-317, PAY-303: given a W-2, not one printed as filed, and the revisions of
+ * PAY-317, PAY-303: given a W-2, not one as filed, and the revisions of
  * the filing don't agree on it (revisionsDisagree); with their copies. Whatever
  * their W-2 is now.
  */
@@ -126,7 +153,9 @@ async function givenWhereRevisionsDisagree(
   if (ids.length === 0) return new Map();
   const rows = await furnishingRowsByEmployee(db, ids, taxYear);
   const asFiled = await linksInForceOf(db, ids, taxYear);
-  return new Map([...rows].filter(([id, own]) => isDelivered(own) && !asFiled.has(id)));
+  const ownCopies = await ownCopiesOf(db, ids, taxYear);
+  const isAsFiled = (id: number) => asFiled.has(id) || ownCopies.has(id);
+  return new Map([...rows].filter(([id, own]) => isDelivered(own) && !isAsFiled(id)));
 }
 
 /** Given a W-2, but not as it was filed, and their next copy would be neither the filed one nor owed. */
@@ -139,7 +168,7 @@ async function whoDiffers(
 ): Promise<number[]> {
   const given = figures.filter(
     (f) =>
-      !f.inForce?.asFiled &&
+      !isSettled(f) &&
       corrections.get(f.employeeId) !== "owed" &&
       isDelivered(rows.get(f.employeeId) ?? []),
   );
@@ -196,27 +225,57 @@ export async function postingNotices(
 }
 
 /** The postings among `rows` whose email failed. */
-async function failedNotices(db: ReadDb, rows: readonly FurnishingRow[]): Promise<Set<number>> {
+export async function failedNotices(
+  db: ReadDb,
+  rows: readonly FurnishingRow[],
+): Promise<Set<number>> {
   const notices = await postingNotices(db, rows);
   return new Set([...notices].filter(([, n]) => n.status === "failed").map(([id]) => id));
 }
 
-/** The last posting didn't arrive, and no paper copy was recorded after it. */
-function hasBounced(rows: readonly FurnishingRow[], failed: ReadonlySet<number>): boolean {
-  const posted = latestRow(rows, "portal_notice");
-  if (posted === null || !failed.has(posted.id)) return false;
-  return (latestRow(rows, "paper_handed")?.id ?? 0) < posted.id;
-}
-
-/** The last copy delivered; after a bounced notice, everything else that did reach them. */
-function copiesReached(
+/**
+ * What reached one employee, from all of their rows; `failed`: failedNotices.
+ * `bounced`: the last posting didn't arrive, and no paper copy was recorded after
+ * it. `reached`: the last copy delivered, or then everything else that did reach
+ * them.
+ */
+export function reachedCopies(
   rows: readonly FurnishingRow[],
   failed: ReadonlySet<number>,
-  bounced: boolean,
-): FurnishingRow[] {
-  if (bounced) return rows.filter((r) => isInHand(r) && !failed.has(r.id));
+): { bounced: boolean; reached: FurnishingRow[] } {
+  const posted = latestRow(rows, "portal_notice");
+  const bounced =
+    posted !== null &&
+    failed.has(posted.id) &&
+    (latestRow(rows, "paper_handed")?.id ?? 0) < posted.id;
+  if (bounced) return { bounced, reached: inHandOf(rows, failed) };
   const last = latestRow(rows.filter((r) => isDelivered([r])));
-  return last ? [last] : [];
+  return { bounced, reached: last ? [last] : [] };
+}
+
+/** Every copy that is in hand, without the postings whose email failed. */
+export function inHandOf(
+  rows: readonly FurnishingRow[],
+  failed: ReadonlySet<number>,
+): FurnishingRow[] {
+  return rows.filter((r) => isInHand(r) && !failed.has(r.id));
+}
+
+/**
+ * After the filing, a copy reached them that isn't the filed W-2. One that differs
+ * only in an EIN corrected since stays theirs (PAY-304) and doesn't count.
+ * `filed`: their figures in the latest revision.
+ */
+export function gotAnotherAfter(
+  ctx: CopyContext,
+  rows: readonly FurnishingRow[],
+  failed: ReadonlySet<number>,
+  filed: FrozenFigures | null,
+): boolean {
+  return inHandOf(rows, failed)
+    .map((r) => copyFactsOf(ctx, r, rows, filed))
+    .map((c) => (c.figures === "ein" ? { ...c, figures: "same" as const } : c))
+    .some((c) => judgeCopy(c) === "different_after");
 }
 
 /** The packet would be the very copy they have: figures, mark, name and SSN. */

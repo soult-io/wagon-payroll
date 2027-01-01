@@ -8,6 +8,8 @@ import { employees } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import {
   type AsFiledEntry,
+  byNameThenId,
+  CORRECTED_WRITTEN,
   type GivenAsFiledEntry,
   W2_CONSENT_GATE_FROM_TAX_YEAR,
 } from "@payroll/shared";
@@ -19,6 +21,8 @@ import {
   type AsFiledPerson,
   type AsFiledYear,
   asFiledYear,
+  judgedByRevision,
+  verdictsOf,
   verifiedRow,
 } from "./w2-as-filed-facts.js";
 import {
@@ -28,10 +32,11 @@ import {
   type PrintEvent,
   printEventsOf,
 } from "./w2-as-filed-link.js";
-import { markFor, mayPrint, questionsFor } from "./w2-as-filed-policy.js";
+import { markFor, mayPrint, ownCopyQuestions, questionsFor } from "./w2-as-filed-policy.js";
 import {
   type FiledYear,
   filedMismatches,
+  isInHand,
   yearFiledRows,
   recordChanged,
   withoutCopy,
@@ -45,13 +50,6 @@ interface AsFiledView {
 }
 
 const NOTHING: AsFiledView = { asFiled: [], givenAsFiled: [] };
-
-type Named = Pick<AsFiledEntry, "legalName" | "employeeId">;
-
-function byNameThenId(a: Named, b: Named): number {
-  if (a.legalName !== b.legalName) return a.legalName < b.legalName ? -1 : 1;
-  return a.employeeId - b.employeeId;
-}
 
 /** Everybody who was ever in the year's filing, with their name of today: only they can have a print. */
 async function everFiled(db: ReadDb, year: number): Promise<Map<number, string>> {
@@ -89,6 +87,13 @@ function printView(prints: readonly PrintEvent[], print: PrintEvent, appTz: stri
   };
 }
 
+/** They have a different W-2 from before the filing: the owner's own copies need CORRECTED. */
+function hasOlderCopy(filing: AsFiledYear, employeeId: number): boolean {
+  const copies = (filing.furnished.get(employeeId) ?? []).filter(isInHand);
+  const judged = judgedByRevision(filing, employeeId, copies);
+  return ownCopyQuestions(verdictsOf(judged)).includes(CORRECTED_WRITTEN);
+}
+
 function neededBy(
   filing: AsFiledYear,
   names: ReadonlyMap<number, string>,
@@ -108,6 +113,7 @@ function neededBy(
       now,
       revision: filing.filed.revision.number,
       ...decisionOf(facts),
+      ...(hasOlderCopy(filing, employeeId) ? { olderCopy: true as const } : {}),
       ...(print ? { print: printView(own, print, appTz) } : {}),
     });
   }

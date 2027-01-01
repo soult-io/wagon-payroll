@@ -43,6 +43,8 @@ import W2AsFiledWindow from "./W2AsFiledWindow.vue";
 const props = defineProps<{
   entry: AsFiledEntry;
   due: { year: number; dueDate: string; phase: DuePhase };
+  /** The owner's own copies can be recorded instead; "corrected": they need the mark. */
+  own: "plain" | "corrected" | undefined;
 }>();
 const emit = defineEmits<{ closed: [outcome: AsFiledOutcome] }>();
 
@@ -58,7 +60,11 @@ const status = ref("");
 const frame = ref<InstanceType<typeof W2AsFiledWindow> | null>(null);
 const messageBox = ref<HTMLElement | null>(null);
 
-const context = computed(() => ({ name: props.entry.legalName, ...props.due }));
+const context = computed(() => ({
+  name: props.entry.legalName,
+  ...props.due,
+  own: props.own,
+}));
 const questions = computed(() =>
   details.value ? printQuestions(details.value, context.value) : null,
 );

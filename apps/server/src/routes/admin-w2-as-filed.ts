@@ -7,8 +7,11 @@
  * - POST as-filed/prints: the owner's answers; a print.
  * - GET as-filed/print-packet: the PDF of a print, for its admin, on its day.
  * - POST as-filed/given-on-paper: the day the copies were handed over or mailed.
+ * - POST own-copy-given: the day the owner handed over or mailed their own copies
+ *   of the W-2 they filed (filings/w2-own-copy-given.ts).
+ * - POST own-copy-given/take-back: takes that record back.
  *
- * All four are refused cross-site and same-site before auth, and no answer is
+ * All of them are refused cross-site and same-site before auth, and no answer is
  * cached. A refusal is a fixed code; an unexpected failure is one fixed body and
  * a log line with the error class.
  */
@@ -16,9 +19,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   COPIES_AS_FILED,
+  CORRECTED_WRITTEN,
   isAsFiledQuestion,
+  OWN_COPIES_AS_FILED,
   W2_AS_FILED_TEXT_VERSION,
   W2_CONSENT_GATE_FROM_TAX_YEAR,
+  W2_OWN_COPY_TEXT_VERSION,
   W2_PRINT_ENDED_TEXT,
 } from "@payroll/shared";
 import { z } from "zod";
@@ -34,6 +40,11 @@ import {
   W2PrintEndedError,
   W2PrintNotFoundError,
 } from "../filings/w2-as-filed.js";
+import {
+  OwnCopyNotFoundError,
+  recordOwnCopy,
+  takeBackOwnCopy,
+} from "../filings/w2-own-copy-given.js";
 import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import type { Guards } from "../plugins/guards.js";
 import { serviceError } from "./admin-annual-forms.js";
@@ -56,11 +67,11 @@ const asFiledYearQuery = z.object({
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const textVersion = z.literal(W2_AS_FILED_TEXT_VERSION);
 
+const noRepeat = (codes: readonly string[]) => new Set(codes).size === codes.length;
+
 const printBody = z.strictObject({
   revision: id,
-  confirmed: z
-    .array(z.string().refine(isAsFiledQuestion))
-    .refine((codes) => new Set(codes).size === codes.length),
+  confirmed: z.array(z.string().refine(isAsFiledQuestion)).refine(noRepeat),
   textVersion,
 });
 
@@ -70,6 +81,15 @@ const givenBody = z.strictObject({
   confirmed: z.tuple([z.literal(COPIES_AS_FILED)]),
   textVersion,
 });
+
+const ownCopyBody = z.strictObject({
+  handedOn: z.string(),
+  confirmed: z.array(z.enum([OWN_COPIES_AS_FILED, CORRECTED_WRITTEN])).refine(noRepeat),
+  textVersion: z.literal(W2_OWN_COPY_TEXT_VERSION),
+});
+
+/** A row id is an int4; a larger number would be a database error. */
+const takeBackBody = z.strictObject({ id: z.number().int().positive().max(2_147_483_647) });
 
 interface Target {
   employeeId: number;
@@ -116,7 +136,8 @@ function sendEnded(req: FastifyRequest, reply: FastifyReply) {
 
 function refuse(err: unknown, req: FastifyRequest, reply: FastifyReply) {
   if (err instanceof W2PrintEndedError) return sendEnded(req, reply);
-  if (err instanceof W2PrintNotFoundError) return reply.code(404).send(NOT_FOUND);
+  if (err instanceof W2PrintNotFoundError || err instanceof OwnCopyNotFoundError)
+    return reply.code(404).send(NOT_FOUND);
   if (err instanceof HandedOnError) return reply.code(400).send({ error: "invalid_date" });
   try {
     return serviceError(err, reply);
@@ -129,12 +150,13 @@ function refuse(err: unknown, req: FastifyRequest, reply: FastifyReply) {
 
 export function registerAdminW2AsFiledRoutes(app: FastifyInstance, deps: Deps): void {
   const { db, config, guards } = deps;
-  const base = "/api/admin/annual-forms/w2/:employeeId/as-filed";
+  const w2 = "/api/admin/annual-forms/w2/:employeeId";
+  const base = `${w2}/as-filed`;
   const guarded = {
     preHandler: [refuseCrossSite, guards.requireRole("admin")],
     onSend: noStore,
   };
-  // These three decrypt.
+  // The first three decrypt.
   const limited = { ...guarded, config: { rateLimit: PDF_RATE_LIMIT } };
 
   app.get(base, limited, async (req, reply) => {
@@ -193,6 +215,31 @@ export function registerAdminW2AsFiledRoutes(app: FastifyInstance, deps: Deps): 
         actorOf(req),
       );
       return { furnished: "paper", corrected };
+    } catch (err) {
+      return refuse(err, req, reply);
+    }
+  });
+
+  app.post(`${w2}/own-copy-given`, limited, async (req, reply) => {
+    const target = targetOf(req, reply);
+    const body = target && bodyOf(ownCopyBody, req, reply);
+    if (!body) return reply;
+    const { employeeId, year } = target;
+    try {
+      return await recordOwnCopy({ db, config }, employeeId, year, body, actorOf(req));
+    } catch (err) {
+      return refuse(err, req, reply);
+    }
+  });
+
+  app.post(`${w2}/own-copy-given/take-back`, limited, async (req, reply) => {
+    const target = targetOf(req, reply);
+    const body = target && bodyOf(takeBackBody, req, reply);
+    if (!body) return reply;
+    const { employeeId, year } = target;
+    try {
+      await takeBackOwnCopy({ db, config }, employeeId, year, body.id, actorOf(req));
+      return { takenBack: true };
     } catch (err) {
       return refuse(err, req, reply);
     }

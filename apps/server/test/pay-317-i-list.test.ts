@@ -281,7 +281,7 @@ describe("I. a later copy was recorded after the one as filed", () => {
 
     const { asFiled, givenAsFiled } = await arrays(env);
     expect([asFiled, givenAsFiled]).toEqual([[], []]);
-    expect(await differing(env, p)).toEqual(entry(p, "unknown", { canReprint: true }));
+    expect(await differing(env, p)).toEqual(entry(p, "unknown", { changedAfter: true }));
     expect(await rowOf(env, p)).toMatchObject({
       filedMismatch: "differs",
       furnished: "paper",
@@ -340,7 +340,7 @@ describe("I. 80. the packet is exactly the copy she has", () => {
     const on = "2027-01-14";
     await insertGiven(env, p, { runs: [MARCH, AUGUST], method: "admin_print", on });
     await insertGiven(env, p, { runs: BOTH, method: "paper_handed", on });
-    expect(await differing(env, p)).toEqual(entry(p, "unknown"));
+    expect(await differing(env, p)).toEqual(entry(p, "unknown", { changedAfter: true }));
   });
 });
 

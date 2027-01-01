@@ -1043,6 +1043,7 @@ describe("my W-2 routes", () => {
       ],
       // PAY-208 (2.2b, OD5): no issued year still waiting for January.
       upcomingYear: null,
+      ownCopyGiven: [],
     });
 
     const pdf = await t.app.inject({
@@ -1075,7 +1076,7 @@ describe("my W-2 routes", () => {
     const session = await sessionFor(contractorUser.email);
     const list = await t.app.inject({ method: "GET", url: "/api/my/w2", headers: session });
     expect(list.statusCode, list.body).toBe(200);
-    expect(list.json()).toEqual({ w2s: [], upcomingYear: null });
+    expect(list.json()).toEqual({ w2s: [], upcomingYear: null, ownCopyGiven: [] });
     const pdf = await t.app.inject({
       method: "GET",
       url: "/api/my/w2/2025/pdf",

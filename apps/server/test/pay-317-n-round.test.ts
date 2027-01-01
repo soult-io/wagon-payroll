@@ -65,6 +65,7 @@ import {
 } from "./pay-317-harness.js";
 import { insertGiven } from "./pay-317-i-harness.js";
 import { T210 } from "./pay-303-a-copy.js";
+import { T183 } from "./pay-317-o-page-copy.js";
 import * as T from "./pay-317-page-copy.js";
 import {
   answerAll,
@@ -588,9 +589,9 @@ describe("N. the paper copy of a former employee", () => {
     expect(buttons(p.root, HANDED)).toEqual([]);
   });
 
-  it("guard: no reason: the copies of the W-2 that was filed", async () => {
+  it("her W-2 can be printed as filed: where the button is", async () => {
     const p = await open(null);
-    expect(paperCopy(p, ANN)).toBe(T.T116);
+    expect(paperCopy(p, ANN)).toBe(T183);
     expect(buttons(p.root, HANDED)).toEqual([]);
   });
 

@@ -76,6 +76,7 @@ import {
   text,
 } from "./pay-316-pr2-page.js";
 
+import { T121, T123 } from "./pay-317-o-page-copy.js";
 import { T1, T5, T6, T88 } from "./pay-317-page-copy.js";
 import { showsOnly } from "./pay-317-page-driver.js";
 
@@ -130,7 +131,7 @@ describe("the note and the email name the same people, for the same reasons", ()
     await make(env, s);
     await clearMail(env);
     await goTo(env, DAY);
-    expect(text(noteOf(await filingPage()))).toBe(noteText(s, "before"));
+    expect(text(noteOf(await filingPage()))).toBe(noteText({ ...s, own: true }, "before"));
     await send(env, DAY);
     const [mail] = await mailsOfA(env);
     expect(bodyOfMail(mail?.bodyHtml ?? "")).toBe(emailParts(s, "before").join(" "));
@@ -144,7 +145,7 @@ describe("R2-1: Lee isn't in the filing, and neither is somebody the note doesn'
   async function notRecompute(): Promise<void> {
     await clearMail(env);
     await goTo(env, DAY);
-    expect(text(noteOf(await filingPage()))).toBe(noteText(S, "before"));
+    expect(text(noteOf(await filingPage()))).toBe(noteText({ ...S, own: true }, "before"));
     await send(env, DAY);
     const [mail] = await mailsOfA(env);
     const body = bodyOfMail(mail?.bodyHtml ?? "");
@@ -209,12 +210,14 @@ describe("G5: Ann's W-2 changed after the filing, then she left electronic deliv
       expect(tags(c.Delivery)[0]).toEqual(["paper", "secondary"]);
       expect(text(c.Delivery)).not.toContain(ROW.tag);
       // PAY-317 (R3): a W-2 that differs from the filing is neither corrected nor owed, printed or not.
-      // So it is printed as it was filed, not as it is now.
+      // So it is printed as it was filed, not as it is now, or their own copies are recorded.
       showsOnly(c.Documents, [
         T88,
         PENDING.PAPER_D.slice(T88.length).trim(),
         T5,
         T1,
+        T123("Ann Online"),
+        T121,
         "Download Copy D",
         T6,
       ]);

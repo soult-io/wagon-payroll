@@ -1,6 +1,6 @@
 /**
  * PAY-303, part B, page — the strings as approved, typed out and never imported
- * from the app (T192 to T197, T211, T219, T221). Test-only; the implementer may not
+ * from the app (T190, T192 to T197, T211, T219, T221). Test-only; the implementer may not
  * edit this file. Synthetic names only. Published method: 2026 General
  * Instructions for Forms W-2 and W-3, https://www.irs.gov/pub/irs-pdf/iw2w3.pdf,
  * and 26 CFR 31.6051-1(j)(5). The W-2 for 2026 is due February 1, 2027.
@@ -63,3 +63,16 @@ export const T221 = (name: string, failedOn: string, isOver: boolean): string =>
 /** Everybody else whose email failed. */
 export const GIVE_PAPER = (name: string, failedOn: string) =>
   `1 employee didn't get the email that their 2026 W-2 is ready: ${name} (email failed ${failedOn}). Give them a paper copy within 30 days.`;
+
+// ------------------------------------------------------------------ next to the owner's own copies
+
+/** The two paragraphs of the note about the business name or address. */
+export const NAME_NOTES = [
+  NAME_NOTE,
+  "If the W-2s you filed with Social Security (SSA) had the wrong name or address too, contact support right away, before the corrected W-2s go out. The employees need a Form W-2c instead, which this app doesn't make.",
+];
+export const T190 = (name: string) =>
+  `${name} also got a different W-2 online, so the corrected one has to go online too. We'll post it and email them, usually by the next morning. You don't need to do anything for that.`;
+/** The banner about rows for support while the EIN as filed isn't recorded; it counts them. */
+export const EIN_BANNER =
+  "1 employee's 2026 W-2 changed after they got it. Don't give them a new copy from this app. We didn't record which EIN you filed with, so the EIN on it could be wrong. Contact support.";

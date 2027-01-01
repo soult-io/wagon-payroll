@@ -4,10 +4,8 @@
  * can't be undone, so the owner enters the date and confirms what they gave.
  * Every string: lib/w2-as-filed-given.ts.
  */
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import Button from "primevue/button";
-import Checkbox from "primevue/checkbox";
-import DatePicker from "primevue/datepicker";
 import Message from "primevue/message";
 import type { AsFiledEntry } from "@payroll/shared";
 import type { AsFiledOutcome } from "../composables/useAsFiledW2s";
@@ -16,10 +14,7 @@ import { adminFilingsApi, ApiError } from "../lib/api";
 import {
   CONFIRM_MISSING_TEXT,
   confirmText,
-  DATE_HELP,
-  DATE_LABEL,
   dateError,
-  dateFormatHelp,
   GIVEN_LABEL,
   type GivenFailure,
   givenFailure,
@@ -28,6 +23,8 @@ import {
   NO_UNDO_TEXT,
 } from "../lib/w2-as-filed-given";
 import W2AsFiledWindow from "./W2AsFiledWindow.vue";
+import W2ConfirmCheck from "./W2ConfirmCheck.vue";
+import W2HandedOnField from "./W2HandedOnField.vue";
 
 const props = defineProps<{
   entry: AsFiledEntry;
@@ -39,7 +36,7 @@ const props = defineProps<{
   hasRow: boolean;
 }>();
 const emit = defineEmits<{ closed: [outcome: AsFiledOutcome] }>();
-const { companyToday, toIso, fromIso, longDate } = useDates();
+const { companyToday, toIso, longDate } = useDates();
 
 const visible = ref(true);
 const handedOn = ref<Date | null>(null);
@@ -51,28 +48,16 @@ const busy = ref(false);
 const messageBox = ref<HTMLElement | null>(null);
 let recorded = false;
 
-/**
- * The calendar offers only possible days. A typed date is never dropped for
- * that: the message says what is wrong with it.
- */
-const calendarOpen = ref(false);
-const range = computed(() =>
-  calendarOpen.value
-    ? {
-        minDate: fromIso(props.print.earliest) ?? undefined,
-        maxDate: fromIso(companyToday(props.timeZone)) ?? undefined,
-      }
-    : {},
-);
+watch(handedOn, () => {
+  dateProblem.value = null;
+});
+watch(confirmed, () => {
+  confirmMissing.value = false;
+});
 
 const heading = computed(
   () => failure.value?.title ?? givenTitle(props.entry.legalName, props.year),
 );
-const dateInput = computed(() => ({
-  "aria-describedby": `given-date-help given-date-format${dateProblem.value ? " given-date-error" : ""}`,
-  "aria-invalid": dateProblem.value ? "true" : undefined,
-  "aria-required": "true",
-}));
 
 async function focusOn(id: string): Promise<void> {
   await nextTick();
@@ -126,7 +111,7 @@ async function submit(): Promise<void> {
 }
 
 function onHidden(): void {
-  if (recorded) emit("closed", "given");
+  if (recorded) emit("closed", "done");
   else emit("closed", failure.value ? "reload" : "cancelled");
 }
 </script>
@@ -147,46 +132,21 @@ function onHidden(): void {
       </div>
       <template v-else>
         <p>{{ givenLead(entry.legalName) }}</p>
-        <div class="date">
-          <label for="given-date">{{ DATE_LABEL }}</label>
-          <DatePicker
-            v-model="handedOn"
-            input-id="given-date"
-            date-format="yy-mm-dd"
-            show-icon
-            :show-on-focus="false"
-            :disabled="busy"
-            :invalid="dateProblem !== null"
-            :pt="{ pcInputText: { root: dateInput } }"
-            v-bind="range"
-            @show="calendarOpen = true"
-            @hide="calendarOpen = false"
-            @update:model-value="dateProblem = null"
-          />
-          <p id="given-date-help" class="small">{{ DATE_HELP }}</p>
-          <p id="given-date-format" class="small">{{ dateFormatHelp(year) }}</p>
-          <p v-if="dateProblem" id="given-date-error" class="problem">{{ dateProblem }}</p>
-        </div>
-        <div>
-          <div class="confirm">
-            <Checkbox
-              v-model="confirmed"
-              binary
-              input-id="given-confirm"
-              :disabled="busy"
-              :invalid="confirmMissing"
-              :pt="{
-                input: {
-                  'aria-describedby': confirmMissing ? 'given-confirm-error' : undefined,
-                  'aria-required': 'true',
-                },
-              }"
-              @update:model-value="confirmMissing = false"
-            />
-            <label for="given-confirm">{{ confirmText(entry.legalName) }}</label>
-          </div>
-          <p v-if="confirmMissing" id="given-confirm-error" class="problem">{{ CONFIRM_MISSING_TEXT }}</p>
-        </div>
+        <W2HandedOnField
+          v-model="handedOn"
+          :year="year"
+          :earliest="print.earliest"
+          :time-zone="timeZone"
+          :disabled="busy"
+          :problem="dateProblem"
+        />
+        <W2ConfirmCheck
+          id="given-confirm"
+          v-model="confirmed"
+          :label="confirmText(entry.legalName)"
+          :problem="confirmMissing ? CONFIRM_MISSING_TEXT : null"
+          :disabled="busy"
+        />
         <p><strong>{{ NO_UNDO_TEXT }}</strong></p>
       </template>
     </div>
@@ -209,31 +169,3 @@ function onHidden(): void {
     </template>
   </W2AsFiledWindow>
 </template>
-
-<style scoped>
-.date {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-.date > label {
-  font-weight: 600;
-}
-.confirm {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.confirm label {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  cursor: pointer;
-}
-.problem {
-  color: var(--p-red-700);
-  font-weight: 600;
-}
-</style>

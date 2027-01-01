@@ -474,6 +474,8 @@ export interface AsFiledEntry {
   /** The ordinary print packet is open for them; only when canPrint is false. */
   ordinary?: true;
   corrected?: boolean;
+  /** They have a different W-2 from before the filing. */
+  olderCopy?: true;
   ask?: string[];
   print?: { id: number; on: string; earliest: string; corrected: boolean };
 }

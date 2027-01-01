@@ -324,6 +324,7 @@ describe("R7/R8 list fields", () => {
       ],
       // PAY-208 (2.2b): no issued year waiting for January.
       upcomingYear: null,
+      ownCopyGiven: [],
     });
   });
 

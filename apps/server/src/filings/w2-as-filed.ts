@@ -69,6 +69,7 @@ import {
   isDelivered,
   sameFiledFigures,
 } from "./w2-furnish-core.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 
 /** The PDF link of a print works for the admin who made it, on that day, while the filing stands. */
 export class W2PrintEndedError extends Error {
@@ -86,7 +87,7 @@ export class W2PrintNotFoundError extends Error {
   }
 }
 
-/** The day the copies were handed over isn't a date, is in the future, or is before the print. */
+/** The day the copies were handed over isn't a date, is in the future, or is before the first possible one. */
 export class HandedOnError extends Error {
   constructor() {
     super("not a day the copies can have been handed over");
@@ -119,7 +120,7 @@ interface Printable extends PrintSource {
 }
 
 /** The January gate, by the company's calendar; returns the day. */
-function assertAvailable(year: number, { appTz }: Pick<AppConfig, "appTz">): string {
+export function assertAvailable(year: number, { appTz }: Pick<AppConfig, "appTz">): string {
   const today = localDate(new Date(), appTz);
   if (isW2Available(year, today)) return today;
   throw new FilingServiceError(
@@ -129,7 +130,11 @@ function assertAvailable(year: number, { appTz }: Pick<AppConfig, "appTz">): str
 }
 
 /** Their W-2 of now; none when nothing was issued to them, or all of it was voided. */
-async function figuresNow(db: ReadDb, employeeId: number, year: number): Promise<W2Figures[]> {
+export async function figuresNow(
+  db: ReadDb,
+  employeeId: number,
+  year: number,
+): Promise<W2Figures[]> {
   try {
     return [await employeeW2Figures(db, employeeId, year)];
   } catch (err) {
@@ -232,14 +237,14 @@ function detailsOf({ revision, corrected, ask }: Printable, input: W2Input): AsF
 // ---------------------------------------------------------------------------
 
 /** The owner confirmed exactly what is asked now, in any order. */
-function assertAsked(ask: readonly string[], confirmed: readonly string[]): void {
+export function assertAsked(ask: readonly string[], confirmed: readonly string[]): void {
   const sent = new Set(confirmed);
   if (sent.size !== ask.length || !ask.every((q) => sent.has(q))) {
     throw new W2AsFiledError("w2_filed_changed");
   }
 }
 
-async function lockForFiling(tx: Tx, employeeId: number): Promise<void> {
+export async function lockForFiling(tx: Tx, employeeId: number): Promise<void> {
   await lockEmployee(tx, employeeId);
   await tx.execute(FILING_CLOSE_LOCK);
 }
@@ -414,7 +419,7 @@ export async function renderAsFiledPrint(
 // Given on paper
 // ---------------------------------------------------------------------------
 
-function assertHandedOn(handedOn: string, earliest: string, today: string): void {
+export function assertHandedOn(handedOn: string, earliest: string, today: string): void {
   if (!isIsoDate(handedOn) || handedOn > today || handedOn < earliest) throw new HandedOnError();
 }
 
@@ -508,8 +513,10 @@ export async function recordGivenAsFiled(
     if (link && isRepeat(link, body)) return { corrected: link.corrected };
     const { revision, corrected } = print;
     const row = (await yearFiledRows(tx, [employeeId], year)).find((r) => r.revision === revision);
+    const own = await ownCopiesOf(tx, [employeeId], year);
+    const hasCopy = link !== undefined || own.has(employeeId);
     const refusal = mayRecord({
-      delivered: link !== undefined || isDelivered(await furnishingRows(tx, employeeId, year)),
+      delivered: hasCopy || isDelivered(await furnishingRows(tx, employeeId, year)),
       printedRowReadable: verifiedRow(row) !== null,
     });
     if (refusal === "w2_already_given") throw new W2AsFiledError(refusal);

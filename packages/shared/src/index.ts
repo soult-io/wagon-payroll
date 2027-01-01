@@ -1,4 +1,5 @@
 export * from "./brand.js";
+export * from "./by-name.js";
 export * from "./change-requests.js";
 export * from "./money.js";
 export * from "./states.js";

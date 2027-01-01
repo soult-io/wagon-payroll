@@ -19,6 +19,7 @@ import {
   furnRows,
   insertFrozen,
   insertRawFurnishing,
+  markedPages,
 } from "./pay-223-harness.js";
 import { EIN_A, EIN_B, shown } from "./pay-299-harness.js";
 import { beforeTransaction, filedEin, savedByOldImage, typo } from "./pay-299b-harness.js";
@@ -430,10 +431,27 @@ describe("V4: a former employee keeps the checks of PAY-217", () => {
     );
   }
 
+  // PAY-317: what went online stays there through the access period (26 CFR 31.6051-1(j)(6)).
+  it.each(["portal_notice", "employee_download"] as const)(
+    "%s before the filing, then the amount changes: that copy, without a mark, nothing recorded",
+    async (how) => {
+      const ann = await electronic(env, "Ann Online");
+      await give(env, ann, how);
+      await fileIt(env);
+      await goTo(env, 14);
+      await addRuns(env, ann, [JUNE]);
+      await leaves(ann);
+      const before = await allRows(env);
+      const res = await download(env, ann);
+      expect(answer(res)).toEqual([200, "PDF"]);
+      expect(await amounts(res)).toEqual([AS_FILED]);
+      expect(await markedPages(res.rawPayload)).toEqual([]);
+      expect(await allRows(env)).toEqual(before);
+    },
+  );
+
   // Without any W-2 online there is no window, so the sign-in guard answers first (guards.ts).
   it.each([
-    ["portal_notice", 409, "w2_not_available"],
-    ["employee_download", 409, "w2_not_available"],
     ["paper_handed", 403, "account_disabled"],
     ["admin_print", 403, "account_disabled"],
   ] as [Give, number, string][])(

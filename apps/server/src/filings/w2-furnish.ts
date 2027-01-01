@@ -59,6 +59,7 @@ import {
   type EmployerCorrection,
   employerCorrectionOf,
   filedEmployerCorrections,
+  filedMismatches,
   filedYearOf,
   type FurnishingRow,
   furnishingRows,
@@ -66,9 +67,9 @@ import {
   freezeFigures,
   furnishingState,
   hashVersionFor,
+  isSettled,
   revisionsDisagree,
   heldCopy,
-  isCorrected,
   latestGivenCopies,
   latestRow,
   ONLINE_METHODS,
@@ -81,6 +82,8 @@ import {
   recordFurnishing,
   showsStateNumber,
   withoutCopy,
+  withoutOwnCopy,
+  isPostedForEmployer,
   w2FiguresHash,
   isDelivered,
 } from "./w2-furnish-core.js";
@@ -91,6 +94,7 @@ import {
   writeAsFiledEvent,
 } from "./w2-as-filed-link.js";
 import { W2AsFiledError } from "./w2-as-filed-policy.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 import {
   assertFormPrints,
   frozenW2Input,
@@ -100,7 +104,7 @@ import {
   VersionUnreadableError,
 } from "./w2-frozen.js";
 import { errorClass, FILING_CLOSE_LOCK, FilingServiceError } from "./shared.js";
-import { filedCorrectionsOf } from "./w2-filed-correction.js";
+import { filedCorrectionsOf, staysDueOnline } from "./w2-filed-correction.js";
 import {
   consentCoversYear,
   consentRowOf,
@@ -199,6 +203,7 @@ export async function currentFiguresWentOnline(
  * PAY-317: the packet of an employee who was given the W-2 as it was filed is
  * that copy again (reprintAsFiled), whatever their W-2 says now. PAY-303: a
  * download that only the copies online decide comes before it too (keptOnline).
+ * After the owner's own copies there is no packet.
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -263,6 +268,7 @@ async function packetAsGiven(
   { method, actorId }: { method: "employee_download" | "admin_print"; actorId: string },
 ): Promise<Buffer | null> {
   if (method === "admin_print") {
+    await assertNoOwnCopy(deps.db, employeeId, year);
     const link = await linkInForce(deps.db, employeeId, year);
     return link && reprintAsFiled(deps, link, actorId);
   }
@@ -291,6 +297,12 @@ function assertW2Available(year: number, { appTz }: Pick<AppConfig, "appTz">): v
     "invalid_transition",
     `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
   );
+}
+
+/** PAY-317: the owner's own copies are on record, so the app gives out no other paper. */
+async function assertNoOwnCopy(tx: Tx, employeeId: number, year: number): Promise<void> {
+  const own = await ownCopiesOf(tx, [employeeId], year);
+  if (own.size > 0) throw new W2AsFiledError("w2_already_given");
 }
 
 /**
@@ -436,7 +448,8 @@ async function inForceInput(
  * service errors (not_found, W2BlockedError, …); FormNotAvailableError
  * (409 form_not_available) when the year has no bundled W-2 form — no
  * paper copy can have been printed (D8). PAY-317: refused, before their W-2 of
- * now is read, for an employee who was given the one that was filed.
+ * now is read, for an employee who was given the one that was filed, printed here
+ * or the owner's own copy.
  */
 export async function markFurnishedOnPaper(
   deps: Deps,
@@ -446,6 +459,7 @@ export async function markFurnishedOnPaper(
 ): Promise<{ corrected: boolean }> {
   return deps.db.transaction(async (tx) => {
     await lockEmployee(tx, employeeId);
+    await assertNoOwnCopy(tx, employeeId, year);
     if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
     assertW2Available(year, deps.config);
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
@@ -510,7 +524,8 @@ function isOnHold(f: W2Figures): boolean {
 
 /**
  * R8 list fields for one W-2 (a blocked or unverified W-2 is never "corrected").
- * PAY-317: nor is one given as it was filed: a difference that is left takes a Form W-2c.
+ * PAY-317: nor is one given as it was filed, printed here or the owner's own copy: a
+ * difference that is left takes a Form W-2c.
  */
 function viewOf(
   f: W2Figures,
@@ -520,7 +535,7 @@ function viewOf(
   appTz: string,
 ): FurnishingView {
   const blocked = isOnHold(f);
-  const settled = f.inForce?.asFiled !== undefined;
+  const settled = isSettled(f);
   const version = hashVersionFor(year);
   const opts = { ...channel, version };
   const state = blocked
@@ -627,13 +642,36 @@ function settles(notice: W2Notice, failed: W2Notice): boolean {
  * that failure (by the time of the record: a paper copy can carry an earlier day).
  * PAY-303: also once a notice of the year that was written later was sent; the
  * last attempt says nothing here, because a failed one can be tried again after
- * that. Names only: no address, no amounts. Sorted by name.
+ * that. PAY-317: not those who were given the owner's own copies, whenever that was.
+ * Names only: no address, no amounts. Sorted by name.
  */
 export async function undeliveredW2Notices(
   db: Pick<Db, "select">,
   year: number,
   appTz: string,
-): Promise<{ employeeId: number; legalName: string; failedOn: string }[]> {
+): Promise<UndeliveredNotice[]> {
+  const failed = await failedW2Notices(db, year, appTz);
+  const own = await ownCopiesOf(
+    db,
+    failed.map((n) => n.employeeId),
+    year,
+  );
+  return failed.filter((n) => !own.has(n.employeeId));
+}
+
+export interface UndeliveredNotice {
+  employeeId: number;
+  legalName: string;
+  /** ISO date of the failed attempt, by the company's calendar. */
+  failedOn: string;
+}
+
+/** undeliveredW2Notices, also for those who were given the owner's own copies. */
+export async function failedW2Notices(
+  db: Pick<Db, "select">,
+  year: number,
+  appTz: string,
+): Promise<UndeliveredNotice[]> {
   const important = "IMPORTANT TAX RETURN DOCUMENT AVAILABLE: Your";
   const notices = await db
     .select({
@@ -678,7 +716,7 @@ export async function undeliveredW2Notices(
         inArray(w2Furnishings.method, ["paper_handed", "admin_print"]),
       ),
     );
-  const out: { employeeId: number; legalName: string; failedOn: string }[] = [];
+  const out: UndeliveredNotice[] = [];
   for (const [employeeId, f] of latest) {
     const answered = paper.some(
       (p) => p.employeeId === employeeId && p.recordedAt.getTime() > f.at.getTime(),
@@ -816,10 +854,29 @@ async function keptOnline(
   return copy ? { boxesHash: copy.boxesHash, corrected: copy.corrected } : "refused";
 }
 
+/** The tax years in which a W-2 was posted to the employee or downloaded by them. */
+export async function yearsOnline(
+  db: Pick<Db, "selectDistinct">,
+  employeeId: number,
+): Promise<number[]> {
+  const rows = await db
+    .selectDistinct({ year: w2Furnishings.taxYear })
+    .from(w2Furnishings)
+    .where(
+      and(
+        eq(w2Furnishings.employeeId, employeeId),
+        inArray(w2Furnishings.method, [...ONLINE_METHODS]),
+      ),
+    );
+  return rows.map((r) => r.year);
+}
+
 /**
- * PAY-303: the revisions of the filing don't agree on their W-2, so online they
- * get no other one. Not once they were given the W-2 as it was filed (PAY-317):
- * that is the one they get.
+ * In a filed year, no other W-2 goes online for them, because one of these holds:
+ * - They were given the owner's own copies.
+ * - The records of the filing disagree on their W-2.
+ * - They left or withdrew, and their W-2 of now differs from the filing.
+ * The last two don't apply after a W-2 was given as filed: that is the one they get.
  */
 async function onlyKeptOnline(
   db: Pick<Db, "select">,
@@ -828,8 +885,29 @@ async function onlyKeptOnline(
 ): Promise<boolean> {
   if (year < W2_CONSENT_GATE_FROM_TAX_YEAR) return false;
   const filed = await filedYearOf(db, year);
-  if (filed === null || !revisionsDisagree(filed.revision, employeeId)) return false;
-  return (await linkInForce(db, employeeId, year)) === null;
+  if (filed === null) return false;
+  if ((await ownCopiesOf(db, [employeeId], year)).size > 0) return true;
+  if (await linkInForce(db, employeeId, year)) return false;
+  if (revisionsDisagree(filed.revision, employeeId)) return true;
+  if (!(await hasLeftOrWithdrew(db, employeeId, year))) return false;
+  const figures = await printableFigures(db, employeeId, year);
+  return figures !== null && (await filedMismatches(db, filed, [figures])).size > 0;
+}
+
+/** They no longer work here, or their consent to W-2s online doesn't cover the year any more. */
+async function hasLeftOrWithdrew(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<boolean> {
+  const [employee] = await db
+    .select({ status: employees.status })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  const consent = await consentRowOf(db, employeeId);
+  const isUncovered = consent !== undefined && !consentCoversYear(consent, year);
+  return employee?.status === "terminated" || isUncovered;
 }
 
 /**
@@ -1071,17 +1149,22 @@ async function postCorrectionOnline(
 
 /**
  * The filing settles it: given as filed, or no correction for box c is owed after
- * it. The W-2 online that differs from the filed one is asked before (filedCorrection).
+ * it. The owner's own copies settle it too, unless the correction can still go
+ * online (staysDueOnline). The W-2 online that differs from the filed one is asked
+ * before (filedCorrection).
  */
 async function nothingOwed(
-  tx: Tx,
+  tx: Pick<Db, "select">,
   taxYear: number,
   figures: ReadableW2Figures,
   rows: readonly FurnishingRow[],
 ): Promise<boolean> {
   if (figures.inForce?.asFiled) return true;
-  if (!(await w2w3Filed(tx, taxYear))) return false;
-  return (await employerCorrectionOf(tx, taxYear, figures, rows)) !== "owed";
+  const { employeeId, ownCopy } = figures;
+  if (!(await w2w3Filed(tx, taxYear))) return ownCopy !== undefined;
+  const correction = await employerCorrectionOf(tx, taxYear, withoutOwnCopy(figures), rows);
+  if (correction !== "owed") return true;
+  return ownCopy !== undefined && !(await staysDueOnline(tx, taxYear, employeeId, rows));
 }
 
 /**
@@ -1120,6 +1203,60 @@ async function postFiledW2(
   return posted ? "w2_changed_notice_sent" : null;
 }
 
+type Employee = typeof employees.$inferSelect;
+
+/** A correction that is due, and how it reaches the employee. `consented`: to W-2s online, for the year. */
+type DueCorrection =
+  | { via: "online"; employee: Employee; userId: string; consented: boolean }
+  | { via: "paper"; employee: Employee };
+
+/**
+ * The correction that is due besides filedCorrection, for the daily step and for
+ * the owner's list; null: none. `figures`: with the owner's own copies, if any.
+ */
+async function ordinaryCorrection(
+  db: Pick<Db, "select">,
+  config: AppConfig,
+  taxYear: number,
+  figures: ReadableW2Figures,
+  rows: readonly FurnishingRow[],
+): Promise<DueCorrection | null> {
+  const { employeeId } = figures;
+  if (rows.length === 0 || (await nothingOwed(db, taxYear, figures, rows))) return null;
+  const current = withoutOwnCopy(figures);
+  const [employee] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+  if (employee?.employmentType !== "w2") return null;
+  const consented = (await electronicW2Channel(db, [employeeId], taxYear)).has(employeeId);
+  const consent = await consentRowOf(db, employeeId);
+  const electronicUntil = consented
+    ? null
+    : offChannelCutoff(employee, consent?.withdrawnAt ?? null, config.appTz);
+  const version = hashVersionFor(taxYear);
+  const hash = copyHash(employeeId, taxYear, current);
+  const counted = countedRows(rows, current);
+  const state = furnishingState(counted, hash, { consented, version, electronicUntil });
+  if (!state.correctionToFurnish) return null;
+  const { userId } = employee;
+  const goesOnline = consented || yearWentOnline(rows, consent, taxYear);
+  return goesOnline && userId
+    ? { via: "online", employee, userId, consented }
+    : { via: "paper", employee };
+}
+
+/** The correction is due on paper, with a courtesy mail when there is a login; null: the owner's own copies were it. */
+async function oweOnPaper(
+  tx: Tx,
+  config: AppConfig,
+  { id, userId }: { id: number; userId: string | null },
+  taxYear: number,
+  rows: readonly FurnishingRow[],
+  figures: ReadableW2Figures,
+): Promise<CorrectionFollowUp | null> {
+  if (figures.ownCopy) return null;
+  if (userId) await sendPaperCourtesy(tx, config, userId, id, taxYear, rows, figures);
+  return "w2_paper_correction_needed";
+}
+
 /**
  * R6 + review round D1: when the employee may hold a copy with other figures
  * and the latest DELIVERY of their channel is not the current figures,
@@ -1134,6 +1271,7 @@ async function postFiledW2(
  * In a year filed with SSA only the W-2 as filed goes out: for box c (PAY-304,
  * ruling 80), or when the one online differs from it and was posted before the
  * filing (PAY-303, filedCorrection). A change after the filing sends nothing.
+ * The owner's own copies never stop what is due online, and then they are the paper.
  * The caller holds the employee lock in `tx`, and the daily step FILING_CLOSE_LOCK
  * too: it isn't taken here, because a late issue calls this with SYNC_LOCK held,
  * which comes after it.
@@ -1148,47 +1286,67 @@ export async function furnishCorrectionIfNeeded(
   if (!isW2Available(taxYear, today)) return null;
   const rows = await furnishingRows(tx, employeeId, taxYear);
   if (rows.length === 0) return null;
-  const figures = await printableFigures(tx, employeeId, taxYear);
-  if (figures === null) return null;
+  const asRecorded = await printableFigures(tx, employeeId, taxYear);
+  if (asRecorded === null) return null;
+  // With the own copy, the guard of recordFurnishing would take everything as settled.
+  const figures = withoutOwnCopy(asRecorded);
   const correction = (await filedCorrectionsOf({ db: tx, config }, taxYear, [figures])).get(
     employeeId,
   );
   if (correction?.state === "to_post") {
     return postFiledW2(tx, config, { figures, taxYear, today, ...correction });
   }
-  if (await nothingOwed(tx, taxYear, figures, rows)) return null;
-  const hash = copyHash(employeeId, taxYear, figures);
-  const found = await tx.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
-  const employee = found[0];
-  if (employee?.employmentType !== "w2") return null;
-  const consented = (await electronicW2Channel(tx, [employeeId], taxYear)).has(employeeId);
-  const consent = await consentRowOf(tx, employeeId);
-  const electronicUntil = consented
-    ? null
-    : offChannelCutoff(employee, consent?.withdrawnAt ?? null, config.appTz);
-  const version = hashVersionFor(taxYear);
-  const counted = countedRows(rows, figures);
-  const state = furnishingState(counted, hash, { consented, version, electronicUntil });
-  if (!state.correctionToFurnish) return null;
-  const postOnline = consented || yearWentOnline(rows, consent, taxYear);
-  if (postOnline && employee.userId) {
-    const posted = await postCorrectionOnline(tx, config, {
-      employeeId,
-      userId: employee.userId,
-      former: employee.status === "terminated",
-      // Round 2 N3: off the channel (withdrawn or terminated) → paper too.
-      paperToo: !consented,
-      taxYear,
-      figures,
-      today,
-    });
-    // The latest notice already carries these figures (D2): never mail twice.
-    return posted ? "w2_changed_notice_sent" : null;
+  // Only support can correct the W-2 online, and the owner's list says so.
+  if (correction) return null;
+  const due = await ordinaryCorrection(tx, config, taxYear, asRecorded, rows);
+  if (due === null) return null;
+  if (due.via === "paper") {
+    return oweOnPaper(tx, config, due.employee, taxYear, rows, asRecorded);
   }
-  if (employee.userId) {
-    await sendPaperCourtesy(tx, config, employee.userId, employeeId, taxYear, rows, figures);
+  const posted = await postCorrectionOnline(tx, config, {
+    employeeId,
+    userId: due.userId,
+    former: due.employee.status === "terminated",
+    // Round 2 N3: off the channel (withdrawn or terminated) → paper too.
+    paperToo: !due.consented && !asRecorded.ownCopy,
+    taxYear,
+    figures,
+    today,
+  });
+  // The latest notice already carries these figures (D2): never mail twice.
+  return posted ? "w2_changed_notice_sent" : null;
+}
+
+/**
+ * PAY-317: who has the owner's own copies on record and still gets a corrected
+ * W-2 online for the employer's name or address: the next daily step posts it.
+ * `corrections` (filedCorrectionsOf) comes first, as there.
+ */
+export async function employerCorrectionsToPost(
+  deps: Deps,
+  taxYear: number,
+  figures: readonly W2Figures[],
+  corrections: ReadonlyMap<number, unknown>,
+): Promise<Set<number>> {
+  const { db, config } = deps;
+  const out = new Set<number>();
+  const today = localDate(new Date(), config.appTz);
+  const withOwnCopy = figures.filter(
+    (f): f is ReadableW2Figures =>
+      f.ownCopy !== undefined && !isOnHold(f) && !corrections.has(f.employeeId),
+  );
+  if (withOwnCopy.length === 0 || !isW2Available(taxYear, today)) return out;
+  if (!(await w2w3Filed(db, taxYear))) return out;
+  const ids = withOwnCopy.map((f) => f.employeeId);
+  const given = await furnishingRowsByEmployee(db, ids, taxYear);
+  for (const f of withOwnCopy) {
+    const { employeeId } = f;
+    const rows = given.get(employeeId) ?? [];
+    const due = await ordinaryCorrection(db, config, taxYear, f, rows);
+    const copy = { employeeId, taxYear, figures: withoutOwnCopy(f) };
+    if (due?.via === "online" && !isPostedForEmployer(copy, rows)) out.add(employeeId);
   }
-  return "w2_paper_correction_needed";
+  return out;
 }
 
 // ---------------------------------------------------------------------------

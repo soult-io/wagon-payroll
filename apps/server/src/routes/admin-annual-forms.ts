@@ -75,11 +75,16 @@ import {
 import type { W2Issue } from "../filings/w2-boxes.js";
 import { electronicW2Channel, readW2Contact, reconsentNeededFor } from "../filings/w2-consent.js";
 import { filedCorrectionsOf } from "../filings/w2-filed-correction.js";
-import { formerEmployeeW2Access, undeliveredW2Notices } from "../filings/w2-furnish.js";
+import {
+  employerCorrectionsToPost,
+  formerEmployeeW2Access,
+  undeliveredW2Notices,
+} from "../filings/w2-furnish.js";
 import { asFiledView } from "../filings/w2-as-filed-list.js";
 import { givenW2View } from "../filings/w2-given-view.js";
 import { W2AsFiledError } from "../filings/w2-as-filed-policy.js";
 import { filedYearView } from "../filings/w2-not-sent.js";
+import { ownCopyView } from "../filings/w2-own-copy-given.js";
 import { givenCopiesOf, releaseW2StateId, stateNumbersGiven } from "../filings/w2-state-release.js";
 import { noStore, PDF_RATE_LIMIT, refuseCrossSite } from "../plugins/fetch-site.js";
 import { FilingServiceError } from "../filings/shared.js";
@@ -151,6 +156,7 @@ function listRow(
   filed: {
     mismatch: FiledMismatch | undefined;
     correction: FiledCorrectionState | undefined;
+    employerToPost: boolean;
   },
 ) {
   const { employeeId, legalName, issues } = f;
@@ -180,6 +186,7 @@ function listRow(
     ...employerFlag,
     ...(filed.mismatch && { filedMismatch: filed.mismatch }),
     ...(filed.correction && { filedCorrection: filed.correction }),
+    ...(filed.employerToPost && { employerCorrectionToPost: true as const }),
   };
 }
 
@@ -288,11 +295,19 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
     const filedView = await filedYearView({ db, config }, q.data.year, compared);
     // PAY-317: who may need the W-2 as it was filed, and who was given it.
     const { asFiled, givenAsFiled } = await asFiledView({ db, config }, q.data.year, figures);
-    const linked = new Set(givenAsFiled.map((g) => g.employeeId));
+    // PAY-317: who may be, and who was, given the owner's own copies.
+    const own = await ownCopyView({ db, config }, q.data.year, figures);
+    const settled = new Set([...givenAsFiled, ...own.ownCopyGiven].map((g) => g.employeeId));
     // PAY-317: who has a W-2 that may differ from the filing, and which copies may still go out.
     const given = await givenW2View(db, q.data.year, figures);
     // PAY-303: whose W-2 online differs from the filed one, and what corrects it.
     const corrections = await filedCorrectionsOf({ db, config }, q.data.year, figures);
+    const employerToPost = await employerCorrectionsToPost(
+      { db, config },
+      q.data.year,
+      figures,
+      corrections,
+    );
     const undelivered = await undeliveredW2Notices(db, q.data.year, config.appTz);
     // PAY-217 step (b): former employees who can still get this W-2 online.
     const former = await formerEmployeeW2Access(
@@ -316,8 +331,11 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
           versions.get(f.employeeId),
           flags.get(f.employeeId),
           {
-            mismatch: linked.has(f.employeeId) ? undefined : filedView.mismatches.get(f.employeeId),
+            mismatch: settled.has(f.employeeId)
+              ? undefined
+              : filedView.mismatches.get(f.employeeId),
             correction: corrections.get(f.employeeId)?.state,
+            employerToPost: employerToPost.has(f.employeeId),
           },
         ),
       ),
@@ -350,6 +368,7 @@ export function registerAdminAnnualFormRoutes(app: FastifyInstance, deps: Deps):
         !e.canPrint && given.canPrint(e.employeeId) ? { ...e, ordinary: true } : e,
       ),
       givenAsFiled,
+      ...own,
     };
   });
 

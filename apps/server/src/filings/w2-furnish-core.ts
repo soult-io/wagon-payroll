@@ -53,6 +53,7 @@ import { appTz, localDayStart } from "../payroll/run-dates.js";
 import { worksheetHash } from "./shared.js";
 import { type W2BoxesCents, W2BlockedError } from "./w2-boxes.js";
 import { electronicW2Channel } from "./w2-consent.js";
+import { ownCopiesOf } from "./w2-own-copies.js";
 import { STATE_BOXES_FROM_YEAR } from "./w2-state.js";
 
 /** How a W-2 reached (or could reach) the employee. */
@@ -223,6 +224,16 @@ export interface CopyFigures extends W2HashFigures {
   inForce?: InForceCopy | undefined;
   /** PAY-304: the hashes of the prints that countedRows leaves out. */
   notGiven?: readonly string[] | undefined;
+  /** PAY-317: in a filed year, the employee was given the owner's own copies of the W-2 as filed (w2-own-copies.ts). */
+  ownCopy?: { corrected: boolean } | undefined;
+}
+
+/**
+ * PAY-317: they have the W-2 as it was filed, printed here or the owner's own
+ * copy. Nothing else is printed, marked as given, posted or mailed.
+ */
+export function isSettled(f: Pick<CopyFigures, "inForce" | "ownCopy">): boolean {
+  return f.inForce?.asFiled !== undefined || f.ownCopy !== undefined;
 }
 
 /**
@@ -252,9 +263,14 @@ export function countedRows<R extends { boxesHash: string }>(
   return notGiven ? rows.filter((r) => !notGiven.includes(r.boxesHash)) : rows;
 }
 
-/** The W-2 of now, also when a given copy stays in force. */
-export function withoutCopy<F extends Pick<CopyFigures, "inForce">>(figures: F): F {
-  return { ...figures, inForce: undefined };
+/** As if the owner's own copies weren't on record: they never stop a W-2 that has to go online (PAY-303). */
+export function withoutOwnCopy<F extends Pick<CopyFigures, "ownCopy">>(figures: F): F {
+  return { ...figures, ownCopy: undefined };
+}
+
+/** The W-2 of now, whatever copy they were given. */
+export function withoutCopy<F extends Pick<CopyFigures, "inForce" | "ownCopy">>(figures: F): F {
+  return { ...withoutOwnCopy(figures), inForce: undefined };
 }
 
 /** The hash of the W-2 the employee should hold: the version in force, else the current figures. */
@@ -1122,13 +1138,16 @@ export async function filedMismatchOf(
  * The employee was given the year's W-2, so no first notice is due. PAY-295
  * (federal SME B1): on the electronic channel only a posting with its notice
  * or a paper copy handed over counts; an opened print packet, a download
- * without a notice and a backfill row prove neither.
+ * without a notice and a backfill row prove neither. PAY-317: `own`, they were
+ * given the owner's own copies, which counts on both channels.
  */
 export function wasGiven(
   rows: readonly { method: string }[],
   year: number,
   electronic: boolean,
+  own: boolean,
 ): boolean {
+  if (own) return true;
   if (!electronic || year < W2_CONSENT_GATE_FROM_TAX_YEAR) return rows.length > 0;
   return isDelivered(rows);
 }
@@ -1146,7 +1165,10 @@ export async function notGivenOf(
 ): Promise<Set<number>> {
   const rows = await furnishingRowsByEmployee(db, ids, taxYear);
   const electronic = await electronicW2Channel(db, ids, taxYear);
-  return new Set(ids.filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, electronic.has(id))));
+  const own = await ownCopiesOf(db, ids, taxYear);
+  const isGiven = (id: number) =>
+    wasGiven(rows.get(id) ?? [], taxYear, electronic.has(id), own.has(id));
+  return new Set(ids.filter((id) => !isGiven(id)));
 }
 
 /** The employees of `ids` on the year's electronic channel who were not given its W-2 (wasGiven). */
@@ -1157,7 +1179,8 @@ export async function electronicNotGiven(
 ): Promise<number[]> {
   const electronic = await electronicW2Channel(db, ids, taxYear);
   const rows = await furnishingRowsByEmployee(db, [...electronic], taxYear);
-  return [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true));
+  const own = await ownCopiesOf(db, [...electronic], taxYear);
+  return [...electronic].filter((id) => !wasGiven(rows.get(id) ?? [], taxYear, true, own.has(id)));
 }
 
 /** The copy was posted, handed over or downloaded; a print or a backfill row alone proves none. */
@@ -1240,7 +1263,8 @@ interface FiledRules {
  * filing: such an error takes a Form W-2c. They still get the copy they have
  * again, the filed figures, a correction owed for box c, and, when SSA has no
  * W-2 of theirs yet, the W-2 of now. PAY-303: where the revisions of the filing
- * don't agree, only the copy they have, with the mark it has.
+ * don't agree, only the copy they have, with the mark it has. PAY-317: nothing
+ * after the owner's own copies.
  */
 function filedRule(
   { filed, mismatches, electronic, asFiled }: FiledRules,
@@ -1248,6 +1272,7 @@ function filedRule(
   given: { rows: readonly FurnishingRow[]; mayReprint: boolean; owed: boolean },
 ): Ordinary {
   const { employeeId, inForce } = f;
+  if (f.ownCopy) return both("w2_not_as_filed");
   if (inForce?.asFiled) {
     const changed = recordChanged(filed, { employeeId, boxesHash: inForce.boxesHash });
     return { print: changed ? "w2_not_as_filed" : "ok", mark: "w2_not_as_filed" };
@@ -1398,7 +1423,7 @@ export async function filedEmployerCorrections(
   const out = new Map<number, EmployerCorrection>();
   for (const f of figures) {
     // PAY-317: they have the W-2 as filed; if that one is wrong, it takes a Form W-2c.
-    const verdict = f.inForce?.asFiled ? SETTLED : verdicts.get(f.employeeId);
+    const verdict = isSettled(f) ? SETTLED : verdicts.get(f.employeeId);
     const kind =
       verdict &&
       correctionKind(verdict, noEin, () => revision !== null && matchesFiled(taxYear, f, revision));
@@ -1430,6 +1455,16 @@ function asPosted(
 ): CopyFigures {
   const posted = latestRow(rows, "portal_notice")?.boxesHash;
   return posted === copyHash(employeeId, taxYear, figures) ? figures : withoutCopy(figures);
+}
+
+/** The W-2 online is already the one that a correction for box c would post. */
+export function isPostedForEmployer(
+  row: { employeeId: number; taxYear: number; figures: CopyFigures },
+  rows: readonly FurnishingRow[],
+): boolean {
+  const { employeeId, taxYear } = row;
+  const hash = copyHash(employeeId, taxYear, asPosted(row, rows));
+  return latestRow(rows, "portal_notice")?.boxesHash === hash;
 }
 
 /** `current` with box c as on the given copy when that stands, so the two compare without it. */
@@ -1635,7 +1670,9 @@ export function givenCopyCheck(
  * when the furnishing row is then deduped — that heals a row written
  * without a freeze. Review round D2: the furnishing row is skipped only
  * when the LATEST row (highest id) of the same method already carries this
- * hash — figures that come back to an earlier hash are furnished again.
+ * hash — figures that come back to an earlier hash are furnished again. A paper
+ * copy is also recorded again when a copy of another method with other figures
+ * came after it.
  * Returns true when a furnishing row was written. The caller holds the
  * employee lock and read the figures in the same transaction (R10), so the
  * read-then-insert cannot race. FrozenFiguresRaceError when an entered
@@ -1676,19 +1713,11 @@ export async function recordFurnishing(
       source: "furnishing",
     });
   }
-  const last = await tx
-    .select({ boxesHash: w2Furnishings.boxesHash })
-    .from(w2Furnishings)
-    .where(
-      and(
-        eq(w2Furnishings.employeeId, row.employeeId),
-        eq(w2Furnishings.taxYear, row.taxYear),
-        eq(w2Furnishings.method, row.method),
-      ),
-    )
-    .orderBy(desc(w2Furnishings.id))
-    .limit(1);
-  if (last[0]?.boxesHash === boxesHash) return false;
+  const last = latestRow(rows, row.method);
+  const isReplaced =
+    row.method === "paper_handed" &&
+    rows.some((r) => last !== null && r.id > last.id && r.boxesHash !== boxesHash);
+  if (last?.boxesHash === boxesHash && !isReplaced) return false;
   await tx.insert(w2Furnishings).values({
     employeeId: row.employeeId,
     taxYear: row.taxYear,

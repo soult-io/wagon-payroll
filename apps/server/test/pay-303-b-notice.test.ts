@@ -3,9 +3,9 @@
  * and who can still get a corrected one online: consent withdrawn or given
  * again, a failed email and a new address, paper in between, somebody who left.
  * An electronic W-2 is furnished with its notice; where that can't reach them,
- * paper settles it (26 CFR 31.6051-1(j)(5)(iii)). Independent test author; rule,
- * amounts and days in pay-303-b-harness.ts. The implementer may not edit this
- * file. Synthetic data only. "guard:" = holds without the posting too.
+ * paper settles it (26 CFR 31.6051-1(j)(5)(iii)). Independent test author;
+ * rule, amounts and days in pay-303-b-harness.ts. The implementer may not edit
+ * this file. Synthetic data only. "guard:" = what must stay as it is.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

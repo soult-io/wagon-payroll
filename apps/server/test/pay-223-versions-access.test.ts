@@ -1,8 +1,9 @@
 /**
  * PAY-223 PR-2 — T4 (SME N2: a posted version stays reachable after the
- * W-2/W-3 is filed, for a former employee and for a withdrawn one), T5 (the
- * (j)(6) window of every version), T6 (D-6: a version download records
- * nothing and changes no furnishing state, mail or counter) and the
+ * W-2/W-3 is filed, for a former employee and for a withdrawn one, and is
+ * their main download), T5 (the (j)(6) window of every version), T6 (D-6: a
+ * version download records nothing and changes no furnishing state, mail or
+ * counter) and the
  * security carry-forward (?version=n is a per-employee ordinal resolved
  * from the session — no IDOR; malformed n -> 400; one 409 body; cross-site
  * refused; rate limited). payroll-calc-auditor, fail-first against 9cb9534;
@@ -34,7 +35,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { taxConfig } from "@payroll/db";
+import { auditEvents, emailOutbox, taxConfig } from "@payroll/db";
 import { oracleAccessThrough, putFiledW2W3 } from "./annual-w2-corrected-harness.js";
 import {
   adminRow223,
@@ -162,34 +163,40 @@ describe("T4 (SME N2): after the W-2/W-3 is filed, a tax_config edit changes box
     });
   });
 
-  it("former employee: the list keeps the main row downloadable: false and lists version 1 (Original, not current) downloadable", async () => {
+  it("former employee: the list has the main row downloadable: true and version 1 (Original, current) downloadable", async () => {
     const item = await myYear(env, e.Hana!, 2026, { former: true });
     expect({ downloadable: item?.downloadable, versions: item?.versions }).toEqual({
-      downloadable: false,
+      // (j)(6): what went online stays there, whatever the W-2 of now says.
+      downloadable: true,
       versions: [
         {
           version: 1,
           kind: "original",
           postedOn: "2027-01-04",
-          current: false,
+          // PAY-316 V1: current = the copy their download shows, and that is this one.
+          current: true,
           downloadable: true,
         },
       ],
     });
   });
 
-  it("former employee: version 1 = the posted Original (box 3 184500.00), unmarked; the main download stays 409 w2_not_available; nothing recorded", async () => {
-    const before = (await furnRows(env, e.Hana!.id)).length;
+  it("former employee: version 1 = the posted Original (box 3 184500.00), unmarked; the main download is the Original too, unmarked; nothing recorded", async () => {
+    const recorded = async () => ({
+      rows: (await furnRows(env, e.Hana!.id)).length,
+      mails: (await env.t.db.select().from(emailOutbox)).length,
+      events: (await env.t.db.select().from(auditEvents)).length,
+    });
+    const before = await recorded();
     const v1 = await versionPdf(env, e.Hana!, 2026, 1);
     const main = await myPdf(env, e.Hana!, 2026);
-    expect({
-      v1: await view(v1),
-      main: [main.statusCode, bodyError(main)],
-      rows: (await furnRows(env, e.Hana!.id)).length - before,
-    }).toEqual({
-      v1: { pages: expPacket(identityOf(e.Hana!.id, "Hana"), HA, {}), marked: [] },
-      main: [409, NOT_AVAILABLE],
-      rows: 0,
+    const original = { pages: expPacket(identityOf(e.Hana!.id, "Hana"), HA, {}), marked: [] };
+    expect(original.pages.flat()).toContain("184500.00");
+    expect({ v1: await view(v1), main: await view(main), after: await recorded() }).toEqual({
+      v1: original,
+      // PAY-317: she left and the W-2 of now differs from the filing, so she gets the copy she was posted.
+      main: original,
+      after: before,
     });
   });
 

@@ -305,7 +305,9 @@ describe("K. she has the W-2 of revision 1, and nothing here can be compared wit
     await receives(env, p, how);
     await leftOut(p, runs);
     if (held) await setPii(env, p.employeeId, { taxId: UNREADABLE });
-    expect(await differing(env, p)).toMatchObject({ ...CHANGED, bounced: how === HOWS[2] });
+    const listed = await differing(env, p);
+    expect(listed).toMatchObject({ ...CHANGED, bounced: how === HOWS[2] });
+    expect(listed?.legalName, "the name, where no row has it").toBe(held ? undefined : p.name);
     expect(await offered(env, p)).toBeUndefined();
     expect(await notSent(env)).toEqual([]);
     for (const act of [print, mark]) {
@@ -747,7 +749,7 @@ describe("K. the page and the email", () => {
       await leftOut(e, isGone ? [] : [MARCH]);
       if (lee) await addRuns(env, lee, [MARCH]);
       const p = await open();
-      expect(text(noteOf(p))).toBe(noteText(s, "before"));
+      expect(text(noteOf(p))).toBe(noteText({ ...s, own: true }, "before"));
       expect(seen(noteOf(p))).toContain(support(e.name));
       if (!isGone) noButton(p, e.name);
       else expect(buttons(p.root, T.T1)).toEqual([]);

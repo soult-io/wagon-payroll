@@ -23,7 +23,7 @@ import { type Env222, run } from "./pay-222-harness.js";
 import { copyD, packet, pdf, w2Row } from "./pay-222-p2-pr2-harness.js";
 import { insertFrozen, insertRawFurnishing } from "./pay-223-harness.js";
 import { recompute } from "./pay-236-harness.js";
-import { digits, EIN_A, EIN_B, myW2 } from "./pay-299-harness.js";
+import { digits, EIN_A, EIN_B } from "./pay-299-harness.js";
 import { typo } from "./pay-299b-harness.js";
 import {
   boot304e,
@@ -268,14 +268,12 @@ describe("ruling 83: A was filed; then in this order", () => {
     if (way.give === "marked" && !way.former) await consent(p);
     await daily(env);
     expect(await record(p)).toEqual(before);
-    if (way.former && gotNew) {
-      // Given on paper after they left, never online: the PAY-217 rule (ruling 67).
-      const res = await pdf(env, myW2(), p.session as never);
-      expect([res.statusCode, res.json()]).toEqual([409, { error: "w2_not_available" }]);
-      expect(await prints(env, "my version 1", p)).toBe("old A");
-    } else {
-      expect(await prints(env, "download", p)).toBe(gotNew ? "A CORRECTED" : "old A");
-    }
+    // PAY-317: after they left, the newest copy that went online, not a later one on paper.
+    const isPaperNewest = gotNew && !way.former;
+    const stored = await allRows(env);
+    expect(await prints(env, "download", p)).toBe(isPaperNewest ? "A CORRECTED" : "old A");
+    if (way.former) expect(await prints(env, "my version 1", p)).toBe("old A");
+    expect(await allRows(env), "nothing is recorded").toEqual(stored);
     expect(await record(p)).toEqual(before);
     expect(await flags(p)).toEqual([p.name, true, true]);
   }
