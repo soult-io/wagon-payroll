@@ -24,6 +24,7 @@ import {
   JUNE,
   MARCH,
   mark,
+  mine,
   type Person,
   print,
   twoRuns,
@@ -37,8 +38,10 @@ import {
   cannot,
   type Env317,
   filedThen,
+  look,
   methodsOf,
   offered,
+  packetLook,
   PEOPLE,
   reset317,
 } from "./pay-317-harness.js";
@@ -55,6 +58,7 @@ import {
   named,
   own,
   ownRows,
+  PLAIN,
   recordOwn,
   refusesOwn,
   tookBack,
@@ -280,9 +284,9 @@ describe("O. 45. CORRECTED is confirmed only when both records ask for it", () =
   });
 
   it.each([
-    ["the W-2 of the first record: no older copy is named", [JUNE], []],
-    ["a third version: an older copy is named", [AUGUST], [JUNE]],
-  ])("the list of those who may need one, she downloaded %s", async (_n, later, before) => {
+    ["guard: she downloaded the W-2 of the first record: no older copy is named", [JUNE], []],
+    ["she downloaded a third version: an older copy is named", [AUGUST], [JUNE]],
+  ])("%s in the list of those who may need one", async (_n, later, before) => {
     const p = await ann(env);
     await loads(p);
     await goTo(env, 10);
@@ -309,6 +313,23 @@ describe("O. 45. CORRECTED is confirmed only when both records ask for it", () =
     expect(await may(env, p)).toBeUndefined();
     await refusesOwn(env, () => recordOwn(env, p), 409, "w2_already_given");
     expect(await may(env, bob)).toEqual(mayEntry(bob, SUPPORT));
+  });
+});
+
+describe("O. 9. the W-2 that went online stays hers", () => {
+  it.each([
+    ["the one of the first record", [MARCH], []],
+    ["a third one from before the filing", [MARCH], [JUNE]],
+  ] as [string, FxRun[], FxRun[]][])("%s", async (_n, runs, before) => {
+    const p = await has(env, "online", runs);
+    await goTo(env, 10);
+    await addRuns(env, p, before);
+    const later = before.length > 0 ? [AUGUST] : [JUNE];
+    await recompute(env as never, await thenFiled(env, p, later));
+    await own(env, p, DAY, before.length > 0 ? MARKED : PLAIN);
+    const res = await unchanged(env, () => download(env, p));
+    expect(await look(res)).toEqual(packetLook(p, { runs }));
+    expect(await mine(env, p)).toEqual({ ready: true, downloadable: true, formCount: 1 });
   });
 });
 

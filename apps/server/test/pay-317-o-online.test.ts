@@ -11,17 +11,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { furnishAfterConsent } from "../src/filings/annual.js";
 import { furnishCorrectionIfNeeded } from "../src/filings/w2-furnish.js";
-import { setPii, UNREADABLE } from "./pay-222-harness.js";
+import { run, setPii, TX, UNREADABLE } from "./pay-222-harness.js";
 import { notices } from "./pay-222-p2-pr1-harness.js";
-import { pdf } from "./pay-222-p2-pr2-harness.js";
+import { caRun, pdf } from "./pay-222-p2-pr2-harness.js";
 import { recompute } from "./pay-236-harness.js";
 import { clearMail, got, notifiedYear, oneNotice } from "./pay-295-harness.js";
-import { myW2 } from "./pay-299-harness.js";
-import { beforeTransaction } from "./pay-299b-harness.js";
+import { givePaper, myW2 } from "./pay-299-harness.js";
+import { beforeTransaction, setClock } from "./pay-299b-harness.js";
 import { save } from "./pay-304e-harness.js";
 import {
   addRuns,
+  amounts,
   answer,
+  AS_FILED,
   dailyRun,
   download,
   electronic,
@@ -51,13 +53,14 @@ import {
   look,
   methodsOf,
   packetLook,
+  pastGuard,
   pat,
   PEOPLE,
   plainCopyD,
   reset317,
   versionCopyD,
 } from "./pay-317-harness.js";
-import { has, insertGiven, rowOf, thenFiled } from "./pay-317-i-harness.js";
+import { bounce, has, insertGiven, rowOf, thenFiled } from "./pay-317-i-harness.js";
 import {
   bouncedAnn,
   DAY,
@@ -67,11 +70,13 @@ import {
   olderDownload,
   own,
   ownRows,
+  PLAIN,
   tookBack,
   unchanged,
   WAYS,
 } from "./pay-317-o-harness.js";
 import { consentViaApi } from "./w2-consent-fixture.js";
+import type { FxRun } from "./w2-state-oracle.js";
 
 let env: Env317;
 beforeAll(async () => {
@@ -317,77 +322,247 @@ describe("O. 8. she never had it online", () => {
   });
 });
 
-describe("O. 9. she had one online", () => {
-  it("the filed one, and the notice came back: it stays", async () => {
+describe("O. 9. she had one online: the newest of them stays, as it was given", () => {
+  type Look = Parameters<typeof packetLook>[1];
+  /** Her download is this copy, nothing is recorded for it, and her list says the same. */
+  async function keeps(p: Person, l: Look): Promise<void> {
+    expect(await look(await unchanged(env, () => download(env, p)))).toEqual(packetLook(p, l));
+    expect(await mine(env, p)).toEqual({ ready: true, downloadable: true, formCount: 1 });
+    const res = await pdf(env, "/api/my/w2", p.session);
+    const { w2s } = res.json() as { w2s: { year: number; corrected: boolean }[] };
+    expect(w2s.find((w) => w.year === 2026)?.corrected).toBe(l?.corrected === true);
+  }
+  const SEPTEMBER = run("2026-09", TX, 0, { grossCents: 300_000 });
+  /** Posted with 5,123.47 on the 8th; filed with 6,123.47; 8,123.47 now. */
+  async function postedOther(): Promise<Person> {
+    const p = await has(env, "online");
+    await goTo(env, 10);
+    await addRuns(env, p, [JUNE]);
+    await thenFiled(env, p, [AUGUST]);
+    return p;
+  }
+
+  it("the filed one, and the notice came back", async () => {
     const p = await bouncedAnn(env);
     await own(env, p);
-    expect(await look(await unchanged(env, () => download(env, p)))).toEqual(packetLook(p));
-    expect(await mine(env, p)).toEqual({ ready: true, downloadable: true, formCount: 1 });
+    await keeps(p, {});
     expect(await look(await pdf(env, myW2(1), p.session))).toEqual(packetLook(p));
     expect(await look(await versionCopyD(env, p))).toEqual(copyDLook(p));
   });
 
-  it("the filed one, downloaded without a notice: it stays", async () => {
+  it("the filed one, downloaded without a notice", async () => {
     const p = await ann(env);
     await give(env, p, "employee_download");
     await filedThen(env, p);
     await own(env, p);
-    expect(await look(await unchanged(env, () => download(env, p)))).toEqual(packetLook(p));
+    await keeps(p, {});
   });
 
-  it("a different one from before the filing: no main download; that version still opens", async () => {
+  it("posted, and different from the filing; also once her W-2 matches the filing again", async () => {
+    const p = await postedOther();
+    await own(env, p, DAY, MARKED);
+    await keeps(p, {});
+    await voidPay(env, p, AUGUST);
+    expect(await kept(env, p)).toMatchObject({ now: "matches" });
+    await keeps(p, {});
+  });
+
+  it("downloaded, and different from the filing", async () => {
     const p = await olderDownload(env, [AUGUST]);
     await own(env, p, DAY, MARKED);
-    expect(answer(await unchanged(env, () => download(env, p)))).toEqual([409, "w2_not_ready"]);
-    expect(await mine(env, p)).toMatchObject({ ready: false, downloadable: false });
+    await keeps(p, {});
     expect(await look(await pdf(env, myW2(1), p.session))).toEqual(packetLook(p));
   });
 
-  it("an older different one, then the filed one posted: the filed one stays", async () => {
+  /** Downloaded with 5,123.47 on the 7th; 6,123.47 posted on the 8th, CORRECTED. */
+  async function twoOnline(beforeFiling: FxRun[], later: FxRun[]): Promise<Person> {
     const p = await ann(env);
     await goTo(env, 7);
     expect((await download(env, p)).statusCode).toBe(200);
     await addRuns(env, p, [JUNE]);
     await dailyRun(env, 8);
-    await env.t.pglite.query(
-      "UPDATE email_outbox SET status = 'failed', last_attempt_at = created_at WHERE user_id = $1",
-      [p.userId],
-    );
-    await fileIt(env);
-    await goTo(env, 14);
-    await addRuns(env, p, [AUGUST]);
-    await goTo(env, 15);
+    await goTo(env, 10);
+    await addRuns(env, p, beforeFiling);
+    await thenFiled(env, p, later);
+    return p;
+  }
+  it("two of them, and the newest is the filed one: that one, with its mark", async () => {
+    const p = await twoOnline([], [AUGUST]);
+    await bounce(env, p);
     await own(env, p, DAY, MARKED);
-    expect(await look(await unchanged(env, () => download(env, p)))).toEqual(
-      packetLook(p, { runs: [MARCH, JUNE], corrected: true }),
-    );
+    await keeps(p, { runs: [MARCH, JUNE], corrected: true });
   });
 
-  it("another one from after the filing: no main download of it", async () => {
+  it("two of them, both different from the filing: the newest, with its mark", async () => {
+    const p = await twoOnline([AUGUST], [SEPTEMBER]);
+    await own(env, p, DAY, MARKED);
+    await keeps(p, { runs: [MARCH, JUNE], corrected: true });
+  });
+
+  it("another one from after the filing, and her W-2 changed again: that one", async () => {
     const p = await annDiffers(env);
-    await insertGiven(env, p, {
-      runs: [MARCH, JUNE],
-      method: "employee_download",
-      on: "2027-01-14",
-    });
+    const runs = [MARCH, JUNE];
+    await insertGiven(env, p, { runs, method: "employee_download", on: "2027-01-14" });
+    await addRuns(env, p, [AUGUST]);
     await own(env, p);
-    expect(answer(await unchanged(env, () => download(env, p)))).toEqual([409, "w2_not_ready"]);
+    await keeps(p, { runs });
   });
 
-  describe("a former employee", () => {
-    it("the filed one: it stays", async () => {
-      const p = await bouncedAnn(env);
-      await leaves(env, p);
+  it("a later one on paper doesn't count as online", async () => {
+    const p = await has(env, "online");
+    await goTo(env, 9);
+    await addRuns(env, p, [JUNE]);
+    await givePaper(env, p.employeeId);
+    await goTo(env, 10);
+    await addRuns(env, p, [AUGUST]);
+    await thenFiled(env, p, [SEPTEMBER]);
+    await own(env, p, DAY, MARKED);
+    await keeps(p, {});
+  });
+
+  it("only one on paper: none", async () => {
+    const p = await has(env, "on paper");
+    await goTo(env, 10);
+    await addRuns(env, p, [JUNE]);
+    await thenFiled(env, p, [AUGUST]);
+    await own(env, p, DAY, MARKED);
+    expect(answer(await unchanged(env, () => download(env, p)))).toEqual([409, "w2_not_ready"]);
+    expect(await mine(env, p)).toEqual({ ready: false, downloadable: false, formCount: null });
+  });
+
+  it("its stored figures are damaged: refused, and never today's", async () => {
+    const p = await postedOther();
+    await own(env, p, DAY, MARKED);
+    await pastGuard(
+      env,
+      "w2_furnished_figures",
+      "UPDATE w2_furnished_figures SET figures = jsonb_set(figures, '{box1Cents}', '1')",
+    );
+    expect(answer(await unchanged(env, () => download(env, p)))).toEqual([409, "w2_not_ready"]);
+    expect(await mine(env, p)).toMatchObject({ ready: false, downloadable: false });
+  });
+
+  describe("46. her W-2 here is on hold, or gone", () => {
+    const NOW: [string, (p: Person) => Promise<void>][] = [
+      // Pay in California, whose number isn't on file.
+      ["on hold", (p) => addRuns(env, p, [caRun("2026-10")])],
+      ["gone", (p) => voidPay(env, p)],
+    ];
+    const STATES: [string, (p: Person) => Promise<void>][] = [
+      ["she works there", async () => undefined],
+      ["she left", (p) => leaves(env, p)],
+      ["she withdrew", (p) => withdraw(env, p)],
+    ];
+    const CASES = NOW.flatMap(([now, change]) =>
+      STATES.map(([state, act]) => [now, state, change, act] as const),
+    );
+    it.each(CASES)(
+      "%s, %s: the same copy, and the year is in her list",
+      async (_n, _s, change, act) => {
+        const p = await postedOther();
+        await act(p);
+        await own(env, p, DAY, MARKED);
+        const before = (await download(env, p)).rawPayload;
+        await change(p);
+        const now = _n === "on hold" ? "on_hold" : "no_w2_now";
+        expect(await kept(env, p)).toMatchObject({ now });
+        const res = await unchanged(env, () => download(env, p));
+        expect(answer(res)).toEqual([200, "PDF"]);
+        expect(await amounts(res)).toEqual([AS_FILED]);
+        expect(res.rawPayload.equals(before)).toBe(true);
+        expect(await mine(env, p)).toEqual({ ready: true, downloadable: true, formCount: 1 });
+      },
+    );
+
+    it.each(NOW)("%s, and nothing went online: none", async (_n, change) => {
+      const p = await annDiffers(env);
       await own(env, p);
-      expect(await look(await unchanged(env, () => download(env, p)))).toEqual(packetLook(p));
+      await change(p);
+      expect((await unchanged(env, () => download(env, p))).statusCode).toBe(409);
+    });
+  });
+
+  it.each([
+    ["the filed one", () => bouncedAnn(env), PLAIN],
+    ["a posted one that differs", postedOther, MARKED],
+    ["two of them", () => twoOnline([AUGUST], [SEPTEMBER]), MARKED],
+  ] as [string, () => Promise<Person>, string[]][])(
+    "46. %s: the download, the versions and the list are the same before, after, and once taken back",
+    async (_n, make, ask) => {
+      const p = await make();
+      const answers = async () => {
+        const list = await pdf(env, "/api/my/w2", p.session);
+        const { w2s } = list.json() as {
+          w2s: { versions: { version: number; current: boolean }[] }[];
+        };
+        const versions = w2s[0]?.versions ?? [];
+        expect(versions.map((v) => v.current)).toEqual(
+          versions.map((_, i, all) => i === all.length - 1),
+        );
+        const files = [await download(env, p)];
+        for (const { version } of versions) files.push(await pdf(env, myW2(version), p.session));
+        expect(files.map((f) => f.statusCode)).toEqual(files.map(() => 200));
+        return { w2s, files: files.map((f) => f.rawPayload.toString("hex")) };
+      };
+      const before = await answers();
+      const id = await own(env, p, DAY, ask);
+      expect(await answers()).toEqual(before);
+      await tookBack(env, p, id);
+      expect(await answers()).toEqual(before);
+    },
+  );
+
+  describe("she left, or withdrew her consent", () => {
+    const ENDS: [string, (p: Person) => Promise<void>][] = [
+      ["she left", (p) => leaves(env, p)],
+      ["she withdrew after the posting", (p) => withdraw(env, p)],
+    ];
+    const COPIES: [string, () => Promise<Person>, string[]][] = [
+      ["the filed one", () => bouncedAnn(env), PLAIN],
+      ["a posted one that differs", postedOther, MARKED],
+      ["a downloaded one that differs", () => olderDownload(env, [AUGUST]), MARKED],
+    ];
+    const CASES = ENDS.flatMap(([end, act]) =>
+      COPIES.map(([copy, make, ask]) => [end, copy, act, make, ask] as const),
+    );
+    it.each(CASES)("%s, %s", async (_e, _c, act, make, ask) => {
+      const p = await make();
+      await act(p);
+      await own(env, p, DAY, ask);
+      await keeps(p, {});
     });
 
-    it("a different one from before the filing: the version only", async () => {
-      const p = await olderDownload(env, [AUGUST]);
-      await leaves(env, p);
+    /** October 15, 2027 ends at 22:00 UTC in Madrid: 23:30 on that day, and 00:30 on the next. */
+    const [LAST_DAY, DAY_AFTER] = ["2027-10-15T21:30:00Z", "2027-10-15T22:30:00Z"] as const;
+    it.each([
+      ["she left: her sign-in ends with it, as before", leaves, [403, "account_disabled"]],
+      ["she withdrew", withdraw, [409, "w2_not_available"]],
+    ] as [string, (e: Env317, p: Person) => Promise<void>, [number, string]][])(
+      "through October 15, 2027, and not on the day after; %s",
+      async (_n, act, refused) => {
+        const p = await postedOther();
+        await act(env, p);
+        await own(env, p, DAY, MARKED);
+        await setClock(env, LAST_DAY);
+        await keeps(p, {});
+        await setClock(env, DAY_AFTER);
+        expect(answer(await unchanged(env, () => download(env, p)))).toEqual(refused);
+      },
+    );
+
+    it("her consent is in force: also after that day, as without an own copy", async () => {
+      const p = await postedOther();
       await own(env, p, DAY, MARKED);
-      expect((await unchanged(env, () => download(env, p))).statusCode).toBe(409);
-      expect(await look(await pdf(env, myW2(1), p.session))).toEqual(packetLook(p));
+      await setClock(env, DAY_AFTER);
+      await keeps(p, {});
+    });
+
+    it.each(ENDS)("%s, and nothing went online: none", async (_e, act) => {
+      const p = await annDiffers(env);
+      await act(p);
+      await own(env, p);
+      const res = await unchanged(env, () => download(env, p));
+      expect([403, 409]).toContain(res.statusCode);
     });
   });
 });
