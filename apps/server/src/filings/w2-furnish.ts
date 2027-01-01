@@ -66,7 +66,6 @@ import {
   freezeFigures,
   furnishingState,
   hashVersionFor,
-  filedMismatchOf,
   isSettled,
   revisionsDisagree,
   heldCopy,
@@ -91,7 +90,6 @@ import {
   writeAsFiledEvent,
 } from "./w2-as-filed-link.js";
 import { W2AsFiledError } from "./w2-as-filed-policy.js";
-import { onlineCopyKept } from "./w2-copy-facts.js";
 import { ownCopiesOf } from "./w2-own-copies.js";
 import {
   assertFormPrints,
@@ -199,7 +197,7 @@ export async function currentFiguresWentOnline(
  *
  * PAY-317: the packet of an employee who was given the W-2 as it was filed is
  * that copy again (reprintAsFiled), whatever their W-2 says now. After the owner's
- * own copies there is no packet.
+ * own copies there is no packet, and the download is the W-2 that went online last.
  */
 export async function furnishAndRender(
   deps: Deps,
@@ -216,12 +214,8 @@ export async function furnishAndRender(
     if (furnishing.formerEmployee) {
       await assertOnlineWindow(tx, employeeId, year, furnishing.formerEmployee.today, deps.config);
     }
-    if (furnishing.method === "admin_print") await assertNoOwnCopy(tx, employeeId, year);
-    const link =
-      furnishing.method === "admin_print" ? await linkInForce(tx, employeeId, year) : null;
-    if (link) {
-      return reprintAsFiled({ db: tx, config: deps.config }, link, furnishing.actorId);
-    }
+    const kept = await packetAsGiven({ db: tx, config: deps.config }, employeeId, year, furnishing);
+    if (kept) return kept;
     const { input, boxes } = await w2InputWithBoxes(
       { db: tx, config: deps.config },
       employeeId,
@@ -250,6 +244,49 @@ export async function furnishAndRender(
       : input;
     return renderW2EmployeePacket(copy, { corrected });
   });
+}
+
+/**
+ * PAY-317: the packet of somebody who was given the W-2 as it was filed, whatever
+ * theirs says now: the print again, or online what onlineWithOwnCopy says. null:
+ * their W-2 of now decides.
+ */
+async function packetAsGiven(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  { method, actorId }: { method: "employee_download" | "admin_print"; actorId: string },
+): Promise<Buffer | null> {
+  if (method === "admin_print") {
+    await assertNoOwnCopy(deps.db, employeeId, year);
+    const link = await linkInForce(deps.db, employeeId, year);
+    return link && reprintAsFiled(deps, link, actorId);
+  }
+  const online = await onlineWithOwnCopy(deps.db, employeeId, year);
+  return online === undefined ? null : renderOnline(deps, employeeId, year, online);
+}
+
+/** PAY-317: the download of somebody with the owner's own copies (onlineWithOwnCopy). It records nothing. */
+async function renderOnline(
+  deps: { db: Tx; config: AppConfig },
+  employeeId: number,
+  year: number,
+  copy: KeptCopy | "refused",
+): Promise<Buffer> {
+  assertW2Available(year, deps.config);
+  if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
+  if (copy === "refused") throw new W2BlockedError([]);
+  const input = await inForceInput(deps, employeeId, year, copy);
+  return renderW2EmployeePacket(input, { corrected: copy.corrected });
+}
+
+/** The January gate, by the company's calendar. */
+function assertW2Available(year: number, { appTz }: Pick<AppConfig, "appTz">): void {
+  if (isW2Available(year, localDate(new Date(), appTz))) return;
+  throw new FilingServiceError(
+    "invalid_transition",
+    `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
+  );
 }
 
 /** PAY-317: the owner's own copies are on record, so the app gives out no other paper. */
@@ -415,12 +452,7 @@ export async function markFurnishedOnPaper(
     await assertNoOwnCopy(tx, employeeId, year);
     if (await linkInForce(tx, employeeId, year)) throw new W2AsFiledError("w2_already_given");
     // R3-5: the company-local date, like every other January gate.
-    if (!isW2Available(year, localDate(new Date(), deps.config.appTz))) {
-      throw new FilingServiceError(
-        "invalid_transition",
-        `W-2 for ${year} becomes available on ${w2AvailableOn(year)}`,
-      );
-    }
+    assertW2Available(year, deps.config);
     if (!hasTemplate(year, "fw2")) throw new FormNotAvailableError(year);
     const figures = readableBoxes(await employeeW2Figures(tx, employeeId, year));
     if (figures.inForce?.unverified) throw new W2BlockedError([]);
@@ -779,6 +811,8 @@ async function onlineCopy(
   employeeId: number,
   year: number,
 ): Promise<KeptCopy | null> {
+  const own = await onlineWithOwnCopy(db, employeeId, year);
+  if (own !== undefined) return own === "refused" ? null : own;
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);
@@ -793,12 +827,44 @@ async function onlineCopy(
 type KeptCopy = Pick<FurnishingRow, "boxesHash" | "corrected">;
 
 /**
+ * PAY-317: what somebody with the owner's own copies of a filed W-2 gets online:
+ * the newest W-2 that was posted or downloaded, with its own mark, because what
+ * went online stays there (26 CFR 31.6051-1(j)(6)). Their W-2 of now doesn't
+ * matter, so this is asked before it is read. "refused": nothing went online.
+ * undefined: they have no own copy, or the year isn't filed.
+ */
+async function onlineWithOwnCopy(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  year: number,
+): Promise<KeptCopy | "refused" | undefined> {
+  const own = await ownCopiesOf(db, [employeeId], year);
+  if (own.size === 0 || !(await w2w3Filed(db, year))) return undefined;
+  const rows = await furnishingRows(db, employeeId, year);
+  const copy = latestRow(rows.filter((r) => ONLINE_METHODS.has(r.method)));
+  return copy ? { boxesHash: copy.boxesHash, corrected: copy.corrected } : "refused";
+}
+
+/** PAY-317: of these years, those in which a W-2 was posted or downloaded. */
+export async function yearsOnline(
+  db: Pick<Db, "select">,
+  employeeId: number,
+  years: readonly number[],
+): Promise<number[]> {
+  const out: number[] = [];
+  for (const year of years) {
+    if ((await onlineRows(db, employeeId, year)).length > 0) out.push(year);
+  }
+  return out;
+}
+
+/**
  * What the employee gets online: their W-2 of now, a given copy they keep
  * instead, or nothing ("refused"). onlineAfterFiling comes first and is read
  * once: "Mark as filed" doesn't take the employee lock, so a second reading
  * could see a filing that the first one didn't. PAY-317: a W-2 given as it was
- * filed is what they get, whatever their W-2 says now. The owner's own copies put
- * nothing online: what went online stays while it is the filed W-2.
+ * filed is what they get, whatever their W-2 says now. With the owner's own copies
+ * onlineWithOwnCopy decides instead.
  */
 async function onlineChoice(
   db: Pick<Db, "select">,
@@ -806,7 +872,6 @@ async function onlineChoice(
   figures: ReadableW2Figures,
 ): Promise<"now" | "refused" | KeptCopy> {
   const { inForce } = figures;
-  if (figures.ownCopy) return onlineAsFiled(db, year, figures);
   if (inForce?.asFiled) {
     return { boxesHash: inForce.boxesHash, corrected: inForce.asFiled.corrected };
   }
@@ -815,19 +880,6 @@ async function onlineChoice(
   const untilCorrected = await copyUntilCorrected(db, figures.employeeId, year, figures);
   if (untilCorrected) return untilCorrected;
   return online === "now" ? online : { boxesHash: online.boxesHash, corrected: online.corrected };
-}
-
-/** The last W-2 that went online for them, while it matches the filing. */
-async function onlineAsFiled(
-  db: Pick<Db, "select">,
-  year: number,
-  figures: ReadableW2Figures,
-): Promise<"refused" | KeptCopy> {
-  const kept = await onlineCopyKept(db, year, figures.employeeId);
-  if (kept === null) return "refused";
-  const inForce = { boxesHash: kept.boxesHash };
-  const mismatch = await filedMismatchOf(db, year, { ...figures, inForce });
-  return mismatch === null ? kept : "refused";
 }
 
 /**
@@ -842,6 +894,9 @@ export async function myW2FormCount(
   year: number,
 ): Promise<number | null> {
   if (!hasTemplate(year, "fw2")) return null;
+  const own = await onlineWithOwnCopy(db, employeeId, year);
+  if (own === "refused") return null;
+  if (own) return printableFormCount(db, employeeId, year, own.boxesHash);
   const figures = await printableFigures(db, employeeId, year);
   if (figures === null) return null;
   const choice = await onlineChoice(db, year, figures);

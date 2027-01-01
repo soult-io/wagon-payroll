@@ -4,15 +4,10 @@
  * amount, name, number or hash leaves here, and nothing is logged.
  */
 
-import {
-  employerOfCopy,
-  employerOnW2s,
-  sameEmployer,
-  type YearEmployer,
-} from "../company/w2-employer.js";
+import { employerOfCopy, sameEmployer, type YearEmployer } from "../company/w2-employer.js";
 import type { Db } from "../db.js";
 import { appTz, localDate } from "../payroll/run-dates.js";
-import { type CopyFacts, judgeCopy } from "./w2-as-filed-policy.js";
+import type { CopyFacts } from "./w2-as-filed-policy.js";
 import { type IdentityChange, identityChanges } from "./w2-filed-identity.js";
 import {
   blankStates,
@@ -21,12 +16,8 @@ import {
   frozenOf,
   frozenOfYear,
   type FurnishingRow,
-  filedYearOf,
-  furnishingRows,
   givenAt,
   hashVersionFor,
-  latestRow,
-  ONLINE_METHODS,
   sameButEmployer,
   type W2HashFigures,
   w2FiguresHash,
@@ -151,25 +142,4 @@ export function copyFactsOf(
     employer: comparedEmployer(ctx, copy, rows, shown),
     identityChanged,
   };
-}
-
-/**
- * The last W-2 of a filed year that went online for the employee and stays there;
- * null: none did, or it differs from the filed one and is from before the filing.
- */
-export async function onlineCopyKept(
-  db: Pick<Db, "select">,
-  year: number,
-  employeeId: number,
-): Promise<Pick<FurnishingRow, "boxesHash" | "corrected"> | null> {
-  const rows = await furnishingRows(db, employeeId, year);
-  const copy = latestRow(rows.filter((r) => ONLINE_METHODS.has(r.method)));
-  const filed = await filedYearOf(db, year);
-  const employer = await employerOnW2s(db, year);
-  const { filing } = employer.history;
-  if (copy === null || filed === null || filing === null) return null;
-  const ctx = await copyContext(db, year, employer, filing.filedOn, [copy]);
-  const asFiled = filed.revision.figures.get(employeeId) ?? null;
-  if (judgeCopy(copyFactsOf(ctx, copy, rows, asFiled)) === "different_before") return null;
-  return { boxesHash: copy.boxesHash, corrected: copy.corrected };
 }

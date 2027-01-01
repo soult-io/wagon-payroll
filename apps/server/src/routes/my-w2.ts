@@ -29,7 +29,8 @@
  * online.
  *
  * PAY-317: the list also says for which years the owner recorded that they gave
- * the employee a paper W-2 of their own, and the day; never stored in a cache.
+ * the employee a paper W-2 of their own, and the day; never stored in a cache. A W-2
+ * that went online stays in the list with it, also when there is none for the year now.
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -68,6 +69,7 @@ import {
   myW2FormCount,
   W2NotAvailableError,
   w2AccessThrough,
+  yearsOnline,
 } from "../filings/w2-furnish.js";
 import {
   employerFlags,
@@ -77,7 +79,7 @@ import {
   VersionNotAvailableError,
   VersionUnreadableError,
 } from "../filings/w2-versions.js";
-import { ownCopyYears } from "../filings/w2-own-copies.js";
+import { ownCopiesOf, ownCopyYears } from "../filings/w2-own-copies.js";
 import { companyName } from "../notify/outbox.js";
 import { electronicW2AccessThrough } from "@payroll/shared";
 import { localDate } from "../payroll/run-dates.js";
@@ -233,6 +235,21 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
     return electronicAccessAlreadyFurnished(db, employeeId, year, today(), config.appTz);
   }
 
+  /**
+   * Why a download is closed. PAY-317: next to the owner's own copies no W-2 is
+   * posted any more, so agreeing now wouldn't open one that went online.
+   */
+  async function closedBody(employeeId: number, year: number) {
+    const own = await ownCopiesOf(db, [employeeId], year);
+    if (own.size > 0 && (await yearsOnline(db, employeeId, [year])).length > 0) {
+      return { error: "w2_not_available" };
+    }
+    return {
+      error: "consent_required",
+      message: "consent to electronic W-2 delivery before downloading",
+    };
+  }
+
   /** A list item's online facts: the (j)(6) last day and the posted versions. */
   async function onlineFacts(employeeId: number | null, year: number) {
     if (employeeId === null)
@@ -252,7 +269,11 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
   async function activeW2List(userId: string) {
     const employee = await myEmployee(db, userId);
     // PAY-208: the January gate reads the company-local date (config.appTz).
-    const years = await listMyW2Years(db, userId, gateToday());
+    const ownCopyGiven = employee ? await ownCopyYears(db, employee.id) : [];
+    const ownYears = ownCopyGiven.map((c) => c.year);
+    const online = employee ? await yearsOnline(db, employee.id, ownYears) : [];
+    const issued = await listMyW2Years(db, userId, gateToday());
+    const years = [...new Set([...issued, ...online])].sort((a, b) => b - a);
     // PAY-208 (2.2b, OD5): the consent prompt shows before January.
     const upcomingYear = await myUpcomingW2Year(db, userId, gateToday());
     const w2s = [];
@@ -275,7 +296,6 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
         ...(await onlineFacts(employee?.id ?? null, year)),
       });
     }
-    const ownCopyGiven = employee ? await ownCopyYears(db, employee.id) : [];
     return { w2s, upcomingYear, ownCopyGiven };
   }
 
@@ -403,10 +423,7 @@ export function registerMyW2Routes(app: FastifyInstance, deps: Deps): void {
       // the year, except a year already furnished electronically, inside
       // its access window (review round D9, PAY-208).
       if (!(await canDownload(employee.id, year))) {
-        return reply.code(409).send({
-          error: "consent_required",
-          message: "consent to electronic W-2 delivery before downloading",
-        });
+        return reply.code(409).send(await closedBody(employee.id, year));
       }
       return sendW2Pdf({ db, config }, employee.id, year, req.authUser!.id, reply);
     },
