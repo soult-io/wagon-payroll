@@ -23,6 +23,7 @@ import {
   addRuns,
   dailyRun,
   download,
+  electronic,
   fileIt,
   give,
   goTo,
@@ -198,6 +199,92 @@ describe("PAY-303 A. the download, when one W-2 went online", () => {
     await addRuns(env, p, [JUNE]);
     await recompute(env as never, id);
     await getsVersion(p, 1, {});
+  });
+});
+
+describe("PAY-303 A. the download, when the first W-2 went online again", () => {
+  it.each(PEOPLE.map(([who, change]) => [guard(who !== LEFT), who, change] as const))(
+    "%s%s: the first W-2, CORRECTED as it was posted last",
+    async (_g, _w, change) => {
+      const p = await ann(env);
+      await give(env, p, "portal_notice");
+      await goTo(env, 9);
+      await addRuns(env, p, [JUNE]);
+      await dailyRun(env, 9);
+      await voidPay(env, p, JUNE);
+      await dailyRun(env, 10);
+      expect((await copiesOf(env, p)).map((r) => [r.method, r.corrected])).toEqual([
+        ["portal_notice", false],
+        ["portal_notice", true],
+        ["portal_notice", true],
+      ]);
+      const id = await fileIt(env);
+      await change(p);
+      await goTo(env, 14);
+      await addRuns(env, p, [JUNE]);
+      await recompute(env as never, id);
+      const shown = async () => {
+        expect(await look(await nothing(env, () => download(env, p)))).toEqual(
+          packetLook(p, { corrected: true }),
+        );
+        const mine = await myYear(p);
+        expect(mine).toMatchObject({ ready: true, downloadable: true, corrected: true });
+        expect(mine?.versions.filter((v) => v.current).map((v) => v.version)).toEqual([1]);
+      };
+      await shown();
+      await voidPay(env, p, JUNE);
+      await recompute(env as never, id);
+      expect(await onRecord(env, id, p)).toEqual([512_347, 612_347, 512_347]);
+      await shown();
+    },
+  );
+});
+
+describe("PAY-303 A. the download of somebody who is only in an earlier record", () => {
+  /** Bob alone is in the second record; then she is paid `again`. */
+  async function leftOut(p: Person, id: number, again: readonly FxRun[]): Promise<void> {
+    await goTo(env, 14);
+    await voidPay(env, p);
+    await recompute(env as never, id);
+    expect((await onRecord(env, id, p))[1]).toBeNull();
+    await addRuns(env, p, again);
+    await goTo(env, 15);
+  }
+  const AGAIN: [string, FxRun[]][] = [
+    ["the first W-2", [MARCH]],
+    ["the other one", BOTH],
+  ];
+  const CASES = AGAIN.flatMap(([pay, again]) =>
+    PEOPLE.map(([who, change]) => [pay, who, again, change] as const),
+  );
+  beforeEach(async () => void (await electronic(env, "Bob Matches")));
+
+  it.each(CASES.map(([pay, who, ...rest]) => [guard(who !== LEFT), pay, who, ...rest] as const))(
+    "%stwo online, and her pay now makes %s; %s: the newest one online",
+    async (_g, _p, _w, again, change) => {
+      const [p, id] = await filedWithJune(posts);
+      await change(p);
+      await leftOut(p, id, again);
+      await getsVersion(p, 2, CORRECTED);
+    },
+  );
+
+  it.each(CASES)(
+    "one online and a corrected one on paper, and her pay now makes %s; %s: the one online",
+    async (_p, _w, again, change) => {
+      const [p, id] = await filedWithJune((q) => givePaper(env, q.employeeId));
+      await change(p);
+      await leftOut(p, id, again);
+      await getsVersion(p, 1, {});
+    },
+  );
+
+  it.each(AGAIN)("only on paper, and her pay now makes %s: none", async (_p, again) => {
+    const p = await ann(env);
+    await give(env, p, "paper_handed");
+    await leftOut(p, await fileIt(env), again);
+    expect((await nothing(env, () => download(env, p))).statusCode).toBe(409);
+    expect(await myYear(p)).toMatchObject({ downloadable: false, versions: [] });
   });
 });
 
