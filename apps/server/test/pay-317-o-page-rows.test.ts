@@ -23,6 +23,7 @@ import {
   today,
 } from "./pay-316-pr2-fixtures.js";
 import { byTestId, type El, openPages, type Page, type Pages } from "./pay-316-pr2-page.js";
+import { T206, T206_FAILED } from "./pay-303-a-copy.js";
 import * as O from "./pay-317-o-page-copy.js";
 import { MARKED, PLAIN } from "./pay-317-o-codes.js";
 import * as T from "./pay-317-page-copy.js";
@@ -399,14 +400,60 @@ describe("O. 23. without a row", () => {
         const p = await open(
           listWith([], { givenDiffers: [differs(r, "filed", differ)], ownCopy: [mayOwn(r, own)] }),
         );
-        const reason = differ.recordChanged
-          ? `${T.REVISIONS_DIFFER(SAM)} Don't give them a new W-2 from this app. Contact support.`
-          : O.R5(SAM);
+        const reason = differ.recordChanged ? T206(SAM) : O.R5(SAM);
         inOrder(apart(p), [T.T102, FIRST, T.T10(SAM), reason, ...hint, O.T126(SAM), O.T121]);
         expect(seen(apart(p))).not.toContain("We have no record that we sent them");
         expect(seen(apart(p))).not.toContain(O.T127(SAM, "before"));
       },
     );
+
+    describe("they have a W-2, our record was changed, and they have none here now", () => {
+      const changed = (r: Row, over: Over = {}) =>
+        differs(r, "filed", { recordChanged: true, ...over });
+      /** How often the page says it, in every form. */
+      const said = (p: Page) => times(p.root, T.REVISIONS_DIFFER(SAM));
+
+      it("nothing to record: named here once, with the reason and support", async () => {
+        const p = await open(listWith([], { givenDiffers: [changed(row(SAM))] }));
+        inOrder(apart(p), [T.T102, T.T10(SAM), T206(SAM)]);
+        expect([said(p), times(apart(p), T206(SAM))]).toEqual([1, 1]);
+        expect(buttons(p.root, O.T121)).toEqual([]);
+        expect(noteOf(p)).toBeUndefined();
+      });
+
+      it("can be recorded: the button under it, once", async () => {
+        const r = row(SAM);
+        const own = mayOwn(r, { ...SUPPORT, markHint: true });
+        const p = await open(listWith([], { givenDiffers: [changed(r)], ownCopy: [own] }));
+        inOrder(apart(p), [T.T10(SAM), T206(SAM), O.T218, O.T126(SAM), O.T121]);
+        expect([said(p), buttons(p.root, O.T121).length]).toEqual([1, 1]);
+      });
+
+      it.each([
+        ["guard: nothing to record", false],
+        ["can be recorded", true],
+      ])("%s, and the email failed too: only in that message", async (_n, canRecord) => {
+        const r = row(SAM);
+        const p = await open(
+          listWith([], {
+            givenDiffers: [changed(r, { bounced: true })],
+            undeliveredNotices: [notice(r)],
+            ownCopy: canRecord ? [mayOwn(r, SUPPORT)] : [],
+          }),
+        );
+        expect(times(bouncedNote(p), T206_FAILED(SAM, FAILED))).toBe(1);
+        expect([said(p), apart(p)]).toEqual([1, undefined]);
+        expect(buttons(p.root, O.T121)).toHaveLength(canRecord ? 1 : 0);
+        expect(buttons(bouncedNote(p), O.T121)).toHaveLength(canRecord ? 1 : 0);
+      });
+
+      it("guard: with a row: in the row, and not here", async () => {
+        const r = row(SAM, { ...DIFFERS, ...GIVEN });
+        const p = await open(listWith([r], { givenDiffers: [changed(r)] }));
+        expect(times(docs(p, SAM), T206(SAM))).toBe(1);
+        expect(apart(p)).toBeUndefined();
+      });
+    });
 
     it("one of them got an older W-2: who has no record of any, and then the others", async () => {
       const [a, b] = [row(LEE), row(SAM)];
