@@ -55,6 +55,11 @@ const textId = computed(() => `w2-own-copy-${props.place}-${entry.value.employee
 .own-record p {
   margin: 0;
 }
+/* Its label starts where the links above it do. */
+.take-back {
+  align-self: flex-start;
+  justify-content: flex-start;
+}
 @media (max-width: 575px) {
   .take-back {
     width: 100%;

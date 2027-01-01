@@ -247,6 +247,8 @@ export interface OwnCopyRecord {
   todo: string | null;
   /** The W-2 here may be another one. */
   differs: boolean;
+  /** The W-2 here matches a record of the filing that changed, so Checks can't say there is no problem. */
+  checkFirst: boolean;
 }
 
 function recordMessages(
@@ -275,6 +277,8 @@ export function ownCopyRecord(entry: OwnCopyGivenEntry, year: number): OwnCopyRe
     messages: recordMessages(entry, year),
     todo: entry.support ? CONTACT_SUPPORT_TEXT : null,
     differs: entry.now === "differs",
+    checkFirst:
+      entry.now === "matches" && entry.recordChanged && entry.support !== "w2_revisions_differ",
   };
 }
 

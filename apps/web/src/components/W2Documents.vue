@@ -191,6 +191,7 @@ const printHelpIds = computed(
         <!-- PAY-206: only employees still owed the corrected copy on paper. -->
         <Button
           v-if="isOwedOnPaper"
+          class="mark-given"
           :label="MARK_GIVEN"
           :aria-label="ordinaryMarkName"
           icon="pi pi-check"
@@ -214,6 +215,10 @@ const printHelpIds = computed(
 <style scoped>
 .documents {
   gap: 0.25rem;
+}
+/* As wide as its text, so it starts where the links above it do. */
+.mark-given {
+  align-self: flex-start;
 }
 .print-warning + .as-filed,
 .as-filed + .print-warning,

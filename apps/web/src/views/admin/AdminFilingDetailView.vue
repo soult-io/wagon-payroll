@@ -532,7 +532,9 @@ const differentFromFiledLead = computed(() =>
   differentLead({ differing: anyDiffering.value, own: ownCopies.anyRowMayNotMatch.value }),
 );
 const needsCheck = (row: W2FiguresRow): boolean =>
-  needsCheckBeforeGiving(row) || givenOf(row)?.checkFirst === true;
+  needsCheckBeforeGiving(row) ||
+  givenOf(row)?.checkFirst === true ||
+  ownRecordOf(row)?.checkFirst === true;
 /** The filed W-2 can't be printed, and neither can the one of now: the row gives the reason. */
 function isRefused(row: W2FiguresRow): boolean {
   const entry = actionsOf(row)?.entry;

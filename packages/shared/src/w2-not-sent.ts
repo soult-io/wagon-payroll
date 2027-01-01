@@ -263,8 +263,8 @@ function printAsFiledSteps(block: readonly W2NotSentEmployee[], place: Place): s
       : "";
   const button = place.printButton(block);
   const ownCopies = [
-    `Give them your own copies (B, C and 2) of the W-2 you filed, then select ${MARK_OWN_COPIES}.`,
     ...writeCorrected(block),
+    `Give them your own copies (B, C and 2) of the W-2 you filed, then select ${MARK_OWN_COPIES}.`,
     "If you don't have any, contact support.",
   ].join(" ");
   const steps = one
