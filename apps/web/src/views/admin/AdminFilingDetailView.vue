@@ -51,6 +51,7 @@ import FiledEinDialog from "../../components/FiledEinDialog.vue";
 import FiledEmployerNote from "../../components/FiledEmployerNote.vue";
 // biome-ignore lint/style/useImportType: the template renders <FilingQuestions>; a type-only import would leave it out without an error.
 import FilingQuestions from "../../components/FilingQuestions.vue";
+import RecomputeW2Warning from "../../components/RecomputeW2Warning.vue";
 import StateIdReleaseDialog from "../../components/StateIdReleaseDialog.vue";
 import W2AsFiledGivenDialog from "../../components/W2AsFiledGivenDialog.vue";
 import W2AsFiledPrintDialog from "../../components/W2AsFiledPrintDialog.vue";
@@ -146,7 +147,6 @@ import {
   givenAsFiledText,
   NEEDS_FILED_TAG,
   printedAsFiledText,
-  recordChangedText,
   undeliveredTexts,
 } from "../../lib/w2-as-filed-rows";
 import {
@@ -169,6 +169,8 @@ import {
   multiW2Text,
   type PaperPrint,
   paperDeliveryText,
+  recomputeText,
+  recomputeW2Warning,
   STATE_CHECK_INTRO,
   STATE_CHECK_WITHHELD,
   stateCheckText,
@@ -876,6 +878,14 @@ const recomputePreviewData = ref<WorksheetRecomputePreview | null>(null);
 const recomputeReason = ref("");
 const recomputeBusy = ref(false);
 const recomputeLoading = ref(false);
+
+const RECOMPUTE_WARNING_ID = "recompute-w2-warning";
+/** PAY-303: saving can stop an employee's W-2; null for the other forms and for years before 2026. */
+const recomputeWarning = computed(() =>
+  filing.value?.formType === "w2_w3" && filedTexts.value
+    ? recomputeW2Warning(filing.value.year)
+    : null,
+);
 
 /** PAY-251: lines whose value changes under recomputation, labelled as on the form. */
 const recomputeDiff = computed(() => {
@@ -1648,7 +1658,7 @@ onMounted(async () => {
                 <span class="muted small block">Paper copy</span>
                 <span v-if="paperHandedOn(row)">Handed {{ longDate(paperHandedOn(row)) }}</span>
                 <span v-else-if="supportIds.has(row.employeeId)">{{ CONTACT_SUPPORT_TEXT }}</span>
-                <span v-else-if="changedIds.has(row.employeeId)">{{ recordChangedText(row.legalName, filing.year) }}</span>
+                <span v-else-if="changedIds.has(row.employeeId)">{{ asFiled.recordChangedTextOf(row) }}</span>
                 <span v-else-if="changedAfterIds.has(row.employeeId)">{{ changedAfterFilingText(row.legalName, filing.year) }}</span>
                 <span v-else-if="filedTexts && (row.canMarkPaper === false || differingIds.has(row.employeeId))">{{ FORMER_GIVE_FILED }}</span>
                 <Button
@@ -2132,11 +2142,12 @@ onMounted(async () => {
             correction in the audit log. Filing status, date, method, and reference are not
             changed.
           </p>
-          <p class="small" style="margin: 0">
-            Only save this if every recomputed figure matches the return you filed. If the return
-            you filed has a mistake, correct it with the IRS (for Form 941, that is Form 941-X).
-            Changing this record does not change the return you filed.
-          </p>
+          <RecomputeW2Warning
+            v-if="recomputeWarning"
+            :id="RECOMPUTE_WARNING_ID"
+            :warning="recomputeWarning"
+          />
+          <p v-else class="small" style="margin: 0">{{ recomputeText(filing.formType) }}</p>
           <Skeleton v-if="recomputeLoading" height="6rem" />
           <template v-else>
             <p v-if="!recomputeDiff.length" class="muted small" style="margin: 0">
@@ -2168,6 +2179,7 @@ onMounted(async () => {
               :label="`Recompute ${thisFilingName}`"
               icon="pi pi-check"
               severity="warn"
+              :aria-describedby="recomputeWarning ? RECOMPUTE_WARNING_ID : undefined"
               :loading="recomputeBusy"
               :disabled="!recomputeReason.trim() || recomputeLoading || !recomputePreviewData"
               @click="submitRecompute"

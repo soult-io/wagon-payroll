@@ -325,10 +325,23 @@ function blocksOf<E extends W2NotSentEmployee>(d: W2NotSent<E>, place: Place): W
   }));
 }
 
-const recordText = (one: boolean): string =>
-  one
+/** Support comes first for everybody, so no text may say to give a W-2 out now. */
+export function isAllForSupport(employees: readonly W2NotSentEmployee[]): boolean {
+  return employees.every(isSupportOnly);
+}
+
+function recordText(employees: readonly W2NotSentEmployee[]): string {
+  const one = employees.length === 1;
+  const gotAnother = employees.some((e) => e.asFiled?.reason === "w2_changed_after_filing");
+  if (isAllForSupport(employees) && gotAnother) {
+    return one
+      ? "We have no record that we sent the W-2 you filed, or that you marked it as given."
+      : "We have no record that we sent the W-2s you filed, or that you marked them as given.";
+  }
+  return one
     ? "We have no record that we sent it or that you marked it as given."
     : "We have no record that we sent them or that you marked them as given.";
+}
 const paperText = (one: boolean): string =>
   `Paper is fine, even though ${one ? "they" : "these employees"} agreed to get W-2s online.`;
 const wasDueText = (one: boolean, due: string): string =>
@@ -337,17 +350,19 @@ const wasDueText = (one: boolean, due: string): string =>
 const ALREADY_GAVE = "Already gave them your own copy?";
 const ALREADY_GAVE_DONE =
   "If it matches the one you filed, and the filed one was right, there's nothing more to do.";
+const TELL_SUPPORT = "Tell support when you contact them.";
 
 export interface W2NotSentNote<E extends W2NotSentEmployee = W2NotSentEmployee> {
   heading: string;
   /** null with one employee: the heading names them. */
   names: string | null;
   when: string;
-  paper: string;
+  /** null when all of them are for support (isAllForSupport), as `wrong` is. */
+  paper: string | null;
   record: string;
   blocks: W2NotSentBlock<E>[];
   /** What to do when a W-2 that was sent was wrong. */
-  wrong: { heading: string; items: string[] };
+  wrong: { heading: string; items: string[] } | null;
   already: { question: string; text: string };
 }
 
@@ -368,33 +383,62 @@ function sentWrongItems(phase: DuePhase, due: string): string[] {
   ];
 }
 
-/** The note on the W-2/W-3 page. */
-export function w2NotSentNote<E extends W2NotSentEmployee>(d: W2NotSent<E>): W2NotSentNote<E> {
-  const { employees, year, phase } = d;
-  const due = longIsoDate(d.dueDate);
-  const [first] = employees;
+type NoteLead = Pick<W2NotSentNote, "heading" | "when">;
+
+function giveNoteLead({ employees, year, phase, dueDate }: W2NotSent): NoteLead {
+  const due = longIsoDate(dueDate);
   const one = employees.length === 1;
   const give = one
-    ? `Give ${first?.legalName} their ${year} W-2`
+    ? `Give ${employees[0]?.legalName} their ${year} W-2`
     : `Give ${employees.length} employees their ${year} W-2s`;
   return {
     heading: `${give} ${{ before: `by ${due}`, on: `today, ${due}`, late: "now" }[phase]}`,
-    names: one ? null : joinLabels(employees.map((e) => e.legalName)),
     when: {
       before: `Do it as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
       on: `Do it today. ${SOME_STATES_EARLIER}`,
       late: `${wasDueText(one, due)} ${one ? "Give it to them" : "Give them out"} as soon as you can.`,
     }[phase],
-    paper: paperText(one),
-    record: recordText(one),
+  };
+}
+
+function supportNoteLead({ employees, year, phase, dueDate }: W2NotSent): NoteLead {
+  const due = longIsoDate(dueDate);
+  const one = employees.length === 1;
+  const whose = one
+    ? `${employees[0]?.legalName}'s ${year} W-2`
+    : `${employees.length} employees' ${year} W-2s`;
+  return {
+    heading: `Contact support about ${whose}`,
+    when: {
+      before: `Do it as soon as you can, so there's time to give out the right W-2 by ${due}. ${SOME_STATES_EARLIER}`,
+      on: `Do it now. ${one ? "The W-2 is" : "The W-2s are"} due today, ${due}. ${SOME_STATES_EARLIER}`,
+      late: `Do it now. ${wasDueText(one, due)}`,
+    }[phase],
+  };
+}
+
+/** The note on the W-2/W-3 page. */
+export function w2NotSentNote<E extends W2NotSentEmployee>(d: W2NotSent<E>): W2NotSentNote<E> {
+  const { employees, phase } = d;
+  const one = employees.length === 1;
+  const forSupport = isAllForSupport(employees);
+  return {
+    ...(forSupport ? supportNoteLead(d) : giveNoteLead(d)),
+    names: one ? null : joinLabels(employees.map((e) => e.legalName)),
+    paper: forSupport ? null : paperText(one),
+    record: recordText(employees),
     blocks: blocksOf(d, PAGE),
-    wrong: {
-      heading: "If a name, SSN, EIN, amount, code or checkbox was wrong on a W-2 you sent",
-      items: sentWrongItems(phase, due),
-    },
+    wrong: forSupport
+      ? null
+      : {
+          heading: "If a name, SSN, EIN, amount, code or checkbox was wrong on a W-2 you sent",
+          items: sentWrongItems(phase, longIsoDate(d.dueDate)),
+        },
     already: {
       question: ALREADY_GAVE,
-      text: `${ALREADY_GAVE_DONE} We can't record that here yet, so this note stays.`,
+      text: forSupport
+        ? TELL_SUPPORT
+        : `${ALREADY_GAVE_DONE} We can't record that here yet, so this note stays.`,
     },
   };
 }
@@ -406,33 +450,60 @@ export interface W2NotSentEmail {
   after: string[];
 }
 
-/** The body of the email to the owner, without its link. */
-export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
-  const { employees, year, phase } = d;
-  const due = longIsoDate(d.dueDate);
+function giveEmailLead({ employees, year, phase, dueDate }: W2NotSent): string {
+  const due = longIsoDate(dueDate);
   const one = employees.length === 1;
-  const late = phase === "late";
   const give = `Please give ${joinLabels(employees.map((e) => e.legalName))} their ${year} ${one ? "W-2" : "W-2s"}`;
-  const lead = {
+  return {
     before: `${give} as soon as you can, and no later than ${due}. ${SOME_STATES_EARLIER}`,
     on: `${give} today, ${due}. ${SOME_STATES_EARLIER}`,
     late: `${give} now. ${wasDueText(one, due)}`,
   }[phase];
-  const owed = one
-    ? "The W-2 is still owed until you've given it to them"
-    : "These W-2s are still owed until you've given them out";
+}
+
+function supportEmailLead({ employees, year, phase, dueDate }: W2NotSent): string {
+  const due = longIsoDate(dueDate);
+  const one = employees.length === 1;
+  const about = `about the ${year} ${one ? "W-2" : "W-2s"} of ${joinLabels(employees.map((e) => e.legalName))}`;
+  return {
+    before: `Please contact support ${about} as soon as you can, so there's time to give out the right ${one ? "one" : "ones"} by ${due}. ${SOME_STATES_EARLIER}`,
+    on: `Please contact support now ${about}. ${one ? "It's" : "They're"} due today, ${due}. ${SOME_STATES_EARLIER}`,
+    late: `Please contact support now ${about}. ${wasDueText(one, due)}`,
+  }[phase];
+}
+
+const noMoreEmailsText = (one: boolean): string =>
+  `We don't plan to email you about this again unless something changes. ${
+    one
+      ? "The W-2 is still owed until you've given it to them"
+      : "These W-2s are still owed until you've given them out"
+  }, and the W-2/W-3 page keeps showing who needs one.`;
+
+/** The body of the email to the owner, without its link. */
+export function w2NotSentEmail(d: W2NotSent): W2NotSentEmail {
+  const { employees, phase } = d;
+  const one = employees.length === 1;
+  const late = phase === "late";
+  const record = recordText(employees);
+  const blocks = blocksOf(d, EMAIL);
+  const last = late ? [noMoreEmailsText(one)] : [];
+  if (isAllForSupport(employees)) {
+    return {
+      before: [supportEmailLead(d), record],
+      blocks,
+      after: [`${ALREADY_GAVE} ${TELL_SUPPORT}`, ...last],
+    };
+  }
   const already = `${ALREADY_GAVE} ${ALREADY_GAVE_DONE}`;
   return {
-    before: [lead, `${recordText(one)} ${paperText(one)}`],
-    blocks: blocksOf(d, EMAIL),
+    before: [giveEmailLead(d), `${record} ${paperText(one)}`],
+    blocks,
     after: [
       `Was a name, SSN, EIN, amount, code or checkbox wrong on a W-2 you sent? Still give it to the employee ${late ? "now" : "on time"}. ${NEEDS_W2C}, which this app doesn't make. The W-2/W-3 page tells you what to do, also about your state.`,
-      ...(late
-        ? [
-            already,
-            `We don't plan to email you about this again unless something changes. ${owed}, and the W-2/W-3 page keeps showing who needs one.`,
-          ]
-        : [`${already} We can't record that in the app yet, so you may get this email again.`]),
+      late
+        ? already
+        : `${already} We can't record that in the app yet, so you may get this email again.`,
+      ...last,
     ],
   };
 }

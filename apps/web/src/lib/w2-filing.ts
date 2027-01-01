@@ -351,6 +351,31 @@ export function contactMissingText(print: PaperPrint): string {
   return `Online W-2s are off until you add a W-2 contact.${paper} Add it under Config → Company → W-2 contact.`;
 }
 
+/** The window "Recompute worksheet" of a filed W-2/W-3 from 2026: the first paragraph is its heading. */
+export function recomputeW2Warning(year: number): { heading: string; texts: string[] } {
+  return {
+    heading: "Only save this if every W-2 here is the same as the one you filed.",
+    texts: [
+      `If saving changes an employee's amounts, state boxes or EIN in our record, or removes an employee from it, we stop giving out ${year} W-2s for them. We won't post one online, and you can't print a new one here. If their details were changed, saving the old ones again doesn't undo this.`,
+      "This window shows totals, not each employee. Before you save, select Cancel and compare each employee's W-2 with the one you filed: select Download Copy D in the W-2 list. Also check that nobody you filed a W-2 for is missing from the list.",
+      "Was a W-2 you filed wrong? Don't fix it here. In most cases the employee needs a Form W-2c (a corrected W-2), and SSA needs it too. This app doesn't make that form. If you're not sure, contact support.",
+      "Is an employee you filed a W-2 for missing from our record? Saving can add them, and that doesn't stop their W-2. If they were in our record before, or you're not sure about anything, select Cancel and contact support.",
+    ],
+  };
+}
+
+const ONLY_IF_AS_FILED = "Only save this if every recomputed figure matches the return you filed.";
+const RETURN_STAYS = "Changing this record does not change the return you filed.";
+
+/** The same window where no W-2 is held back for it: the other forms, and the W-2/W-3 of earlier years. */
+export function recomputeText(formType: string): string {
+  const mistake =
+    formType === "w2_w3"
+      ? "If a W-2 you filed has a mistake, don't fix it here. In most cases, you correct it with Social Security (SSA) on Forms W-2c and W-3c."
+      : "If the return you filed has a mistake, correct it with the IRS (for Form 941, that is Form 941-X).";
+  return `${ONLY_IF_AS_FILED} ${mistake} ${RETURN_STAYS}`;
+}
+
 /** Under the W-2 list. */
 export function paperDeliveryText(print: PaperPrint): string {
   return print === "packet"
