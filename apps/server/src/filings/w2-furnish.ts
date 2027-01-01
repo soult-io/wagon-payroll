@@ -869,9 +869,11 @@ export async function yearsOnline(
 }
 
 /**
- * In a filed year, no other W-2 goes online for them. PAY-317: they were given the
- * owner's own copies, or isOffline holds and their W-2 of now isn't the filed one. PAY-303: the revisions of the filing don't agree on their W-2. The last two
- * not once they were given the W-2 as it was filed: that is the one they get.
+ * In a filed year, no other W-2 goes online for them, because one of these holds:
+ * - They were given the owner's own copies.
+ * - The records of the filing disagree on their W-2.
+ * - They left or withdrew, and their W-2 of now differs from the filing.
+ * The last two don't apply after a W-2 was given as filed: that is the one they get.
  */
 async function onlyKeptOnline(
   db: Pick<Db, "select">,
@@ -884,13 +886,13 @@ async function onlyKeptOnline(
   if ((await ownCopiesOf(db, [employeeId], year)).size > 0) return true;
   if (await linkInForce(db, employeeId, year)) return false;
   if (revisionsDisagree(filed.revision, employeeId)) return true;
-  if (!(await isOffline(db, employeeId, year))) return false;
+  if (!(await hasLeftOrWithdrew(db, employeeId, year))) return false;
   const figures = await printableFigures(db, employeeId, year);
   return figures !== null && (await filedMismatches(db, filed, [figures])).size > 0;
 }
 
 /** They no longer work here, or their consent to W-2s online doesn't cover the year any more. */
-async function isOffline(
+async function hasLeftOrWithdrew(
   db: Pick<Db, "select">,
   employeeId: number,
   year: number,

@@ -11,7 +11,7 @@ import {
 import { ApiError } from "./api";
 import { missingOrFuture, unknownResultText } from "./w2-as-filed-given";
 import { OUT_OF_DATE_TEXT } from "./w2-as-filed-print";
-import { needsCorrected } from "./w2-own-copy-rows";
+import { gotOlderW2Text, needsCorrected } from "./w2-own-copy-rows";
 
 export const ownCopyTitle = (name: string, year: number): string =>
   `Mark your own copies of ${name}'s ${year} W-2 as given?`;
@@ -30,7 +30,7 @@ export const ownCopiesConfirm = (name: string): string =>
 export const OWN_COPIES_MISSING =
   "Check this box only if it's true. If it isn't, don't mark these copies as given.";
 export const correctedLead = (name: string): string =>
-  `${name} got a W-2 from this app before you filed, and it may have shown different details. So write CORRECTED on these copies.`;
+  `${gotOlderW2Text(name)} So write CORRECTED on these copies.`;
 export const CORRECTED_CONFIRM =
   "I wrote CORRECTED on copies B, C and 2 before I gave or mailed them.";
 export const correctedHelp = (name: string): string =>

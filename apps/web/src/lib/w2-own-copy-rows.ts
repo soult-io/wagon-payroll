@@ -28,7 +28,7 @@ import {
   givenRecordChangedText,
 } from "./w2-as-filed-rows";
 
-export interface Person {
+interface Person {
   employeeId: number;
   legalName: string;
 }
@@ -47,8 +47,10 @@ export interface OwnCopyAction {
 }
 
 /** An older W-2 of this app isn't the filed one. */
+export const gotOlderW2Text = (name: string): string =>
+  `${name} got a W-2 from this app before you filed, and it may have shown different details.`;
 const writeCorrectedText = (name: string): string =>
-  `${name} got a W-2 from this app before you filed, and it may have shown different details. Write CORRECTED on your own copies B, C and 2 before you give or mail them.`;
+  `${gotOlderW2Text(name)} Write CORRECTED on your own copies B, C and 2 before you give or mail them.`;
 /** Our records of the filing differ, so the owner has to compare. */
 export const MARK_HINT =
   "If anything except the employee's address is different from the W-2 they already had, write CORRECTED on copies B, C and 2.";

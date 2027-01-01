@@ -12,6 +12,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { employees, w2OwnCopiesGiven } from "@payroll/db";
 import {
+  byNameThenId,
   CORRECTED_WRITTEN,
   type OwnCopyEntry,
   type OwnCopyGivenEntry,
@@ -45,7 +46,6 @@ import {
   OWN_COPY_TAKEN_BACK,
   writeAsFiledEvent,
 } from "./w2-as-filed-link.js";
-import { byNameThenId } from "./w2-as-filed-list.js";
 import {
   type EmploymentEnds,
   firstDayOfOwnCopy,

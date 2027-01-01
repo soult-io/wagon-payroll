@@ -9,6 +9,7 @@ import { inArray } from "drizzle-orm";
 import { employees } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import {
+  byNameThenId,
   type FiledMismatch,
   W2_CONSENT_GATE_FROM_TAX_YEAR,
   type W2NotSentEmployee,
@@ -121,11 +122,6 @@ async function notSentOf(
       noW2Now: !mismatches.has(employeeId),
     }))
     .sort(byNameThenId);
-}
-
-function byNameThenId(a: NotSentEmployee, b: NotSentEmployee): number {
-  if (a.legalName !== b.legalName) return a.legalName < b.legalName ? -1 : 1;
-  return a.employeeId - b.employeeId;
 }
 
 /** filedYearView with the year's own figures, and those figures; [] with nothing to compare. */

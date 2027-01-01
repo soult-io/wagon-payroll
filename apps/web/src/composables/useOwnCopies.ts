@@ -4,12 +4,13 @@
  * they are. Texts: lib/w2-own-copy-rows.ts. Windows and focus: useAsFiledW2s.ts.
  */
 
-import type {
-  AsFiledEntry,
-  DuePhase,
-  GivenDiffersEntry,
-  OwnCopyEntry,
-  OwnCopyGivenEntry,
+import {
+  type AsFiledEntry,
+  byNameThenId,
+  type DuePhase,
+  type GivenDiffersEntry,
+  type OwnCopyEntry,
+  type OwnCopyGivenEntry,
 } from "@payroll/shared";
 import { computed, type ComputedRef, type Ref } from "vue";
 import type { UndeliveredNotice, W2FiguresRow, W2NotSentRow } from "../lib/api";
@@ -43,15 +44,6 @@ interface PageState {
   actions: ComputedRef<ReadonlyMap<number, AsFiledActions>>;
   /** Whose row has a text about another W-2 that they have. */
   hasGivenText: (employeeId: number) => boolean;
-}
-
-interface Named {
-  employeeId: number;
-  legalName: string;
-}
-function byNameThenId(a: Named, b: Named): number {
-  if (a.legalName !== b.legalName) return a.legalName < b.legalName ? -1 : 1;
-  return a.employeeId - b.employeeId;
 }
 
 export function useOwnCopies(page: PageState) {
@@ -149,7 +141,10 @@ export function useOwnCopies(page: PageState) {
         (id) => page.rows.value.has(id),
       ),
     /** In place of "Mark handed on paper"; null: the button. `isClosed`: the server doesn't take it. */
-    formerText: ({ employeeId, legalName }: Named, isClosed: boolean): string | null =>
+    formerText: (
+      { employeeId, legalName }: Pick<OwnCopyEntry, "employeeId" | "legalName">,
+      isClosed: boolean,
+    ): string | null =>
       formerPaperText({
         name: legalName,
         year: page.due.value.year,

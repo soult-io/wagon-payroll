@@ -8,6 +8,7 @@ import { employees } from "@payroll/db";
 import { hasTemplate } from "@payroll/documents";
 import {
   type AsFiledEntry,
+  byNameThenId,
   CORRECTED_WRITTEN,
   type GivenAsFiledEntry,
   W2_CONSENT_GATE_FROM_TAX_YEAR,
@@ -48,13 +49,6 @@ interface AsFiledView {
 }
 
 const NOTHING: AsFiledView = { asFiled: [], givenAsFiled: [] };
-
-type Named = Pick<AsFiledEntry, "legalName" | "employeeId">;
-
-export function byNameThenId(a: Named, b: Named): number {
-  if (a.legalName !== b.legalName) return a.legalName < b.legalName ? -1 : 1;
-  return a.employeeId - b.employeeId;
-}
 
 /** Everybody who was ever in the year's filing, with their name of today: only they can have a print. */
 async function everFiled(db: ReadDb, year: number): Promise<Map<number, string>> {
